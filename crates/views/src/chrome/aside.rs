@@ -1588,8 +1588,8 @@ impl Aside {
                     }
                     // A translation wraps here too, for the same reason a lane does:
                     // gpui wraps by assuming each glyph sits right of the one before it.
-                    let translation_text =
-                        show_translation.then_some(line.translated.as_deref())
+                    let translation_text = show_translation
+                        .then_some(line.translated.as_deref())
                         .flatten()
                         .filter(|text| has_right_to_left(text));
                     if let Some(text) = translation_text {
