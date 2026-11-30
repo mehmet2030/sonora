@@ -173,6 +173,7 @@ enum Slot {
     Side,
     Motion,
     Pace,
+    Bento,
     Saver,
     AdaptiveMenu,
     Version,
@@ -1115,6 +1116,7 @@ impl SettingsView {
             ),
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
+            Slot::Bento => (t!("settings-bento"), t!("settings-bento-detail")),
             Slot::Saver => (t!("settings-saver"), t!("settings-saver-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => (
@@ -1345,6 +1347,7 @@ impl SettingsView {
             Slot::Font => self.font_row(cx),
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),
+            Slot::Bento => self.bento_row(cx),
             Slot::Saver => self.saver_row(cx),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => self.server_side_decorations_row(cx),

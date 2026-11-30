@@ -80,3 +80,20 @@ pub fn bar_surface<E: Styled>(element: E, cx: &App) -> E {
 pub fn frost<E: Styled>(element: E) -> E {
     element.backdrop_blur(GLASS_BLUR)
 }
+
+/// The padding inside a bento box, and the room between two of them.
+pub const BENTO_PAD: Pixels = px(12.);
+/// How round a bento box's corners are.
+pub const BENTO_RADIUS: Pixels = px(20.);
+
+/// Styles an element as a bento box: its own rounded surface with a gap around it.
+/// A plain secondary surface with the theme border. It sets no text colour, so the
+/// content inside keeps the page's own colours.
+pub fn bento<E: Styled + ParentElement>(element: E, cx: &App) -> E {
+    let theme = cx.theme();
+    element
+        .rounded(BENTO_RADIUS)
+        .border_1()
+        .bg(theme.secondary)
+        .border_color(theme.border)
+}
