@@ -99,6 +99,20 @@ pub struct Lyrics {
     _migration: Task<()>,
 }
 
+/// Everything a settled translation attempt needs, carried as one value so the
+/// settle functions stay under clippy's argument limit.
+struct TranslationAttempt<'a> {
+    outcome: anyhow::Result<music::Lyrics>,
+    id: &'a str,
+    hit: &'a LyricsHit,
+    lyrics: &'a music::Lyrics,
+    generation: u64,
+    request: &'a music::translate::TranslateRequest,
+    provider_name: &'a str,
+    needs_key: bool,
+    toast_key: Option<&'static str>,
+}
+
 impl Lyrics {
     pub fn new(
         playback: Entity<Playback>,
@@ -983,15 +997,17 @@ impl Lyrics {
             .await;
             let retry = this.update(cx, |this, cx| {
                 this.finish_translation_attempt(
-                    outcome,
-                    &id,
-                    &hit,
-                    &lyrics,
-                    generation,
-                    &outcome_request,
-                    &provider_name,
-                    needs_key,
-                    toast_key,
+                    TranslationAttempt {
+                        outcome,
+                        id: &id,
+                        hit: &hit,
+                        lyrics: &lyrics,
+                        generation,
+                        request: &outcome_request,
+                        provider_name: &provider_name,
+                        needs_key,
+                        toast_key,
+                    },
                     cx,
                 )
             });
@@ -1016,15 +1032,17 @@ impl Lyrics {
             .await;
             this.update(cx, |this, cx| {
                 this.finish_delayed_attempt(
-                    outcome,
-                    &id,
-                    &hit,
-                    &lyrics,
-                    generation,
-                    &kind_request,
-                    &provider_name,
-                    needs_key,
-                    toast_key,
+                    TranslationAttempt {
+                        outcome,
+                        id: &id,
+                        hit: &hit,
+                        lyrics: &lyrics,
+                        generation,
+                        request: &kind_request,
+                        provider_name: &provider_name,
+                        needs_key,
+                        toast_key,
+                    },
                     cx,
                 )
             })
@@ -1038,18 +1056,16 @@ impl Lyrics {
     /// moved past is dropped, and the sheet on screen is handed a fresh attempt.
     fn finish_translation_attempt(
         &mut self,
-        outcome: anyhow::Result<music::Lyrics>,
-        id: &str,
-        hit: &LyricsHit,
-        lyrics: &music::Lyrics,
-        generation: u64,
-        request: &music::translate::TranslateRequest,
-        provider_name: &str,
-        needs_key: bool,
-        toast_key: Option<&'static str>,
+        attempt: TranslationAttempt<'_>,
         cx: &mut Context<Self>,
     ) -> Option<Duration> {
-        if let Some(reason) = self.translation_skip_reason(generation, id, lyrics, request, cx) {
+        if let Some(reason) = self.translation_skip_reason(
+            attempt.generation,
+            attempt.id,
+            attempt.lyrics,
+            attempt.request,
+            cx,
+        ) {
             if reason != "superseded" {
                 self.translate_task = None;
                 log::debug!("lyrics: discarding a translation: {reason}");
@@ -1057,14 +1073,18 @@ impl Lyrics {
             }
             return None;
         }
-        match outcome {
+        match attempt.outcome {
             Ok(translated) => {
                 self.translate_task = None;
-                self.keep_translation(id.to_owned(), hit.clone(), translated, cx);
-                None
+                self.keep_translation(
+                    attempt.id.to_owned(),
+                    attempt.hit.clone(),
+                    translated,
+                    cx,
+                );
             }
             Err(error) => {
-                let kind = music::translate::classify_error(&error, request);
+                let kind = music::translate::classify_error(&error, attempt.request);
                 if kind.is_rate_limited() {
                     let wait = music::translate::failure_delay(&error)
                         .unwrap_or(TRANSLATE_RETRY_DELAY)
@@ -1076,13 +1096,21 @@ impl Lyrics {
                 // Only the failure's kind is logged: a provider error can name
                 // the request it failed on, and a key must never reach the log.
                 log::warn!(
-                    "lyrics: translation with {provider_name} failed: {}",
+                    "lyrics: translation with {} failed: {}",
+                    attempt.provider_name,
                     kind.token()
                 );
-                self.toast_translation_failure(id, provider_name, needs_key, toast_key, kind, cx);
-                None
+                self.toast_translation_failure(
+                    attempt.id,
+                    attempt.provider_name,
+                    attempt.needs_key,
+                    attempt.toast_key,
+                    kind,
+                    cx,
+                );
             }
         }
+        None
     }
 
     /// Wakes a delayed retry: re-checks the track, sheet, and settings before the
@@ -1120,18 +1148,16 @@ impl Lyrics {
     /// is toasted about like any other failure.
     fn finish_delayed_attempt(
         &mut self,
-        outcome: anyhow::Result<music::Lyrics>,
-        id: &str,
-        hit: &LyricsHit,
-        lyrics: &music::Lyrics,
-        generation: u64,
-        request: &music::translate::TranslateRequest,
-        provider_name: &str,
-        needs_key: bool,
-        toast_key: Option<&'static str>,
+        attempt: TranslationAttempt<'_>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(reason) = self.translation_skip_reason(generation, id, lyrics, request, cx) {
+        if let Some(reason) = self.translation_skip_reason(
+            attempt.generation,
+            attempt.id,
+            attempt.lyrics,
+            attempt.request,
+            cx,
+        ) {
             if reason != "superseded" {
                 self.translate_task = None;
                 log::debug!("lyrics: discarding a retried translation: {reason}");
@@ -1140,17 +1166,27 @@ impl Lyrics {
             return;
         }
         self.translate_task = None;
-        match outcome {
-            Ok(translated) => self.keep_translation(id.to_owned(), hit.clone(), translated, cx),
+        match attempt.outcome {
+            Ok(translated) => {
+                self.keep_translation(attempt.id.to_owned(), attempt.hit.clone(), translated, cx)
+            }
             Err(error) => {
                 // Only the failure's kind is logged: a provider error can name
                 // the request it failed on, and a key must never reach the log.
-                let kind = music::translate::classify_error(&error, request);
+                let kind = music::translate::classify_error(&error, attempt.request);
                 log::warn!(
-                    "lyrics: translation with {provider_name} failed: {}",
+                    "lyrics: translation with {} failed: {}",
+                    attempt.provider_name,
                     kind.token()
                 );
-                self.toast_translation_failure(id, provider_name, needs_key, toast_key, kind, cx);
+                self.toast_translation_failure(
+                    attempt.id,
+                    attempt.provider_name,
+                    attempt.needs_key,
+                    attempt.toast_key,
+                    kind,
+                    cx,
+                );
             }
         }
     }
@@ -1256,11 +1292,11 @@ impl Lyrics {
             hit.lyrics = translated.clone();
             changed = true;
         }
-        if let Some((_, found)) = self.recent.iter_mut().find(|(held, _)| *held == id) {
-            if let Some(hit) = found.hits.iter_mut().find(|hit| same(hit, &untranslated)) {
-                hit.lyrics = translated;
-                changed = true;
-            }
+        if let Some((_, found)) = self.recent.iter_mut().find(|(held, _)| *held == id)
+            && let Some(hit) = found.hits.iter_mut().find(|hit| same(hit, &untranslated))
+        {
+            hit.lyrics = translated;
+            changed = true;
         }
         self.unsaved.push(pending);
         self.schedule_save(cx);
