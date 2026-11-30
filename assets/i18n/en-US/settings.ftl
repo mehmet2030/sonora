@@ -426,6 +426,7 @@ settings-lyrics-sample-japanese = ここに面白い文章を入れてくださ�
 settings-lyrics-sample-romanized = koko ni omoshiroi bunshou o irete kudasai
 settings-lyrics-sample-fourth = I hope this Japanese checks out
 settings-lyrics-sample-fifth = The fifth line
+settings-lyrics-sample-translated = Please write an interesting sentence here
 settings-romanized-lyrics = Romanized lyrics
 settings-romanized-lyrics-detail = Show locally generated pronunciation for selected writing systems
 settings-romanization-writing-systems = Writing systems
