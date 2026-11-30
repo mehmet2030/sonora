@@ -1894,7 +1894,9 @@ impl Library {
 
     /// The shelf's favorite tracks, without cloning them.
     pub fn favorite_tracks(&self, shelf: Shelf) -> &[Track] {
-        self.held(shelf).favorites().map_or(&[], |favorites| favorites.tracks)
+        self.held(shelf)
+            .favorites()
+            .map_or(&[], |favorites| favorites.tracks)
     }
 
     pub fn pending(&self, track_id: &str) -> bool {

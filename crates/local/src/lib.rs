@@ -57,7 +57,14 @@ impl LocalProvider {
         let formats = self.formats.read().unwrap().clone();
         let roots = paths.clone();
         let mut scanned = tokio::task::spawn_blocking(move || {
-            scan::reserved(&paths, &cache_dir, &index, ticket, depth, formats.as_deref())
+            scan::reserved(
+                &paths,
+                &cache_dir,
+                &index,
+                ticket,
+                depth,
+                formats.as_deref(),
+            )
         })
         .await
         .context("local scan task panicked")?

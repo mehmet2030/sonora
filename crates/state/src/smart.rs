@@ -19,11 +19,7 @@ pub const SMART_MOST_PLAYED: &str = "smart:most-played";
 pub const SMART_RECENTLY_ADDED: &str = "smart:recently-added";
 
 /// The three smart ids, in the order the Playlists page lists them.
-const SMART_IDS: [&str; 3] = [
-    SMART_FAVORITES,
-    SMART_MOST_PLAYED,
-    SMART_RECENTLY_ADDED,
-];
+const SMART_IDS: [&str; 3] = [SMART_FAVORITES, SMART_MOST_PLAYED, SMART_RECENTLY_ADDED];
 
 /// Whether `id` names one of the automatic playlists rather than a stored one.
 pub fn is_smart(id: &str) -> bool {

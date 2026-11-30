@@ -249,7 +249,10 @@ impl Detail {
 
         // A smart page is built from plays and favorites, so it rebuilds whenever the
         // history changes instead of waiting for the page to reopen.
-        if let Some(history) = cx.try_global::<Sonora>().map(|sonora| sonora.history.clone()) {
+        if let Some(history) = cx
+            .try_global::<Sonora>()
+            .map(|sonora| sonora.history.clone())
+        {
             cx.observe(&history, |this, _, cx| {
                 if this.id.as_deref().is_some_and(crate::smart::is_smart) {
                     this.reload(cx);

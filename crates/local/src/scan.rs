@@ -774,7 +774,15 @@ fn walk(
                 if !progress.live() {
                     return;
                 }
-                walk(child, remembered, files, folders, progress, unavailable, formats);
+                walk(
+                    child,
+                    remembered,
+                    files,
+                    folders,
+                    progress,
+                    unavailable,
+                    formats,
+                );
             }
         }
         false => {
@@ -807,7 +815,15 @@ fn walk(
                     return;
                 }
                 if folder {
-                    walk(&path, remembered, files, folders, progress, unavailable, formats);
+                    walk(
+                        &path,
+                        remembered,
+                        files,
+                        folders,
+                        progress,
+                        unavailable,
+                        formats,
+                    );
                 } else if is_audio_file(&path, formats) {
                     let Some((mtime, size)) = stat(&path) else {
                         unavailable.push((

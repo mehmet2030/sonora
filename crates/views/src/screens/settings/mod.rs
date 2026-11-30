@@ -501,9 +501,8 @@ impl SettingsView {
         scan_formats.update(cx, |input, cx| input.set_text(formats, cx));
         cx.observe(&scan_formats, |this, input, cx| {
             let text = input.read(cx).text().to_owned();
-            this.settings.update(cx, |settings, cx| {
-                settings.set_scan_formats(&text, cx)
-            });
+            this.settings
+                .update(cx, |settings, cx| settings.set_scan_formats(&text, cx));
         })
         .detach();
 
