@@ -175,7 +175,7 @@ fn scan_running(
             known: known.mtime == mtime && known.size == size,
         });
     }
-    outside.sort_by(|a, b| a.path.cmp(&b.path));
+    outside.sort_by_key(|found| found.path.clone());
     files.extend(outside);
     let found = files.len();
     // Every folder is looked at again for an artist portrait, so the count covers both passes
