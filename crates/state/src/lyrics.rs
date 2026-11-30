@@ -9,7 +9,9 @@ use lyrics::LOCAL;
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackKey};
 
 use crate::sheets::{Sheets, Unsaved};
-use crate::{AppSettings, Io, Outcome, Playback, Queue, QueuePosition, Session, SessionEvent, Toasts, join};
+use crate::{
+    AppSettings, Io, Outcome, Playback, Queue, QueuePosition, Session, SessionEvent, Toasts, join,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LyricsState {
@@ -144,8 +146,7 @@ impl Lyrics {
             let translation_on = settings.lyrics_translation_enabled();
             let translation_provider = settings.translation_provider();
             let translation_provider_name = translation_provider.name().to_owned();
-            let translation_has_key =
-                music::translate::has_translation_key(translation_provider);
+            let translation_has_key = music::translate::has_translation_key(translation_provider);
             let translation_base_url = settings.translation_base_url().to_owned();
             let translation_model = settings.translation_model().to_owned();
             let translation_target = settings.translation_target();
@@ -240,8 +241,7 @@ impl Lyrics {
         let translation_enabled = settings.read(cx).lyrics_translation_enabled();
         let translation_provider = settings.read(cx).translation_provider();
         let translation_provider_name = translation_provider.name().to_owned();
-        let translation_has_key =
-            music::translate::has_translation_key(translation_provider);
+        let translation_has_key = music::translate::has_translation_key(translation_provider);
         let translation_base_url = settings.read(cx).translation_base_url().to_owned();
         let translation_model = settings.read(cx).translation_model().to_owned();
         let translation_target = settings.read(cx).translation_target();
@@ -841,13 +841,15 @@ impl Lyrics {
             answered.into_iter().filter(|name| *name != LOCAL).collect();
         if !answered.is_empty() {
             found.hits.retain(|hit| !answered.contains(&hit.source));
-            found.hits.extend(hits.iter().filter(|hit| answered.contains(&hit.source)).map(
-                |hit| {
-                    let mut hit = hit.clone();
-                    drop_translations(&mut hit.lyrics);
-                    hit
-                },
-            ));
+            found.hits.extend(
+                hits.iter()
+                    .filter(|hit| answered.contains(&hit.source))
+                    .map(|hit| {
+                        let mut hit = hit.clone();
+                        drop_translations(&mut hit.lyrics);
+                        hit
+                    }),
+            );
             for name in answered {
                 if !found.answered.contains(&name) {
                     found.answered.push(name);
@@ -881,7 +883,6 @@ impl Lyrics {
         self.maybe_translate(cx);
         self.prefetch(cx);
     }
-
 
     /// Translates the lyrics on screen, once per track, when translation is on and the
     /// current sheet carries no translation yet. A translation already kept for these
@@ -969,16 +970,10 @@ impl Lyrics {
                         // fresh connection: the endpoint may only have been
                         // unreachable for a moment. A rejected request or an
                         // unreadable answer would fail again, so those are not retried.
-                        if music::translate::classify_error(&error, &first_request)
-                            .is_retryable()
-                        {
+                        if music::translate::classify_error(&error, &first_request).is_retryable() {
                             let http = music::translate::translation_client();
-                            music::translate::translate_sheet(
-                                &first_lyrics,
-                                &first_request,
-                                &http,
-                            )
-                            .await
+                            music::translate::translate_sheet(&first_lyrics, &first_request, &http)
+                                .await
                         } else {
                             Err(error)
                         }
@@ -1054,9 +1049,7 @@ impl Lyrics {
         toast_key: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Option<Duration> {
-        if let Some(reason) =
-            self.translation_skip_reason(generation, id, lyrics, request, cx)
-        {
+        if let Some(reason) = self.translation_skip_reason(generation, id, lyrics, request, cx) {
             if reason != "superseded" {
                 self.translate_task = None;
                 log::debug!("lyrics: discarding a translation: {reason}");
@@ -1138,9 +1131,7 @@ impl Lyrics {
         toast_key: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(reason) =
-            self.translation_skip_reason(generation, id, lyrics, request, cx)
-        {
+        if let Some(reason) = self.translation_skip_reason(generation, id, lyrics, request, cx) {
             if reason != "superseded" {
                 self.translate_task = None;
                 log::debug!("lyrics: discarding a retried translation: {reason}");
@@ -1150,9 +1141,7 @@ impl Lyrics {
         }
         self.translate_task = None;
         match outcome {
-            Ok(translated) => {
-                self.keep_translation(id.to_owned(), hit.clone(), translated, cx)
-            }
+            Ok(translated) => self.keep_translation(id.to_owned(), hit.clone(), translated, cx),
             Err(error) => {
                 // Only the failure's kind is logged: a provider error can name
                 // the request it failed on, and a key must never reach the log.
@@ -1202,8 +1191,7 @@ impl Lyrics {
         if !settings.lyrics_translation_enabled() {
             return Some("disabled");
         }
-        if request.provider.needs_key()
-            && !music::translate::has_translation_key(request.provider)
+        if request.provider.needs_key() && !music::translate::has_translation_key(request.provider)
         {
             return Some("no-key");
         }
@@ -1223,9 +1211,10 @@ impl Lyrics {
         kind: music::translate::FailureKind,
         cx: &mut Context<Self>,
     ) {
-        let toasted = self.translate_failed_for.as_ref().is_some_and(|failed| {
-            failed.0 == id && failed.1 == provider_name
-        });
+        let toasted = self
+            .translate_failed_for
+            .as_ref()
+            .is_some_and(|failed| failed.0 == id && failed.1 == provider_name);
         if toasted {
             return;
         }
@@ -1360,8 +1349,7 @@ impl Lyrics {
                         hit.lyrics = lyrics.clone();
                         changed = true;
                     }
-                    if let Some((_, found)) =
-                        this.recent.iter_mut().find(|(held, _)| *held == id)
+                    if let Some((_, found)) = this.recent.iter_mut().find(|(held, _)| *held == id)
                         && let Some(hit) =
                             found.hits.iter_mut().find(|hit| same(hit, &untranslated))
                         && !translated(&hit.lyrics)
@@ -1431,7 +1419,6 @@ fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
         && left.duration == right.duration
         && left.lyrics.worded() == right.lyrics.worded()
 }
-
 
 /// Whether a sheet already carries a translation: any translated line, or a translated
 /// plain text.

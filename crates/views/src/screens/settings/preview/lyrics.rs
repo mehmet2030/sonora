@@ -182,9 +182,8 @@ fn sample() -> Vec<LyricsLine> {
                 text: i18n::lookup(ROMANIZED, None).to_string(),
                 writing_system: WritingSystem::Japanese,
             });
-            let translated = (index == SUNG_LINE).then(|| {
-                i18n::lookup("settings-lyrics-sample-translated", None).to_string()
-            });
+            let translated = (index == SUNG_LINE)
+                .then(|| i18n::lookup("settings-lyrics-sample-translated", None).to_string());
             LyricsLine {
                 start,
                 end: Some(start + SUNG),

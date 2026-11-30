@@ -501,9 +501,11 @@ impl SettingsView {
             .sticky()
             .items(
                 std::iter::once(("", t!("settings-translation-language-app")))
-                    .chain(Language::ALL.into_iter().map(|language| {
-                        (language.id(), SharedString::from(language.label()))
-                    }))
+                    .chain(
+                        Language::ALL
+                            .into_iter()
+                            .map(|language| (language.id(), SharedString::from(language.label()))),
+                    )
                     .map(|(id, label)| {
                         let selected = chosen == id;
                         MenuItem::new(id, label)
@@ -656,8 +658,7 @@ impl SettingsView {
                         if custom {
                             let base_url =
                                 this.translation_base_url.read(cx).text().trim().to_owned();
-                            let model =
-                                this.translation_model.read(cx).text().trim().to_owned();
+                            let model = this.translation_model.read(cx).text().trim().to_owned();
                             this.settings.update(cx, |settings, cx| {
                                 // An emptied field keeps what was saved before, the
                                 // way an empty key keeps the key already saved.
@@ -670,7 +671,8 @@ impl SettingsView {
                             });
                         }
                         if saved {
-                            this.translation_key.update(cx, |input, cx| input.set_text("", cx));
+                            this.translation_key
+                                .update(cx, |input, cx| input.set_text("", cx));
                         }
                         cx.notify();
                     })),
@@ -681,9 +683,18 @@ impl SettingsView {
 
 pub(super) fn translation_provider_copy(provider: Provider) -> (&'static str, &'static str) {
     match provider {
-        Provider::Google => ("translation-provider-google", "settings-translation-provider-google"),
-        Provider::Gemini => ("translation-provider-gemini", "settings-translation-provider-gemini"),
-        Provider::OpenAI => ("translation-provider-openai", "settings-translation-provider-openai"),
+        Provider::Google => (
+            "translation-provider-google",
+            "settings-translation-provider-google",
+        ),
+        Provider::Gemini => (
+            "translation-provider-gemini",
+            "settings-translation-provider-gemini",
+        ),
+        Provider::OpenAI => (
+            "translation-provider-openai",
+            "settings-translation-provider-openai",
+        ),
         Provider::OpenAiCompatible => (
             "translation-provider-openai-compatible",
             "settings-translation-provider-openai-compatible",
