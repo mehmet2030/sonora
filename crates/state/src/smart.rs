@@ -61,9 +61,9 @@ pub fn smart_tracks(id: &str, cx: &App) -> Vec<Track> {
     let library = sonora.library.read(cx);
     let history = sonora.history.read(cx);
     match id {
-        SMART_FAVORITES => favorites(&library),
-        SMART_MOST_PLAYED => most_played(&library, &history),
-        SMART_RECENTLY_ADDED => recently_added(&library),
+        SMART_FAVORITES => favorites(library),
+        SMART_MOST_PLAYED => most_played(library, history),
+        SMART_RECENTLY_ADDED => recently_added(library),
         _ => Vec::new(),
     }
 }
@@ -141,7 +141,7 @@ fn dedupe(tracks: &mut Vec<Track>) {
 
 /// Newest `added_at` first, with tracks that have none last.
 fn sort_by_added_desc(tracks: &mut [Track]) {
-    tracks.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+    tracks.sort_by_key(|a| std::cmp::Reverse(a.added_at));
 }
 
 /// The ids of the 200 most played tracks, seeding the counts from `plays` first.
