@@ -1076,12 +1076,7 @@ impl Lyrics {
         match attempt.outcome {
             Ok(translated) => {
                 self.translate_task = None;
-                self.keep_translation(
-                    attempt.id.to_owned(),
-                    attempt.hit.clone(),
-                    translated,
-                    cx,
-                );
+                self.keep_translation(attempt.id.to_owned(), attempt.hit.clone(), translated, cx);
             }
             Err(error) => {
                 let kind = music::translate::classify_error(&error, attempt.request);
@@ -1146,11 +1141,7 @@ impl Lyrics {
 
     /// Settles the delayed retry. It never schedules another: a second rate limit
     /// is toasted about like any other failure.
-    fn finish_delayed_attempt(
-        &mut self,
-        attempt: TranslationAttempt<'_>,
-        cx: &mut Context<Self>,
-    ) {
+    fn finish_delayed_attempt(&mut self, attempt: TranslationAttempt<'_>, cx: &mut Context<Self>) {
         if let Some(reason) = self.translation_skip_reason(
             attempt.generation,
             attempt.id,
