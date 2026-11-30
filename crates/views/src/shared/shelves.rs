@@ -229,6 +229,7 @@ impl Shelves {
     /// content by the page inset on either side and fades its cards out across that inset, so
     /// at rest the fades lie over empty room. With bento on, the card's own padding takes the
     /// inset's place, and the section draws inside its own rounded card.
+    #[allow(clippy::too_many_arguments)]
     fn rail(
         &self,
         place: usize,
