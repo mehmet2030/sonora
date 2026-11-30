@@ -27,7 +27,7 @@ use gpui::{
     WindowBounds, point, px, size,
 };
 use lyrics::LOCAL;
-use music::{Codec, Quality, Transcode, WritingSystem};
+use music::{Codec, Quality, Transcode, WritingSystem, translate::Provider};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use rusqlite::{OptionalExtension, params};
 use scrobble::Account;
@@ -500,6 +500,19 @@ struct Values {
     panel_lyrics_scale: f32,
     fullscreen_lyrics_scale: f32,
     romanization_scripts: RomanizationScripts,
+    /// Whether lyrics are translated into the language chosen in Settings, with the
+    /// translation shown under each line.
+    lyrics_translation_enabled: bool,
+    /// The service that translates lyrics: the free Google endpoint, Gemini, OpenAI,
+    /// or an OpenAI-compatible endpoint at the server address below.
+    translation_provider: Provider,
+    /// The server address for the OpenAI-compatible service, empty for OpenAI's own.
+    translation_base_url: String,
+    /// The model name for the OpenAI-compatible service, empty for OpenAI's own.
+    translation_model: String,
+    /// The language lyrics are translated into, by its id. Empty follows the app
+    /// language.
+    translation_language: String,
     adaptive_menu: bool,
     check_updates: bool,
     /// Whether a release found is downloaded in the background and installed the next time
@@ -854,6 +867,11 @@ impl Default for Values {
             panel_lyrics_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_lyrics_scale: DEFAULT_LYRICS_SCALE,
             romanization_scripts: RomanizationScripts::default(),
+            lyrics_translation_enabled: true,
+            translation_provider: Provider::default(),
+            translation_base_url: String::new(),
+            translation_model: String::new(),
+            translation_language: String::new(),
             adaptive_menu: false,
             check_updates: cfg!(target_os = "windows") || updates_itself(),
             auto_update: true,
@@ -1436,6 +1454,52 @@ impl AppSettings {
 
     pub fn romanization_scripts(&self) -> RomanizationScripts {
         self.values.romanization_scripts
+    }
+
+    pub fn lyrics_translation_enabled(&self) -> bool {
+        self.values.lyrics_translation_enabled
+    }
+
+    pub fn translation_provider(&self) -> Provider {
+        self.values.translation_provider
+    }
+
+    pub fn translation_base_url(&self) -> &str {
+        &self.values.translation_base_url
+    }
+
+    pub fn translation_model(&self) -> &str {
+        &self.values.translation_model
+    }
+
+    /// The language lyrics are translated into, by its id. Empty follows the app language.
+    pub fn translation_language(&self) -> &str {
+        &self.values.translation_language
+    }
+
+    /// Whether a key is saved for the translation provider. Always false for Google.
+    pub fn translation_key_saved(&self, provider: Provider) -> bool {
+        music::translate::has_translation_key(provider)
+    }
+
+    /// The language lyrics are translated into, as a BCP 47 tag: the chosen language,
+    /// or the app language when none is chosen.
+    pub fn translation_target(&self) -> String {
+        match self.values.translation_language.trim() {
+            "" => i18n::language().id().to_owned(),
+            language => language.to_owned(),
+        }
+    }
+
+    /// What a translation run needs: the chosen provider, server address, model name,
+    /// and target language.
+    pub fn translation_request(&self) -> music::translate::TranslateRequest {
+        music::translate::TranslateRequest {
+            provider: self.values.translation_provider,
+            base_url: self.values.translation_base_url.clone(),
+            model: self.values.translation_model.clone(),
+            target: self.translation_target(),
+        }
     }
 
     pub fn adaptive_menu(&self) -> bool {
@@ -2125,6 +2189,56 @@ impl AppSettings {
             .romanization_scripts
             .set(writing_system, enabled);
         self.schedule_save(cx);
+    }
+
+    pub fn set_lyrics_translation_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.lyrics_translation_enabled = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_provider(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        self.values.translation_provider = provider;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_base_url(&mut self, base_url: &str, cx: &mut Context<Self>) {
+        self.values.translation_base_url = base_url.to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_model(&mut self, model: &str, cx: &mut Context<Self>) {
+        self.values.translation_model = model.to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_language(&mut self, language: &str, cx: &mut Context<Self>) {
+        self.values.translation_language = language.to_owned();
+        self.schedule_save(cx);
+    }
+
+    /// Saves `key` for the translation provider in the app's credentials storage. Google
+    /// needs no key, and an empty key saves nothing, so a first press cannot silently keep
+    /// nothing. The key itself is never logged.
+    pub fn save_translation_key(
+        &mut self,
+        provider: Provider,
+        key: String,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        if provider == Provider::Google || key.trim().is_empty() {
+            return Ok(());
+        }
+        match music::translate::save_translation_key(provider, &key) {
+            Ok(()) => {
+                log::info!("translation: saved a {provider:?} key");
+                cx.notify();
+                Ok(())
+            }
+            Err(error) => {
+                log::warn!("translation: cannot save a {provider:?} key: {error:#}");
+                Err(error)
+            }
+        }
     }
 
     pub fn set_adaptive_menu(&mut self, adaptive_menu: bool, cx: &mut Context<Self>) {
