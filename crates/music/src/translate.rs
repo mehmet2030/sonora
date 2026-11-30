@@ -403,7 +403,9 @@ pub async fn translate_sheet(
             for (line, translated) in lines.iter_mut().zip(translated) {
                 line.translated = translated;
             }
-            Ok(Lyrics::Synced { lines: lines.into() })
+            Ok(Lyrics::Synced {
+                lines: lines.into(),
+            })
         }
         Lyrics::Plain {
             text,
@@ -669,11 +671,7 @@ async fn translate_google_line_by_line(
 /// An error status answers a classified error carrying the wait the endpoint asked
 /// for, read before the response is dropped: the usual error helper throws the
 /// headers away with it.
-async fn google_answer(
-    http: &reqwest::Client,
-    text: &str,
-    target: &str,
-) -> anyhow::Result<String> {
+async fn google_answer(http: &reqwest::Client, text: &str, target: &str) -> anyhow::Result<String> {
     let response = http
         .post(GOOGLE_URL)
         .query(&[
@@ -761,8 +759,8 @@ async fn translate_gemini(
     request: &TranslateRequest,
     http: &reqwest::Client,
 ) -> anyhow::Result<Vec<Option<String>>> {
-    let key = load_translation_key(Provider::Gemini)
-        .context("Gemini needs an API key in Settings")?;
+    let key =
+        load_translation_key(Provider::Gemini).context("Gemini needs an API key in Settings")?;
     // Gemini always uses its own model: the model name in Settings belongs to the
     // OpenAI-compatible provider, and a stale one here used to ask for a model that
     // does not exist.
@@ -807,10 +805,7 @@ async fn translate_gemini(
             Some("SAFETY") | Some("MAX_TOKENS")
         );
     if blocked {
-        return Err(anyhow::Error::new(KindedError(
-            FailureKind::Blocked,
-            None,
-        )));
+        return Err(anyhow::Error::new(KindedError(FailureKind::Blocked, None)));
     }
     let parts = candidate
         .get("content")
@@ -1048,10 +1043,7 @@ mod tests {
         assert_eq!(FailureKind::NoBaseUrl.token(), "no-base-url");
         assert_eq!(FailureKind::NoModel.token(), "no-model");
         assert_eq!(FailureKind::UnexpectedShape.token(), "unexpected-shape");
-        assert_eq!(
-            FailureKind::GoogleUnparseable.token(),
-            "google-unparseable"
-        );
+        assert_eq!(FailureKind::GoogleUnparseable.token(), "google-unparseable");
         assert_eq!(FailureKind::Blocked.token(), "blocked");
         assert_eq!(FailureKind::Cancelled.token(), "cancelled");
         assert_eq!(FailureKind::Unknown.token(), "unknown");
@@ -1165,10 +1157,7 @@ mod tests {
     #[test]
     fn an_answer_that_only_repeats_its_line_is_not_a_translation() {
         assert_eq!(drop_identical("Hello", Some("Hello".to_owned())), None);
-        assert_eq!(
-            drop_identical("Hello", Some("  Hello  ".to_owned())),
-            None
-        );
+        assert_eq!(drop_identical("Hello", Some("  Hello  ".to_owned())), None);
         assert_eq!(
             drop_identical("Hello", Some("Bonjour".to_owned())),
             Some("Bonjour".to_owned())
@@ -1178,7 +1167,8 @@ mod tests {
 
     #[test]
     fn parses_the_usual_google_shape() {
-        let body = r#"[[["Hola","Hello",null,null,10],[" mundo"," world",null,null,10]],null,"en"]"#;
+        let body =
+            r#"[[["Hola","Hello",null,null,10],[" mundo"," world",null,null,10]],null,"en"]"#;
         assert_eq!(parse_google_body(body).as_deref(), Some("Hola mundo"));
     }
 
@@ -1190,7 +1180,8 @@ mod tests {
 
     #[test]
     fn parses_the_sentences_google_shape() {
-        let body = r#"{"sentences":[{"trans":"Hola","orig":"Hello"},{"trans":" mundo","orig":" world"}]}"#;
+        let body =
+            r#"{"sentences":[{"trans":"Hola","orig":"Hello"},{"trans":" mundo","orig":" world"}]}"#;
         assert_eq!(parse_google_body(body).as_deref(), Some("Hola mundo"));
     }
 
@@ -1211,20 +1202,13 @@ mod tests {
         assert_eq!(align_exact("one\ntwo\nthree", 2), None);
         assert_eq!(
             align_exact("one\n  \nthree", 3),
-            Some(vec![
-                Some("one".to_owned()),
-                None,
-                Some("three".to_owned())
-            ])
+            Some(vec![Some("one".to_owned()), None, Some("three".to_owned())])
         );
     }
 
     #[test]
     fn a_short_ai_answer_leaves_the_missing_lines_blank() {
-        assert_eq!(
-            align_lenient("one", 2),
-            vec![Some("one".to_owned()), None]
-        );
+        assert_eq!(align_lenient("one", 2), vec![Some("one".to_owned()), None]);
         assert_eq!(
             align_lenient("one\ntwo\nthree", 2),
             vec![Some("one".to_owned()), Some("two".to_owned())]

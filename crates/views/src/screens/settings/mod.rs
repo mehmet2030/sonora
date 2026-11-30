@@ -522,8 +522,11 @@ impl SettingsView {
 
         // the key field starts empty and stays that way: a saved key is never read back, and
         // typing one saves nothing until the Save row below it is pressed
-        let translation_key =
-            cx.new(|cx| Input::new("settings-translation-key-hint", cx).masked().compact());
+        let translation_key = cx.new(|cx| {
+            Input::new("settings-translation-key-hint", cx)
+                .masked()
+                .compact()
+        });
         // typing a key changes whether Save stands enabled, without saving anything
         cx.observe(&translation_key, |_, _, cx| cx.notify())
             .detach();

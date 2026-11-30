@@ -2856,9 +2856,7 @@ pub(crate) fn verse(
                 )
                 .when_some(
                     selected_translation(&line.translated, look.translation),
-                    |this, text| {
-                        this.child(translation_lyrics_lane(text, None, look.lane, theme))
-                    },
+                    |this, text| this.child(translation_lyrics_lane(text, None, look.lane, theme)),
                 ),
         )
         .when(haze > 0., |this| this.opacity(1. - VEIL * haze))
