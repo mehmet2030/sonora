@@ -103,6 +103,12 @@ smart-rules-problem-compared = The value does not fit the rule
 smart-rules-problem-boolean = A boolean field takes a truth value
 smart-rules-problem-bad-order = The order is asc or desc
 
+# smart playlists
+smart-playlists = Smart playlists
+smart-favorites = Favorite songs
+smart-most-played = Most played
+smart-recently-added = Recently added
+
 # playlist editor
 playlist-name-placeholder = Playlist name
 playlist-create-title = Create playlist
