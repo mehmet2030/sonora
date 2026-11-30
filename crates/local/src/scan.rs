@@ -151,6 +151,32 @@ fn scan_running(
     };
     files.retain(|file| !failed(&file.path));
     folders.retain(|folder| !failed(&folder.path));
+    // Songs opened straight from disk live outside every scanned folder, so the walk
+    // above never sees them. The index still remembers them from the open, so they are
+    // readmitted here: remembered when unchanged, re-read when moved, and left alone
+    // when gone, so their row stays for when they come back. A file under a scanned
+    // folder is already in `files` and is skipped, and the format filter applies here
+    // too, so a filtered-out format never sneaks back in.
+    let mut outside = Vec::new();
+    for (path, known) in &remembered.files {
+        if reached.iter().any(|root| path.starts_with(root)) {
+            continue;
+        }
+        if !is_audio_file(path, formats) {
+            continue;
+        }
+        let Some((mtime, size)) = stat(path) else {
+            continue;
+        };
+        outside.push(Found {
+            path: path.clone(),
+            mtime,
+            size,
+            known: known.mtime == mtime && known.size == size,
+        });
+    }
+    outside.sort_by(|a, b| a.path.cmp(&b.path));
+    files.extend(outside);
     let found = files.len();
     // Every folder is looked at again for an artist portrait, so the count covers both passes
     // and the percentage does not sit at full while the second one runs.
