@@ -102,6 +102,10 @@ smart-rules-problem-truth = شرط مقدار درستی می‌خواهد
 smart-rules-problem-compared = مقدار با شرط جور نیست
 smart-rules-problem-boolean = فیلد منطقی مقدار درستی می‌خواهد
 smart-rules-problem-bad-order = ترتیب صعودی یا نزولی است
+smart-playlists = لیست‌های پخش هوشمند
+smart-favorites = آهنگ‌های دلخواه
+smart-most-played = بیشترین پخش‌شده
+smart-recently-added = اخیراً اضافه‌شده
 
 # playlist editor
 playlist-name-placeholder = نام لیست پخش
