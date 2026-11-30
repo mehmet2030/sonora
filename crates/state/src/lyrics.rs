@@ -933,6 +933,9 @@ impl Lyrics {
         let target = request.target.clone();
         let first_request = request.clone();
         let outcome_request = request;
+        // The cache lookup below moves its own copy: the track id still belongs to
+        // the run that settles the attempt.
+        let cache_id = id.clone();
         let source = hit.source;
         let io = self.io.clone();
         let http = self.http.clone();
@@ -950,7 +953,7 @@ impl Lyrics {
                 // A translation already kept for these words in this language is
                 // re-attached with no request: switching languages, or replaying a
                 // track, never spends a request twice.
-                let key = translation_key(&id, &first_lyrics, &target);
+                let key = translation_key(&cache_id, &first_lyrics, &target);
                 if let Some((stored, _)) = store.get(&key, &[source])
                     && let Some(stored) = stored.into_iter().next()
                     && translated(&stored.lyrics)
