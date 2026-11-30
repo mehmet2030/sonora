@@ -1161,6 +1161,7 @@ mod tests {
             &mut folders,
             &music::progress::start(),
             &mut Vec::new(),
+            None,
         );
 
         let paths: Vec<PathBuf> = found.into_iter().map(|file| file.path).collect();
