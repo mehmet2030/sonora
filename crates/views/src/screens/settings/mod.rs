@@ -317,9 +317,6 @@ pub struct SettingsView {
     connect_name: Entity<Input>,
     /// The address of the listener's own Sonora Sessions server.
     sessions_server: Entity<Input>,
-    connect_name: Entity<Input>,
-    /// The address of the listener's own Sonora Sessions server.
-    sessions_server: Entity<Input>,
     /// The API key typed for the selected translation provider. It starts empty and is never
     /// pre-filled: a saved key is never read back into the UI, and typing here saves nothing
     /// until the Save row below it is pressed.
@@ -328,9 +325,6 @@ pub struct SettingsView {
     translation_base_url: Entity<Input>,
     /// The model the OpenAI-compatible translation server is asked for.
     translation_model: Entity<Input>,
-    /// The service whose link dialog is open, by slug.
-    scrobble_prompt: Option<&'static str>,
-    /// The provider whose sign-in choice is up, by slug and name.
     /// The formats a folder scan keeps, typed as a comma-separated list. Typing here
     /// saves it at once; the next scan reads it.
     scan_formats: Entity<Input>,
@@ -517,9 +511,6 @@ impl SettingsView {
         cx.observe(&sessions_server, |_, _, cx| cx.notify())
             .detach();
 
-        cx.observe(&sessions_server, |_, _, cx| cx.notify())
-            .detach();
-
         // the key field starts empty and stays that way: a saved key is never read back, and
         // typing one saves nothing until the Save row below it is pressed
         let translation_key = cx.new(|cx| {
@@ -538,9 +529,6 @@ impl SettingsView {
         let typed = settings.read(cx).translation_model().to_owned();
         translation_model.update(cx, |input, cx| input.set_text(typed, cx));
 
-        let popovers = Popovers::default();
-        let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
-        let previews = preview::Previews::new(cx);
         let scan_formats = cx.new(|cx| Input::new("settings-scan-formats-hint", cx).compact());
         let formats = settings.read(cx).scan_formats();
         scan_formats.update(cx, |input, cx| input.set_text(formats, cx));
@@ -612,15 +600,9 @@ impl SettingsView {
             scrobble_second: cx.new(|cx| Input::new("settings-scrobble-secret", cx)),
             connect_name,
             sessions_server,
-            scrobble_second: cx.new(|cx| Input::new("settings-scrobble-secret", cx)),
-            connect_name,
-            sessions_server,
             translation_key,
             translation_base_url,
             translation_model,
-            scrobble_prompt: None,
-            languages,
-            typefaces,
             scan_formats,
             scrobble_prompt: None,
             languages,
