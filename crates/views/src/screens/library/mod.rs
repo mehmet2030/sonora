@@ -1278,6 +1278,7 @@ impl LibraryView {
             .pt(inset)
             .child(head(0, t!("smart-playlists"), cx))
             .child(CardGrid::new(layout).children(cards))
+            .into_any_element()
     }
 
     fn artist_card(

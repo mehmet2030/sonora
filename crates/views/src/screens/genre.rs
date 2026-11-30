@@ -147,6 +147,7 @@ impl Render for GenreView {
         let sections = detail.sections();
         let empty = !loading && sections.is_empty();
         let (mode, width) = (self.mode, self.width);
+        let bento = self.settings.read(cx).bento();
         let shelves = match category_directory(&sections) {
             Some(categories) => vec![shelves::categories(
                 "genre-directory",
@@ -158,7 +159,7 @@ impl Render for GenreView {
                 .shelves
                 .update(cx, |shelves, cx| match loading && sections.is_empty() {
                     true => shelves.pending(width, window, cx),
-                    false => vec![shelves.render(sections, mode, width, window, cx)],
+                    false => vec![shelves.render(sections, mode, bento, width, window, cx)],
                 }),
         };
 
