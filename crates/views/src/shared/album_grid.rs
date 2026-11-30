@@ -102,10 +102,13 @@ impl RenderOnce for CardGrid {
         // card's place in its own row rather than in the whole grid, so every
         // row starts at the left edge instead of the second row landing offset.
         div().flex().flex_wrap().w_full().gap_y_6().children(
-            self.cards.into_iter().enumerate().map(move |(place, card)| {
-                let lead = layout.lead(place % columns);
-                div().flex_none().ml(lead).child(card)
-            }),
+            self.cards
+                .into_iter()
+                .enumerate()
+                .map(move |(place, card)| {
+                    let lead = layout.lead(place % columns);
+                    div().flex_none().ml(lead).child(card)
+                }),
         )
     }
 }
