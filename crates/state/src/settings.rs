@@ -717,6 +717,8 @@ struct Appearance {
     row_size: String,
     /// How wide pages stretch on a wide window, by its id. See `PageWidth`.
     page_width: String,
+    /// Whether each home section renders inside its own rounded card.
+    bento: bool,
     /// Whether the app paints its frosted treatments. The key kept its old name, which stood
     /// for a blurred desktop behind the window, so a stored preference carries over.
     blur: bool,
@@ -1057,6 +1059,7 @@ impl Default for Appearance {
             rounding: Rounding::Rounded.id().to_owned(),
             row_size: RowSize::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
+            bento: false,
             blur: true,
             blur_window: true,
             font_size: DEFAULT_FONT_SIZE,
@@ -1708,6 +1711,11 @@ impl AppSettings {
     /// How wide pages stretch on a wide window. An unknown saved id reads as centred.
     pub fn page_width(&self) -> PageWidth {
         PageWidth::from_id(&self.values.appearance.page_width)
+    }
+
+    /// Whether each home section renders inside its own rounded card.
+    pub fn bento(&self) -> bool {
+        self.values.appearance.bento
     }
 
     /// Whether the app paints its frosted treatments. See `ui::blurring`.
@@ -2710,6 +2718,17 @@ impl AppSettings {
             return;
         }
         self.values.appearance.page_width = width.id().to_owned();
+        cx.refresh_windows();
+        self.schedule_save(cx);
+    }
+
+    /// Saves the bento layout and redraws every window, since the home screen reads it while
+    /// rendering.
+    pub fn set_bento(&mut self, bento: bool, cx: &mut Context<Self>) {
+        if self.bento() == bento {
+            return;
+        }
+        self.values.appearance.bento = bento;
         cx.refresh_windows();
         self.schedule_save(cx);
     }
