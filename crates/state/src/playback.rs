@@ -1707,7 +1707,8 @@ impl Playback {
                     }
                     report_unread(&unread, tracks.is_empty(), cx);
                     if remembered > 0 {
-                        this.session.update(cx, |session, cx| session.note_local_changed(cx));
+                        this.session
+                            .update(cx, |session, cx| session.note_local_changed(cx));
                     }
                     if tracks.is_empty() {
                         return;

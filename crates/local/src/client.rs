@@ -270,7 +270,11 @@ impl LocalClient {
         let Some(id) = track.id.as_deref() else {
             return;
         };
-        if scanned.tracks.iter().any(|held| held.id.as_deref() == Some(id)) {
+        if scanned
+            .tracks
+            .iter()
+            .any(|held| held.id.as_deref() == Some(id))
+        {
             return;
         }
         scanned.tracks.push(track.clone());
@@ -318,7 +322,11 @@ impl LocalClient {
                 .id
                 .clone()
                 .unwrap_or_else(|| wire::artist_id(&artist_ref.name));
-            match scanned.artists.iter_mut().find(|artist| artist.id == artist_id) {
+            match scanned
+                .artists
+                .iter_mut()
+                .find(|artist| artist.id == artist_id)
+            {
                 Some(artist) => {
                     artist.added_at = artist.added_at.max(track.added_at);
                 }
