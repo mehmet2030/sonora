@@ -34,6 +34,7 @@ mod session;
 mod settings;
 mod sheets;
 mod signal;
+mod smart;
 mod snapshot;
 mod soloist;
 mod song;
@@ -93,6 +94,7 @@ pub use settings::{
     remember_window, window_placement,
 };
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
+pub use smart::{is_smart, smart_playlist, smart_playlists, smart_tracks};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;

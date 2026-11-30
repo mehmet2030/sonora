@@ -1892,6 +1892,11 @@ impl Library {
         self.held(Shelf::of(id)).favorites()
     }
 
+    /// The shelf's favorite tracks, without cloning them.
+    pub fn favorite_tracks(&self, shelf: Shelf) -> &[Track] {
+        self.held(shelf).favorites().map_or(&[], |favorites| favorites.tracks)
+    }
+
     pub fn pending(&self, track_id: &str) -> bool {
         self.pending.contains_key(track_id)
     }
@@ -3119,6 +3124,14 @@ impl Library {
     /// them back. They all have to sit on the shelf of the first. A failure after some went
     /// through stops the rest, and only the ones that went are reported.
     pub fn remove_playlists_from_library(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        // Smart playlists are derived, not stored, so they can never be removed.
+        let ids: Vec<String> = ids
+            .into_iter()
+            .filter(|id| !crate::smart::is_smart(id))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
         let Some(first) = ids.first() else {
             return;
         };
