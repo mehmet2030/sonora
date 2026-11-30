@@ -1003,9 +1003,13 @@ impl SearchView {
     /// The page search shows in place of its results. Nothing here works without the network,
     /// so the No connection state covers the whole screen the moment it is gone, and a failed
     /// search or a failed browse shows its own reason otherwise. Asking again is the retry,
-    /// since neither loader counts a failure as served.
+    /// since neither loader counts a failure as served. A failed search that found local
+    /// matches shows those instead: the provider being unreachable never hides the library.
     fn failure(&self, asked: bool, gutter: Pixels, cx: &Context<Self>) -> Option<AnyElement> {
         if Sonora::global(cx).session.read(cx).local_only() {
+            return None;
+        }
+        if asked && !self.search.read(cx).hits().is_empty() {
             return None;
         }
         let offline = Network::lost(cx);
