@@ -1270,11 +1270,15 @@ impl LibraryView {
                 .flat()
                 .into_any_element()
         });
+        // The strip sits outside the page's scroller, so it takes the scroller's
+        // centring margin itself: without it the smart cards start at the window's
+        // edge while the lists below start a margin further in, and the second row
+        // lands offset.
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .px(inset)
+            .px(crate::chrome::Chrome::margin(window, cx) + inset)
             .pt(inset)
             .child(head(0, t!("smart-playlists"), cx))
             .child(CardGrid::new(layout).children(cards))
