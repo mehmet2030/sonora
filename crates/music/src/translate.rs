@@ -302,7 +302,7 @@ fn dominant_script(texts: &[String]) -> Option<WritingSystem> {
 }
 
 fn is_kana(letter: char) -> bool {
-    matches!(letter as u32, 0x3040..=0x309f | 0x30a0..=0x30ff)
+    matches!(letter as u32, 0x3040..=0x30ff)
 }
 
 fn system_of(letter: char) -> WritingSystem {
