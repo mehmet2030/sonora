@@ -1617,6 +1617,12 @@ impl Session {
         self.set_local_folders(self.local_folders.clone(), depth, cx);
     }
 
+    /// Notes that the local library gained a file outside a scan, so views listening for
+    /// local changes read the library again.
+    pub fn note_local_changed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(SessionEvent::LocalChanged);
+    }
+
     /// Points the local library at `folders` and scans them. A scan already under way is
     /// cancelled first: its folders may be the ones just removed, and two scans would only
     /// fight over the same disk. The new scan goes as deep as the deepest one still pending.
