@@ -130,9 +130,7 @@ impl Shelves {
                 let shelves = view.read(cx);
 
                 match mode {
-                    Mode::Grid => {
-                        shelves.rail(place, &sections, bento, width, &holder, window, cx)
-                    }
+                    Mode::Grid => shelves.rail(place, &sections, bento, width, &holder, window, cx),
                     Mode::List => shelves.lane(place, section, bento, width, window, cx),
                 }
             });
@@ -167,8 +165,7 @@ impl Shelves {
             }
         };
 
-        head
-            + body
+        head + body
             + match bento {
                 true => BENTO_PAD * 2.,
                 false => px(0.),
