@@ -1477,6 +1477,11 @@ impl AppSettings {
         &self.values.translation_language
     }
 
+    /// Whether a key is saved for the translation provider. Always false for Google.
+    pub fn translation_key_saved(&self, provider: Provider) -> bool {
+        music::translate::has_translation_key(provider)
+    }
+
     /// The language lyrics are translated into, as a BCP 47 tag: the chosen language,
     /// or the app language when none is chosen.
     pub fn translation_target(&self) -> String {
@@ -2209,6 +2214,31 @@ impl AppSettings {
     pub fn set_translation_language(&mut self, language: &str, cx: &mut Context<Self>) {
         self.values.translation_language = language.to_owned();
         self.schedule_save(cx);
+    }
+
+    /// Saves `key` for the translation provider in the app's credentials storage. Google
+    /// needs no key, and an empty key saves nothing, so a first press cannot silently keep
+    /// nothing. The key itself is never logged.
+    pub fn save_translation_key(
+        &mut self,
+        provider: Provider,
+        key: String,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        if provider == Provider::Google || key.trim().is_empty() {
+            return Ok(());
+        }
+        match music::translate::save_translation_key(provider, &key) {
+            Ok(()) => {
+                log::info!("translation: saved a {provider:?} key");
+                cx.notify();
+                Ok(())
+            }
+            Err(error) => {
+                log::warn!("translation: cannot save a {provider:?} key: {error:#}");
+                Err(error)
+            }
+        }
     }
 
     pub fn set_adaptive_menu(&mut self, adaptive_menu: bool, cx: &mut Context<Self>) {
