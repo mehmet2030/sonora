@@ -663,10 +663,10 @@ impl SettingsView {
                                 // An emptied field keeps what was saved before, the
                                 // way an empty key keeps the key already saved.
                                 if !base_url.is_empty() {
-                                    settings.set_translation_base_url(base_url, cx);
+                                    settings.set_translation_base_url(&base_url, cx);
                                 }
                                 if !model.is_empty() {
-                                    settings.set_translation_model(model, cx);
+                                    settings.set_translation_model(&model, cx);
                                 }
                             });
                         }
