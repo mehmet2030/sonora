@@ -514,6 +514,10 @@ settings-rescan = Rescan
 settings-rescan-tooltip = Full library rescan
 settings-scan-walking = Scanning…
 settings-scan-done = Done in { $seconds }s
+settings-scan-formats = Only scan these formats
+settings-scan-formats-detail = When on, folder scans keep only the formats listed below
+settings-scan-formats-list = Formats
+settings-scan-formats-hint = mp3, flac, wav…
 settings-version = Version
 settings-version-detail = The build of sonora you are running
 

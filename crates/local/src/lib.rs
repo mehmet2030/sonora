@@ -14,7 +14,7 @@ mod tags;
 mod wire;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
@@ -31,6 +31,9 @@ pub struct LocalProvider {
     cache_dir: PathBuf,
     database: Database,
     index: index::Index,
+    /// The formats a folder scan keeps, or `None` for every audio format. Set from
+    /// settings before each scan; the worker reads it once and never writes it.
+    formats: RwLock<Option<Vec<String>>>,
 }
 
 impl LocalProvider {
@@ -39,6 +42,7 @@ impl LocalProvider {
             cache_dir,
             database,
             index: index::Index::new(cache),
+            formats: RwLock::new(None),
         }
     }
 
@@ -50,9 +54,10 @@ impl LocalProvider {
     ) -> Result<ProviderSession> {
         let cache_dir = self.cache_dir.clone();
         let index = self.index.clone();
+        let formats = self.formats.read().unwrap().clone();
         let roots = paths.clone();
         let mut scanned = tokio::task::spawn_blocking(move || {
-            scan::reserved(&paths, &cache_dir, &index, ticket, depth)
+            scan::reserved(&paths, &cache_dir, &index, ticket, depth, formats.as_deref())
         })
         .await
         .context("local scan task panicked")?
@@ -178,6 +183,10 @@ impl MusicProvider for LocalProvider {
         };
         self.scan_paths(paths, music::progress::reserve(), ScanDepth::Quick)
             .await
+    }
+
+    fn set_scan_formats(&self, formats: Option<Vec<String>>) {
+        *self.formats.write().unwrap() = formats;
     }
 
     async fn scan(
