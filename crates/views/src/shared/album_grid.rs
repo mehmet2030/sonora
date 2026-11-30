@@ -97,11 +97,15 @@ impl CardGrid {
 impl RenderOnce for CardGrid {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let layout = self.layout;
-        div().flex().w_full().children(
-            self.cards
-                .into_iter()
-                .enumerate()
-                .map(move |(column, card)| div().flex_none().ml(layout.lead(column)).child(card)),
+        let columns = layout.columns.max(1);
+        // Cards past the first row wrap onto the next one, and the lead is the
+        // card's place in its own row rather than in the whole grid, so every
+        // row starts at the left edge instead of the second row landing offset.
+        div().flex().flex_wrap().w_full().gap_y_6().children(
+            self.cards.into_iter().enumerate().map(move |(place, card)| {
+                let lead = layout.lead(place % columns);
+                div().flex_none().ml(lead).child(card)
+            }),
         )
     }
 }
@@ -371,5 +375,20 @@ mod tests {
     fn a_single_column_has_no_gap() {
         let layout = CardLayout::new(CARD_MIN, 1.);
         assert_eq!(layout.gap, Pixels::ZERO);
+    }
+
+    #[test]
+    fn a_wrapped_row_starts_at_the_left_edge() {
+        for (_, _, layout) in layouts() {
+            let columns = layout.columns.max(1);
+            for place in 0..columns * 3 {
+                let lead = layout.lead(place % columns);
+                if place % columns == 0 {
+                    assert_eq!(lead, Pixels::ZERO, "card {place} starts a row");
+                } else {
+                    assert!(lead >= CARD_GAP, "card {place} touches its neighbour");
+                }
+            }
+        }
     }
 }
