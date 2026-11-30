@@ -1149,7 +1149,9 @@ fn lyrics_snapshot(
         ..snapshot
     };
     match &hit.lyrics {
-        Sheet::Plain { text, romanized, .. } => {
+        Sheet::Plain {
+            text, romanized, ..
+        } => {
             let romanized: Vec<&str> = romanized
                 .iter()
                 .flat_map(|romanized| romanized.text.lines())
