@@ -75,6 +75,17 @@ impl Store {
                 ],
             )
             .context("cannot save listening history")?;
+        if let Err(error) = self.open().and_then(|connection| {
+            connection
+                .execute(
+                    "INSERT INTO play_counts (scope, provider, track_id, count, last_played_at) VALUES (?, ?, ?, 1, ?)
+                    ON CONFLICT(scope, provider, track_id) DO UPDATE SET count = play_counts.count + 1, last_played_at = excluded.last_played_at",
+                    params![scope, provider, track_id, played_at],
+                )
+                .context("cannot save play count")
+        }) {
+            log::warn!("history: cannot save play count: {error:#}");
+        }
         self.prune(scope)
     }
 
