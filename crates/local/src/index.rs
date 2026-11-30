@@ -114,6 +114,14 @@ impl Index {
         }
     }
 
+    /// Records one file the user opened, so the next scan keeps it even though no folder walk
+    /// reaches it. One file, written the way a scan writes its own rows.
+    pub fn remember(&self, path: &Path, known: Known) {
+        let mut changes = Changes::default();
+        changes.files.push((path.to_path_buf(), known));
+        self.save(&changes);
+    }
+
     /// Forgets every folder, so the next scan lists them all again and stats every file.
     #[cfg(test)]
     pub fn distrust(&self) {

@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Hold any menu button, drag onto an item and release to pick it in one gesture. Held, the account button lists every connected service and server to switch to.
 - Albums that span more than one disc show a heading over each disc, and each disc counts its songs from 1.
+- Automatic playlists for favorites, most played and recently added, a bento layout switch, songs opened from disk staying in the library, and a format filter for folder scans.
 
 ### Changed
 
@@ -22,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Long group names in Settings wrap onto a second line instead of running into the setting beside them.
+- Playlist cards sit in a tidy grid, and the smart playlists above the lists line up with the lists below.
 - Seeking into the last seconds of a song no longer leaves the next one stuck silent.
 - Sorting a long playlist or album by a column no longer holds the app up for most of a second.
 - While Spotify plays through Soloist, skipping, picking a song, seeking and dragging the volume take effect on screen at once, and the Sessions menu no longer lists Soloist as a device.
@@ -31,6 +33,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Rescanning local music or editing a song's tags no longer warns about every playlist song or favorite whose file you deleted.
 - A warning with a long list of problems stops after a few lines instead of running off the top of the window, and the full list goes to the log.
 - MP3 files with large cover art embedded in their tags play again instead of failing to load.
+- Songs opened straight from disk now join the library at once instead of waiting for the next scan, and stay there after restarts.
 
 ## [0.51.0] - 2026-11-28
 

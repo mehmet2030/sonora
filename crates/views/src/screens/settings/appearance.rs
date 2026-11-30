@@ -48,6 +48,7 @@ impl SettingsView {
                 Slot::Motion,
                 Slot::Pace,
                 Slot::Entries,
+                Slot::Bento,
             ]),
             Group::new("settings-group-window").rows(
                 [Slot::Opacity, Slot::Blur]
@@ -691,6 +692,21 @@ impl SettingsView {
         self.row(
             t!("settings-pace"),
             choices.name(t!("settings-pace")).into_any_element(),
+        )
+    }
+
+    pub(super) fn bento_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).bento();
+
+        self.row(
+            t!("settings-bento"),
+            Switch::new("bento", on)
+                .name(t!("settings-bento"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_bento(!on, cx));
+                }))
+                .into_any_element(),
         )
     }
 }

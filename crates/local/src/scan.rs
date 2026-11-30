@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use music::progress;
-use music::{Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track};
+use music::{AUDIO_EXTENSIONS, Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track};
 
 use super::index::{Changes, Index, Remembered};
 use super::remote;
@@ -17,11 +17,6 @@ const SEPARATORS: [char; 8] = ['-', '–', '—', '.', '_', '·', ':', ' '];
 const MAX_READERS: usize = 8;
 /// Working buffer for exact file fingerprints, independent of the size of a music file.
 const HASH_BUFFER: usize = 64 * 1024;
-
-const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "aifc", "wv",
-    "ape", "webm", "mka",
-];
 
 #[derive(Default)]
 pub struct Scanned {
@@ -84,7 +79,14 @@ pub(super) struct Look {
 #[cfg(test)]
 pub fn scan(roots: &[PathBuf], cache_dir: &Path, index: &Index) -> Scanned {
     let _scan = index.scanning();
-    scan_running(roots, cache_dir, index, progress::start(), ScanDepth::Quick)
+    scan_running(
+        roots,
+        cache_dir,
+        index,
+        progress::start(),
+        ScanDepth::Quick,
+        None,
+    )
 }
 
 /// Runs only the worker reserved by the current folder request and serializes index commits.
@@ -95,6 +97,7 @@ pub fn reserved(
     index: &Index,
     ticket: progress::Ticket,
     depth: ScanDepth,
+    formats: Option<&[String]>,
 ) -> Option<Scanned> {
     let _scan = index.scanning();
     let progress = progress::begin(ticket)?;
@@ -103,7 +106,7 @@ pub fn reserved(
         ScanDepth::Refresh => ScanDepth::Changed,
         depth => depth,
     };
-    let scanned = scan_running(roots, cache_dir, index, progress, depth);
+    let scanned = scan_running(roots, cache_dir, index, progress, depth, formats);
     ticket.live().then_some(scanned)
 }
 
@@ -115,6 +118,7 @@ fn scan_running(
     index: &Index,
     progress: progress::Scan,
     depth: ScanDepth,
+    formats: Option<&[String]>,
 ) -> Scanned {
     let started = std::time::Instant::now();
     let mut scanned = Scanned::default();
@@ -137,6 +141,7 @@ fn scan_running(
             &mut folders,
             &progress,
             &mut unavailable,
+            formats,
         );
     }
     let failed = |path: &Path| {
@@ -146,6 +151,32 @@ fn scan_running(
     };
     files.retain(|file| !failed(&file.path));
     folders.retain(|folder| !failed(&folder.path));
+    // Songs opened straight from disk live outside every scanned folder, so the walk
+    // above never sees them. The index still remembers them from the open, so they are
+    // readmitted here: remembered when unchanged, re-read when moved, and left alone
+    // when gone, so their row stays for when they come back. A file under a scanned
+    // folder is already in `files` and is skipped, and the format filter applies here
+    // too, so a filtered-out format never sneaks back in.
+    let mut outside = Vec::new();
+    for (path, known) in &remembered.files {
+        if reached.iter().any(|root| path.starts_with(root)) {
+            continue;
+        }
+        if !is_audio_file(path, formats) {
+            continue;
+        }
+        let Some((mtime, size)) = stat(path) else {
+            continue;
+        };
+        outside.push(Found {
+            path: path.clone(),
+            mtime,
+            size,
+            known: known.mtime == mtime && known.size == size,
+        });
+    }
+    outside.sort_by_key(|found| found.path.clone());
+    files.extend(outside);
     let found = files.len();
     // Every folder is looked at again for an artist portrait, so the count covers both passes
     // and the percentage does not sit at full while the second one runs.
@@ -677,6 +708,7 @@ fn walk(
     folders: &mut Vec<Folder>,
     progress: &progress::Scan,
     unavailable: &mut Vec<(PathBuf, String)>,
+    formats: Option<&[String]>,
 ) {
     let Some((mtime, _)) = stat(dir) else {
         unavailable.push((
@@ -710,7 +742,7 @@ fn walk(
                 return;
             };
             for path in &children.files {
-                if !is_audio_file(path) {
+                if !is_audio_file(path, formats) {
                     continue;
                 }
                 let found = match remembered.files.get(path) {
@@ -742,7 +774,15 @@ fn walk(
                 if !progress.live() {
                     return;
                 }
-                walk(child, remembered, files, folders, progress, unavailable);
+                walk(
+                    child,
+                    remembered,
+                    files,
+                    folders,
+                    progress,
+                    unavailable,
+                    formats,
+                );
             }
         }
         false => {
@@ -775,8 +815,16 @@ fn walk(
                     return;
                 }
                 if folder {
-                    walk(&path, remembered, files, folders, progress, unavailable);
-                } else if is_audio_file(&path) {
+                    walk(
+                        &path,
+                        remembered,
+                        files,
+                        folders,
+                        progress,
+                        unavailable,
+                        formats,
+                    );
+                } else if is_audio_file(&path, formats) {
                     let Some((mtime, size)) = stat(&path) else {
                         unavailable.push((
                             path.clone(),
@@ -824,7 +872,7 @@ fn stat(path: &Path) -> Option<(i64, u64)> {
     Some((i64::try_from(mtime).ok()?, metadata.len()))
 }
 
-fn dated(name: &str) -> (String, Option<i32>) {
+pub(crate) fn dated(name: &str) -> (String, Option<i32>) {
     let name = name.trim();
     if let Some(dated) = leading_year(name) {
         return dated;
@@ -886,13 +934,15 @@ fn trailing_plain_year(name: &str) -> Option<(String, Option<i32>)> {
     }
 }
 
-fn folder_name(dir: &Path) -> String {
+pub(crate) fn folder_name(dir: &Path) -> String {
     dir.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| dir.display().to_string())
 }
 
-fn is_audio_file(path: &Path) -> bool {
+/// Whether `path` is an audio file the scan keeps. `None` keeps every audio format the
+/// scanner knows; `Some` keeps only the formats listed.
+pub(crate) fn is_audio_file(path: &Path, formats: Option<&[String]>) -> bool {
     if path
         .file_name()
         .is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"))
@@ -903,7 +953,11 @@ fn is_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            AUDIO_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+            let extension = extension.to_ascii_lowercase();
+            match formats {
+                Some(formats) => formats.iter().any(|format| format == &extension),
+                None => AUDIO_EXTENSIONS.contains(&extension.as_str()),
+            }
         })
 }
 
@@ -1013,7 +1067,7 @@ mod tests {
             ("track.FLAC", true),
             ("._folder/track.mp3", true),
         ] {
-            assert_eq!(is_audio_file(Path::new(name)), expected, "{name}");
+            assert_eq!(is_audio_file(Path::new(name), None), expected, "{name}");
         }
     }
 
@@ -1107,6 +1161,7 @@ mod tests {
             &mut folders,
             &music::progress::start(),
             &mut Vec::new(),
+            None,
         );
 
         let paths: Vec<PathBuf> = found.into_iter().map(|file| file.path).collect();

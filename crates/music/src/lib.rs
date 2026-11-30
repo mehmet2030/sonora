@@ -31,12 +31,12 @@ use jiff::fmt::temporal::DateTimeParser;
 pub use calendar::ReleaseDate;
 pub use models::SearchPart;
 pub use models::{
-    Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, ReleaseType, RomanizedText,
-    SavedArtist, ScanDepth, ScanReport, Track, TrackKey, TrackTags, UserDetail, UserProfile, Voice,
-    WritingSystem,
+    AUDIO_EXTENSIONS, Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue,
+    ArtistProfile, ArtistRef, Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem,
+    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
+    LyricsQuery, LyricsWord, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
+    ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, Track, TrackKey, TrackTags,
+    UserDetail, UserProfile, Voice, WritingSystem,
 };
 pub use redact::redact;
 pub use smart::{
@@ -245,6 +245,14 @@ pub trait MusicApi: Send + Sync {
     /// Delete a track file from disk (only for local provider)
     async fn delete_track_file(&self, _track_id: &str) -> Result<()> {
         anyhow::bail!("this provider does not support file deletion")
+    }
+
+    /// Keeps files the user opened straight from disk, so they stay in the library instead of
+    /// living only in the queue. It answers how many files were new. A provider with no
+    /// library of its own keeps the default and keeps nothing. Reading tags and writing the
+    /// index row is file work, so callers run it off the render thread.
+    fn remember_opened(&self, _paths: &[PathBuf]) -> usize {
+        0
     }
 
     /// Tells the provider's own server whether a track is playing and where it is. It is sent on
@@ -1497,6 +1505,10 @@ pub trait MusicProvider: Send + Sync {
         self.sign_in(SignIn::Path(paths), Arc::new(|_| {}), receiver)
             .await
     }
+
+    /// Keeps the formats a folder scan reads, or `None` for every audio format. Only a
+    /// provider that scans files reads it; the rest ignore it.
+    fn set_scan_formats(&self, _formats: Option<Vec<String>>) {}
 
     async fn sign_in(
         &self,
