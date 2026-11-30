@@ -1020,6 +1020,17 @@ mod tests {
         }
     }
 
+    fn client() -> reqwest::Client {
+        // reqwest is built without a crypto provider, so a client built before one is
+        // installed panics. The app installs ring at startup; a test binary does not,
+        // so the tests install it here. A second install only means another test got
+        // there first.
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        reqwest::Client::new()
+    }
+
     #[test]
     fn only_google_needs_no_key() {
         assert_eq!(Provider::Google.name(), "Google Translate");
@@ -1244,7 +1255,7 @@ mod tests {
 
     #[tokio::test]
     async fn untranslatable_lines_are_never_sent() {
-        let http = reqwest::Client::new();
+        let http = client();
         let lines = vec!["♪".to_owned(), "...".to_owned()];
         let translated = translate_lines(&lines, &request("fa"), &http)
             .await
@@ -1257,7 +1268,7 @@ mod tests {
         let lyrics = Lyrics::Synced {
             lines: vec![line("مرحبا بالعالم"), line("هذه أغنية")].into(),
         };
-        let http = reqwest::Client::new();
+        let http = client();
         let translated = translate_sheet(&lyrics, &request("fa"), &http)
             .await
             .expect("skipped sheets do not fail");
@@ -1269,7 +1280,7 @@ mod tests {
         let lyrics = Lyrics::Synced {
             lines: vec![line("你好世界"), line("这是一首歌")].into(),
         };
-        let http = reqwest::Client::new();
+        let http = client();
         let translated = translate_sheet(&lyrics, &request("zh-CN"), &http)
             .await
             .expect("skipped sheets do not fail");
@@ -1283,7 +1294,7 @@ mod tests {
             romanized: None,
             translated: None,
         };
-        let http = reqwest::Client::new();
+        let http = client();
         let translated = translate_sheet(&lyrics, &request("fa"), &http)
             .await
             .expect("skipped sheets do not fail");
@@ -1295,7 +1306,7 @@ mod tests {
         let lyrics = Lyrics::Synced {
             lines: vec![line("♪"), line("...")].into(),
         };
-        let http = reqwest::Client::new();
+        let http = client();
         let translated = translate_sheet(&lyrics, &request("fa"), &http)
             .await
             .expect("skipped sheets do not fail");
