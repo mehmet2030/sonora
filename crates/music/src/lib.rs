@@ -31,7 +31,8 @@ use jiff::fmt::temporal::DateTimeParser;
 pub use calendar::ReleaseDate;
 pub use models::SearchPart;
 pub use models::{
-    Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
+    AUDIO_EXTENSIONS, Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue,
+    ArtistProfile, ArtistRef,
     Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
     ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord,
     PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, ReleaseType, RomanizedText,
@@ -1497,6 +1498,10 @@ pub trait MusicProvider: Send + Sync {
         self.sign_in(SignIn::Path(paths), Arc::new(|_| {}), receiver)
             .await
     }
+
+    /// Keeps the formats a folder scan reads, or `None` for every audio format. Only a
+    /// provider that scans files reads it; the rest ignore it.
+    fn set_scan_formats(&self, _formats: Option<Vec<String>>) {}
 
     async fn sign_in(
         &self,

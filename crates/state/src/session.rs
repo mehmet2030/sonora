@@ -1658,6 +1658,8 @@ impl Session {
         }
 
         let provider = self.local_provider.clone();
+        let formats = self.settings.read(cx).scan_formats_filter();
+        provider.set_scan_formats(formats);
         let io = self.io.clone();
         let depth = self.scan_depth;
         self.scanning = true;

@@ -71,6 +71,13 @@ pub struct Credit {
     pub id: Option<String>,
 }
 
+/// The file extensions a local folder scan treats as audio, without the dot. The scan
+/// format filter's default list and the scanner share this one list.
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "aifc", "wv",
+    "ape", "webm", "mka",
+];
+
 /// How much a local scan may take from what the previous one recorded. The variants run from
 /// the cheapest to the most thorough, so two pending requests merge into the larger one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

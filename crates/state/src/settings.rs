@@ -27,7 +27,7 @@ use gpui::{
     WindowBounds, point, px, size,
 };
 use lyrics::LOCAL;
-use music::{Codec, Quality, Transcode, WritingSystem};
+use music::{AUDIO_EXTENSIONS, Codec, Quality, Transcode, WritingSystem};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use rusqlite::{OptionalExtension, params};
 use scrobble::Account;
@@ -333,6 +333,24 @@ fn system_font() -> String {
     SYSTEM_FONT.to_owned()
 }
 
+/// The audio formats a folder scan keeps, as a comma-separated list.
+fn default_scan_formats() -> String {
+    AUDIO_EXTENSIONS.join(", ")
+}
+
+/// Splits a comma-separated format list into lowercase extensions without dots,
+/// dropping blanks and repeats.
+fn parse_scan_formats(formats: &str) -> Vec<String> {
+    let mut parsed = Vec::new();
+    for format in formats.split(',') {
+        let format = format.trim().trim_start_matches('.').to_ascii_lowercase();
+        if !format.is_empty() && !parsed.contains(&format) {
+            parsed.push(format);
+        }
+    }
+    parsed
+}
+
 /// How long a save waits after the last change, so a slider drag lands as one write.
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -522,6 +540,11 @@ struct Values {
     startup: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     local_folders: Vec<PathBuf>,
+    /// Whether a folder scan keeps only the formats in `scan_formats`.
+    scan_format_filter: bool,
+    /// The formats a folder scan keeps when the filter is on, as a comma-separated
+    /// list. Blank reads as every audio format the scanner knows.
+    scan_formats: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hidden_nav: Vec<String>,
     /// The optional sidebar rows the user added, which stay out of the sidebar otherwise.
@@ -869,6 +892,8 @@ impl Default for Values {
             font: system_font(),
             startup: DEFAULT_STARTUP.to_owned(),
             local_folders: Vec::new(),
+            scan_format_filter: false,
+            scan_formats: default_scan_formats(),
             hidden_nav: Vec::new(),
             added_nav: Vec::new(),
             silenced_requirements: Vec::new(),
@@ -1569,6 +1594,36 @@ impl AppSettings {
         &self.values.local_folders
     }
 
+    /// Whether a folder scan keeps only the formats in `scan_formats`.
+    pub fn scan_format_filter(&self) -> bool {
+        self.values.scan_format_filter
+    }
+
+    /// The formats a folder scan keeps, as a comma-separated list, when the filter is
+    /// on. Blank reads as every audio format the scanner knows.
+    pub fn scan_formats(&self) -> String {
+        match self.values.scan_formats.trim().is_empty() {
+            true => default_scan_formats(),
+            false => self.values.scan_formats.clone(),
+        }
+    }
+
+    /// The formats a folder scan keeps, or `None` to scan every audio format. A filter
+    /// that is on with an empty list keeps nothing out either, so a half-typed list
+    /// never scans nothing.
+    pub fn scan_formats_filter(&self) -> Option<Vec<String>> {
+        match self.values.scan_format_filter {
+            false => None,
+            true => {
+                let formats = parse_scan_formats(&self.scan_formats());
+                match formats.is_empty() {
+                    true => None,
+                    false => Some(formats),
+                }
+            }
+        }
+    }
+
     pub fn startup(&self) -> &str {
         &self.values.startup
     }
@@ -1902,6 +1957,22 @@ impl AppSettings {
             return;
         }
         self.values.local_folders = folders;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_scan_format_filter(&mut self, filter: bool, cx: &mut Context<Self>) {
+        if self.values.scan_format_filter == filter {
+            return;
+        }
+        self.values.scan_format_filter = filter;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_scan_formats(&mut self, formats: &str, cx: &mut Context<Self>) {
+        if self.values.scan_formats == formats {
+            return;
+        }
+        self.values.scan_formats = formats.to_owned();
         self.schedule_save(cx);
     }
 

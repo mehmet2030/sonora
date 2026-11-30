@@ -310,6 +310,9 @@ pub struct SettingsView {
     connect_name: Entity<Input>,
     /// The address of the listener's own Sonora Sessions server.
     sessions_server: Entity<Input>,
+    /// The formats a folder scan keeps, typed as a comma-separated list. Typing here
+    /// saves it at once; the next scan reads it.
+    scan_formats: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -493,6 +496,17 @@ impl SettingsView {
         cx.observe(&sessions_server, |_, _, cx| cx.notify())
             .detach();
 
+        let scan_formats = cx.new(|cx| Input::new("settings-scan-formats-hint", cx).compact());
+        let formats = settings.read(cx).scan_formats();
+        scan_formats.update(cx, |input, cx| input.set_text(formats, cx));
+        cx.observe(&scan_formats, |this, input, cx| {
+            let text = input.read(cx).text().to_owned();
+            this.settings.update(cx, |settings, cx| {
+                settings.set_scan_formats(&text, cx)
+            });
+        })
+        .detach();
+
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
         let previews = preview::Previews::new(cx);
@@ -554,6 +568,7 @@ impl SettingsView {
             scrobble_second: cx.new(|cx| Input::new("settings-scrobble-secret", cx)),
             connect_name,
             sessions_server,
+            scan_formats,
             scrobble_prompt: None,
             languages,
             typefaces,
