@@ -872,7 +872,7 @@ fn stat(path: &Path) -> Option<(i64, u64)> {
     Some((i64::try_from(mtime).ok()?, metadata.len()))
 }
 
-fn dated(name: &str) -> (String, Option<i32>) {
+pub(crate) fn dated(name: &str) -> (String, Option<i32>) {
     let name = name.trim();
     if let Some(dated) = leading_year(name) {
         return dated;
@@ -934,7 +934,7 @@ fn trailing_plain_year(name: &str) -> Option<(String, Option<i32>)> {
     }
 }
 
-fn folder_name(dir: &Path) -> String {
+pub(crate) fn folder_name(dir: &Path) -> String {
     dir.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| dir.display().to_string())
@@ -942,7 +942,7 @@ fn folder_name(dir: &Path) -> String {
 
 /// Whether `path` is an audio file the scan keeps. `None` keeps every audio format the
 /// scanner knows; `Some` keeps only the formats listed.
-fn is_audio_file(path: &Path, formats: Option<&[String]>) -> bool {
+pub(crate) fn is_audio_file(path: &Path, formats: Option<&[String]>) -> bool {
     if path
         .file_name()
         .is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"))

@@ -248,6 +248,14 @@ pub trait MusicApi: Send + Sync {
         anyhow::bail!("this provider does not support file deletion")
     }
 
+    /// Keeps files the user opened straight from disk, so they stay in the library instead of
+    /// living only in the queue. It answers how many files were new. A provider with no
+    /// library of its own keeps the default and keeps nothing. Reading tags and writing the
+    /// index row is file work, so callers run it off the render thread.
+    fn remember_opened(&self, _paths: &[PathBuf]) -> usize {
+        0
+    }
+
     /// Tells the provider's own server whether a track is playing and where it is. It is sent on
     /// every start, pause, seek and stop, and never counts as a listen. A provider that keeps no
     /// listening record keeps the default and makes no request.
