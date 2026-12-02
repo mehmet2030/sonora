@@ -26,6 +26,7 @@ toast-playlist-imported-partly = { $name } وارد شد، به‌جز { $count 
        *[other] { $count } آهنگ
     } که در کتابخانه شما نیست
 toast-playlist-import-empty = هیچ‌کدام از آهنگ‌های { $name } در کتابخانه شما نیست
+toast-playlist-folder-unscanned = { $name } یکی از پوشه‌های موسیقی شما نیست
 toast-playlist-exported = لیست پخش صادر شد
 toast-file-dialog-failed = پنجره انتخاب فایل باز نشد
 toast-queued-track = { $name } به صف پخش اضافه شد

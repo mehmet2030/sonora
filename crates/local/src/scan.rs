@@ -852,7 +852,7 @@ fn walk(
 /// Whether a listed entry is a folder, without a stat where the listing already said so. A
 /// share charges for every stat, and a big library has one entry per track; a symlink is the one
 /// case that still has to be followed to find out.
-fn is_folder(entry: &std::fs::DirEntry, path: &Path) -> bool {
+pub(super) fn is_folder(entry: &std::fs::DirEntry, path: &Path) -> bool {
     match entry.file_type() {
         Ok(kind) if !kind.is_symlink() => kind.is_dir(),
         _ => path.is_dir(),

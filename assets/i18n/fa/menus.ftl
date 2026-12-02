@@ -1,6 +1,6 @@
 # track menu
 menu-new-playlist = لیست پخش جدید
-menu-import-playlist = وارد کردن لیست پخش…
+menu-import-playlist = وارد کردن لیست پخش یا پوشه…
 menu-no-playlists = لیست پخشی وجود ندارد
 menu-search-playlists = جست‌وجوی لیست پخش
 menu-save-library = کتابخانه

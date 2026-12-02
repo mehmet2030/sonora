@@ -196,6 +196,7 @@ tags-disc = شماره دیسک
 tags-disc-total = تعداد دیسک‌های انتشار
 tags-album = آلبوم
 tags-album-artist = هنرمند آلبوم
+tags-album-artists = هنرمندان آلبوم
 tags-year = سال
 tags-genre = ژانر
 tags-composer = آهنگساز
