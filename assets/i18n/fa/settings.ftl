@@ -448,7 +448,6 @@ settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
 settings-lyrics-provider-apple-music = Apple Music
-settings-lyrics-provider-musixmatch = Musixmatch
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -547,10 +546,14 @@ settings-license = مجوز
 settings-license-detail = مجوز عمومی گنو نسخه ۳ یا جدیدتر
 settings-source = کد منبع
 settings-source-detail = کد منبع متناظر با این ساخت
-settings-team = تیم
+settings-team = ساخته‌شده با ❤️ توسط
 settings-role-lead-maintainer = نگهدارنده اصلی
 settings-role-maintainer = نگهدارنده
 settings-role-contributor = مشارکت‌کننده
+settings-team-others = { $count ->
+    [one] و { $count } مشارکت‌کننده دیگر
+   *[other] و { $count } مشارکت‌کننده دیگر
+}
 settings-notice = حق نشر © ۲۰۲۶ مشارکت‌کنندگان Sonora. Sonora هیچ ضمانتی ندارد. این نرم‌افزار آزاد است و می‌توانید آن را تحت شرایط مجوز عمومی گنو نسخه ۳ یا جدیدتر بازنشر کنید. Sonora غیررسمی است و به Spotify AB وابسته نیست.
 
 # themes
