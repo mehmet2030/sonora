@@ -53,7 +53,9 @@ pub fn glass<E: Styled>(element: E, cx: &App) -> E {
                 .bg(theme.popover.opacity(0.08 + 0.37 * strength))
                 .backdrop_blur(px(4. + 20. * strength))
         }
-        false => element.bg(theme.popover.opacity(GLASS_FILL)).backdrop_blur(GLASS_BLUR),
+        false => element
+            .bg(theme.popover.opacity(GLASS_FILL))
+            .backdrop_blur(GLASS_BLUR),
     }
 }
 
