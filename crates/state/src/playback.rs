@@ -2232,6 +2232,37 @@ impl Playback {
         cx.notify();
     }
 
+    /// Lets the external player fetch and start the context without loading all its tracks here.
+    fn start_remote_collection(
+        &self,
+        origin: &Origin,
+        shuffled: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if music::is_local_id(&origin.id) {
+            return false;
+        }
+        let Some(context @ (connect::Collection::Album(_) | connect::Collection::Playlist(_))) =
+            collection_of(origin)
+        else {
+            return false;
+        };
+        self.devices
+            .as_ref()
+            .and_then(|devices| devices.upgrade())
+            .is_some_and(|devices| devices.read(cx).controls_local_device())
+            && self.start_elsewhere(
+                connect::Snapshot {
+                    context: Some(context),
+                    playing: true,
+                    shuffle: shuffled.then_some(true),
+                    ..Default::default()
+                },
+                &[],
+                cx,
+            )
+    }
+
     /// Whether a next press has a track to go to. Another device that has playback decides for
     /// itself, and repeat-all wraps a queue that has played anything back to its start.
     pub fn can_next(&self, cx: &App) -> bool {
