@@ -4,12 +4,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{awaits_better, gather, ordered};
+use logic::lyrics::{awaits_better, gather, ordered_with_romanizer};
 use lyrics::LOCAL;
-use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackKey};
+use lyrics::romanize::{Romanizer, Scripts};
+use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey, WritingSystem};
 
 use crate::sheets::{Sheets, Unsaved};
-use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join};
+use crate::{
+    AppSettings, Io, Outcome, Playback, Queue, QueuePosition, Session, SessionEvent, Toasts, join,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LyricsState {
@@ -22,6 +25,14 @@ pub enum LyricsState {
 }
 
 const SAVE_DELAY: Duration = Duration::from_millis(800);
+
+/// How long a rate-limited translation waits before its one retry, when the provider
+/// named no wait of its own.
+const TRANSLATE_RETRY_DELAY: Duration = Duration::from_secs(60);
+
+/// The shortest and longest a rate-limited translation waits before its one retry.
+const TRANSLATE_RETRY_MIN: Duration = Duration::from_secs(10);
+const TRANSLATE_RETRY_MAX: Duration = Duration::from_secs(120);
 
 /// How many tracks keep their answer in memory. The rest are read back from the cache database,
 /// so this only has to cover the track playing, the next one and a few just played.
@@ -53,16 +64,64 @@ pub struct Lyrics {
     priority: Vec<String>,
     /// Whether the answer on show was ranked with word-by-word lyrics ahead of the source order.
     worded_first: bool,
+    /// The writing systems the listener reads romanized. Sheets are romanized in these when they
+    /// are ranked for the screen, and turning one on romanizes the sheets on screen again.
+    scripts: Scripts,
     playback: Entity<Playback>,
+    queue: Entity<Queue>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
     io: Io,
     task: Option<Task<()>>,
     ahead: Option<Task<()>>,
     ahead_of: Option<String>,
+    /// Rankings being made off the main thread for answers held in memory, by track and stamp.
+    preparing: Vec<(String, u64, Task<()>)>,
+    romanizing: Option<Task<()>>,
+    /// The stamp last given to an answer held in memory, which tells a ranking made ahead of it
+    /// apart from one of an answer it replaced.
+    stamp: u64,
     save: Option<Task<()>>,
+    http: reqwest::Client,
+    translate_task: Option<Task<()>>,
+    /// Counts every translation run. A run whose number no longer matches was
+    /// superseded, and its answer is dropped without touching the slot.
+    translate_generation: u64,
+    /// The track and provider a translation failure was already toasted for, so a failure
+    /// is reported once per track until the provider changes or another track plays.
+    translate_failed_for: Option<(String, String)>,
+    /// Whether translation is on, as the settings last said. Kept so a change to the
+    /// translation settings alone does not look the track up again.
+    translation_enabled: bool,
+    /// The name of the translation provider, as the settings last said.
+    translation_provider_name: String,
+    /// Whether a key is saved for the translation provider, as the settings last
+    /// said. A key saved while a provider waits for one starts its translation.
+    translation_has_key: bool,
+    /// The custom server's address and model name, as the settings last said. An edit
+    /// re-translates a sheet that has none yet, without clearing what is there.
+    translation_base_url: String,
+    translation_model: String,
+    /// The language lyrics are translated into, as the settings last said. A change
+    /// re-translates the sheets with the new language; the old language's translations
+    /// stay kept under their own language and re-attach when it is chosen again.
+    translation_target: String,
     /// Moves the old lyrics.json into the cache database, once.
     _migration: Task<()>,
+}
+
+/// Everything a settled translation attempt needs, carried as one value so the
+/// settle functions stay under clippy's argument limit.
+struct TranslationAttempt<'a> {
+    outcome: anyhow::Result<music::Lyrics>,
+    id: &'a str,
+    hit: &'a LyricsHit,
+    lyrics: &'a music::Lyrics,
+    generation: u64,
+    request: &'a music::translate::TranslateRequest,
+    provider_name: &'a str,
+    needs_key: bool,
+    toast_key: Option<&'static str>,
 }
 
 impl Lyrics {
@@ -109,32 +168,116 @@ impl Lyrics {
             let worded_first = settings.lyrics_word_synced_first();
             let local_online = settings.lyrics_for_local_files();
             let offline = settings.offline_mode();
-            if on == this.enabled
-                && enabled == this.enabled_providers
-                && priority == this.priority
-                && worded_first == this.worded_first
-                && local_online == this.local_online
-                && offline == this.offline
-            {
+            let scripts = scripts_of(settings);
+            let turned_on = !this.scripts.covers(scripts);
+            this.scripts = scripts;
+            let translation_on = settings.lyrics_translation_enabled();
+            let translation_provider = settings.translation_provider();
+            let translation_provider_name = translation_provider.name().to_owned();
+            let translation_has_key = music::translate::has_translation_key(translation_provider);
+            let translation_base_url = settings.translation_base_url().to_owned();
+            let translation_model = settings.translation_model().to_owned();
+            let translation_target = settings.translation_target();
+            let lyrics_changed = on != this.enabled
+                || enabled != this.enabled_providers
+                || priority != this.priority
+                || worded_first != this.worded_first
+                || local_online != this.local_online
+                || offline != this.offline;
+            let provider_changed = translation_provider_name != this.translation_provider_name;
+            let target_changed = translation_target != this.translation_target;
+            let key_flipped = !this.translation_has_key && translation_has_key;
+            let base_or_model_changed = translation_base_url != this.translation_base_url
+                || translation_model != this.translation_model;
+            let translation_changed = translation_on != this.translation_enabled
+                || provider_changed
+                || target_changed
+                || translation_has_key != this.translation_has_key
+                || base_or_model_changed;
+            if !lyrics_changed && !translation_changed {
+                if turned_on {
+                    this.reromanize(cx);
+                }
                 return;
             }
-            this.enabled = on;
-            this.enabled_providers = enabled.to_vec();
-            this.priority = priority;
-            this.worded_first = worded_first;
-            this.local_online = local_online;
-            this.offline = offline;
-            this.task = None;
-            this.ahead = None;
-            this.ahead_of = None;
-            this.forget(cx);
-            this.follow(cx);
+            this.translation_enabled = translation_on;
+            this.translation_provider_name = translation_provider_name;
+            this.translation_has_key = translation_has_key;
+            this.translation_base_url = translation_base_url;
+            this.translation_model = translation_model;
+            this.translation_target = translation_target;
+            if lyrics_changed {
+                this.enabled = on;
+                this.enabled_providers = enabled.to_vec();
+                this.priority = priority;
+                this.worded_first = worded_first;
+                this.local_online = local_online;
+                this.offline = offline;
+                this.task = None;
+                this.ahead = None;
+                this.ahead_of = None;
+                this.preparing.clear();
+                this.translate_task = None;
+                this.translate_generation = this.translate_generation.wrapping_add(1);
+                this.translate_failed_for = None;
+                this.forget(cx);
+                this.follow(cx);
+                return;
+            }
+            // Only the translation settings changed, so the lyrics on screen stay, and
+            // any translation already running is superseded: its answer belongs to
+            // settings that no longer hold.
+            this.translate_generation = this.translate_generation.wrapping_add(1);
+            this.translate_task = None;
+            if !translation_on {
+                // Switching translation off only hides the translated lanes until it is
+                // switched back on.
+                cx.notify();
+                return;
+            }
+            // Picking a provider whose key is not saved yet must not attempt a
+            // translation: the key field is still empty and Save has not been
+            // pressed, so the attempt could only warn about the missing key. The
+            // attempt runs once a key is saved, or right away for a provider that
+            // needs none.
+            let key_ready = !translation_provider.needs_key() || translation_has_key;
+            if provider_changed || target_changed {
+                // A new provider or language translates the sheets again, but only when an
+                // attempt can actually run: clearing them for one that cannot
+                // would throw away translations nothing replaces yet. The sheets
+                // already kept for the new language re-attach from the cache
+                // instead of spending a request.
+                if key_ready {
+                    this.clear_translations(cx);
+                    this.translate_failed_for = None;
+                    this.maybe_translate(cx);
+                }
+            } else if key_flipped {
+                // A key was just saved for this provider, so sheets held from
+                // another one are translated again with it.
+                this.clear_translations(cx);
+                this.translate_failed_for = None;
+                this.maybe_translate(cx);
+            } else if key_ready {
+                // Translation was switched on, or the custom server's address or
+                // model changed: the sheet on screen is translated if it has none
+                // yet, and what is already translated is left alone.
+                this.maybe_translate(cx);
+            }
         })
         .detach();
         let enabled = settings.read(cx).lyrics_enabled();
         let enabled_providers = settings.read(cx).lyrics_providers().to_vec();
         let priority = settings.read(cx).lyrics_provider_priority();
         let worded_first = settings.read(cx).lyrics_word_synced_first();
+        let translation_enabled = settings.read(cx).lyrics_translation_enabled();
+        let translation_provider = settings.read(cx).translation_provider();
+        let translation_provider_name = translation_provider.name().to_owned();
+        let translation_has_key = music::translate::has_translation_key(translation_provider);
+        let translation_base_url = settings.read(cx).translation_base_url().to_owned();
+        let translation_model = settings.read(cx).translation_model().to_owned();
+        let translation_target = settings.read(cx).translation_target();
+        let scripts = scripts_of(settings.read(cx));
         let store = Sheets::new(storage::Cache::standard());
         let moving = store.clone();
         let migration = cx
@@ -159,14 +302,29 @@ impl Lyrics {
             offline: settings.read(cx).offline_mode(),
             priority,
             worded_first,
+            scripts,
             playback,
+            queue,
             session,
             settings,
             io,
             task: None,
             ahead: None,
             ahead_of: None,
+            preparing: Vec::new(),
+            romanizing: None,
+            stamp: 0,
             save: None,
+            http: music::translate::translation_client(),
+            translate_task: None,
+            translate_generation: 0,
+            translate_failed_for: None,
+            translation_enabled,
+            translation_provider_name,
+            translation_has_key,
+            translation_base_url,
+            translation_model,
+            translation_target,
             _migration: migration,
         }
     }
@@ -206,6 +364,7 @@ impl Lyrics {
         let settings = self.settings.read(cx);
         let priority = settings.lyrics_provider_priority();
         let worded_first = settings.lyrics_word_synced_first();
+        let scripts = scripts_of(settings);
         let (enabled, asked) = self.sources(id, cx);
         let cached = match self.recent.iter().find(|(held, _)| held == id) {
             Some((_, found)) => Task::ready(Some(found.clone())),
@@ -237,7 +396,9 @@ impl Lyrics {
             }
 
             let instrumental = lyrics::instrumental(&query, &hits);
-            let ranked = ordered(&query, hits, &priority, worded_first);
+            let mut romanizer = Romanizer::new(scripts);
+            let ranked =
+                ordered_with_romanizer(&query, hits, &priority, worded_first, &mut romanizer);
             let state = state_for(&ranked, instrumental);
             if all_failed && state == LyricsState::Missing {
                 return Err(LyricsState::Failed(
@@ -260,6 +421,7 @@ impl Lyrics {
         self.picked = true;
         self.revision = self.revision.wrapping_add(1);
         cx.notify();
+        self.maybe_translate(cx);
     }
 
     pub fn active_line(&self, cx: &Context<Self>) -> Option<usize> {
@@ -275,13 +437,24 @@ impl Lyrics {
         if !self.enabled {
             return self.forget(cx);
         }
+        // playback ticks twice a second, almost always with the same track
+        if self.still_following(cx) {
+            return;
+        }
         let shown = self.playback.read(cx).shown_track(cx);
         let Some(track) = shown.as_ref() else {
             return self.forget(cx);
         };
-        let Some(id) = track.id.as_deref() else {
+        // the lyrics cache keys a track by its text form, as it was stored
+        let Some(id) = track
+            .id
+            .as_ref()
+            .filter(|id| !id.is_station())
+            .map(TrackId::to_string)
+        else {
             return self.forget(cx);
         };
+        let id = id.as_str();
         let query = self.query(track, id, cx);
         if self.following.as_deref() == Some(id) {
             if self.following_query.as_ref() == Some(&query) {
@@ -298,6 +471,9 @@ impl Lyrics {
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
+        self.translate_task = None;
+        self.translate_generation = self.translate_generation.wrapping_add(1);
+        self.translate_failed_for = None;
         self.revision = self.revision.wrapping_add(1);
 
         let query = self.query(&track, &id, cx);
@@ -310,30 +486,208 @@ impl Lyrics {
                 .iter()
                 .all(|provider| found.covers(provider))
         {
-            self.show(&found, &query, cx);
+            self.show(&id, &found, &query, cx);
             return;
         }
         self.load(id, track, cx);
     }
 
-    /// Puts what `found` holds from the enabled sources on screen as the settled answer.
-    fn show(&mut self, found: &Found, query: &LyricsQuery, cx: &mut Context<Self>) {
-        let settings = self.settings.read(cx);
-        let hits: Vec<LyricsHit> = found
-            .hits
-            .iter()
-            .filter(|hit| settings.lyrics_provider_enabled(hit.source))
-            .cloned()
-            .collect();
-        let priority = settings.lyrics_provider_priority();
-        let worded_first = settings.lyrics_word_synced_first();
-        let instrumental = lyrics::instrumental(query, &hits);
+    /// Checks the local track against the current query without cloning it. Steered tracks
+    /// return false so [`Self::follow`] can compare their snapshots.
+    fn still_following(&self, cx: &App) -> bool {
+        let (Some(following), Some(query)) =
+            (self.following.as_deref(), self.following_query.as_ref())
+        else {
+            return false;
+        };
+        let playback = self.playback.read(cx);
+        if playback.steered(cx).is_some() {
+            return false;
+        }
+        let Some(track) = playback.track() else {
+            return false;
+        };
+        track
+            .id
+            .as_ref()
+            .is_some_and(|id| !id.is_station() && *id == *following)
+            && asks(
+                query,
+                track,
+                self.session.read(cx).slug_for(following),
+                following,
+            )
+    }
+
+    /// Puts the held answer on screen as ranked for the current settings. Without that ranking
+    /// it ranks one off the main thread and keeps a ranking of the same sources up meanwhile.
+    fn show(&mut self, id: &str, found: &Found, query: &LyricsQuery, cx: &mut Context<Self>) {
+        let ranking = self.ranking(query.clone());
+        if let Some(shown) = found.shown.as_ref().filter(|shown| {
+            shown.ranking.query == ranking.query && shown.ranking.enabled == ranking.enabled
+        }) {
+            if shown.ranking == ranking {
+                log::debug!("lyrics: showing the answer ranked ahead");
+                return self.put(shown, cx);
+            }
+            self.hits = shown.hits.clone();
+            self.state = state_for(&self.hits, shown.instrumental);
+        } else {
+            self.hits.clear();
+            self.state = LyricsState::Loading;
+        }
+        cx.notify();
+        let (hits, stamp, id) = (found.hits.clone(), found.stamp, id.to_owned());
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let shown = cx
+                .background_executor()
+                .spawn(async move { Arc::new(ranking.show(&hits)) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.remember(&id, stamp, shown.clone());
+                if this.finished(&id) {
+                    this.put(&shown, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Puts a settled ranking on screen.
+    fn put(&mut self, shown: &Shown, cx: &mut Context<Self>) {
         self.task = None;
         self.settled = true;
-        self.hits = ordered(query, hits, &priority, worded_first);
-        self.state = state_for(&self.hits, instrumental);
+        self.pin(shown.hits.clone(), None);
+        self.state = state_for(&self.hits, shown.instrumental);
         cx.notify();
+        self.catch_up(shown.ranking.scripts, cx);
+        self.reattach_translations(cx);
+        self.maybe_translate(cx);
         self.prefetch(cx);
+    }
+
+    /// Ranks the answer held for `id` off the main thread and keeps the ranking with it, so the
+    /// track shows its lyrics the moment it starts, whether it comes up next or is played again.
+    fn prepare(&mut self, id: &str, query: &LyricsQuery, cx: &mut Context<Self>) {
+        let ranking = self.ranking(query.clone());
+        let Some((_, found)) = self.recent.iter().find(|(held, _)| held == id) else {
+            return;
+        };
+        let stamp = found.stamp;
+        let ranked = found
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.ranking == ranking);
+        let ranking_now = self
+            .preparing
+            .iter()
+            .any(|(held, at, _)| held == id && *at == stamp);
+        if ranked || ranking_now {
+            return;
+        }
+        let (hits, key) = (found.hits.clone(), id.to_owned());
+        let task = cx.spawn(async move |this, cx| {
+            let shown = cx
+                .background_executor()
+                .spawn(async move { Arc::new(ranking.show(&hits)) })
+                .await;
+            this.update(cx, |this, _| {
+                this.preparing
+                    .retain(|(held, at, _)| *held != key || *at != stamp);
+                this.remember(&key, stamp, shown);
+            })
+            .ok();
+        });
+        self.preparing.push((id.to_owned(), stamp, task));
+    }
+
+    /// Keeps a ranking with the answer held for `id`, unless another answer took its place.
+    fn remember(&mut self, id: &str, stamp: u64, shown: Arc<Shown>) {
+        if let Some((_, found)) = self
+            .recent
+            .iter_mut()
+            .find(|(held, found)| held == id && found.stamp == stamp)
+        {
+            found.shown = Some(shown);
+        }
+    }
+
+    /// What a ranking for the screen is made with now, for `query`: the settings this entity
+    /// follows, which its settings observer keeps current.
+    fn ranking(&self, query: LyricsQuery) -> Ranking {
+        Ranking {
+            query,
+            enabled: self.enabled_providers.clone(),
+            priority: self.priority.clone(),
+            worded_first: self.worded_first,
+            scripts: self.scripts,
+        }
+    }
+
+    /// Whether `ranking` is what [`Self::ranking`] makes now for `track` under `id`, compared
+    /// field by field instead of built.
+    fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &str, cx: &App) -> bool {
+        ranking.enabled == self.enabled_providers
+            && ranking.priority == self.priority
+            && ranking.worded_first == self.worded_first
+            && ranking.scripts == self.scripts
+            && asks(
+                &ranking.query,
+                track,
+                self.session.read(cx).slug_for(id),
+                id,
+            )
+    }
+
+    /// Romanizes the sheets on screen again when they were ranked for fewer scripts than the
+    /// listener reads now, which happens when one is turned on while they are ranked.
+    fn catch_up(&mut self, romanized: Scripts, cx: &mut Context<Self>) {
+        if !romanized.covers(self.scripts) {
+            self.reromanize(cx);
+        }
+    }
+
+    /// Romanizes the current sheets in the background. Applies the result only when the same
+    /// sheets are still on screen and at least one gained a romanization.
+    fn reromanize(&mut self, cx: &mut Context<Self>) {
+        if self.hits.is_empty() {
+            return;
+        }
+        let shown = self.hits.clone();
+        let mut hits = shown.clone();
+        let scripts = self.scripts;
+        self.romanizing = Some(cx.spawn(async move |this, cx| {
+            let hits = cx
+                .background_executor()
+                .spawn(async move {
+                    Romanizer::new(scripts).hits(&mut hits);
+                    hits
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let current = this.hits.len() == shown.len()
+                    && this
+                        .hits
+                        .iter()
+                        .zip(&shown)
+                        .all(|(now, then)| unchanged(&now.lyrics, &then.lyrics));
+                // a script turned on that no sheet on screen is written in changes nothing, and
+                // must not put the sheet up again
+                let fresh = hits
+                    .iter()
+                    .zip(&shown)
+                    .any(|(romanized, then)| !unchanged(&romanized.lyrics, &then.lyrics));
+                if !current || !fresh {
+                    return;
+                }
+                for (now, romanized) in this.hits.iter_mut().zip(hits) {
+                    now.lyrics = romanized.lyrics;
+                }
+                this.revision = this.revision.wrapping_add(1);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// The answer held in memory for `id`, which becomes the most recently used.
@@ -349,11 +703,15 @@ impl Lyrics {
         self.recent.iter().any(|(held, _)| held == id)
     }
 
-    /// Holds `found` in memory as the newest answer, letting the oldest go past `RECENT`.
-    fn hold(&mut self, id: String, found: Found) {
+    /// Holds `found` in memory as the newest answer, letting the oldest go past `RECENT`, and
+    /// returns the stamp it is held under.
+    fn hold(&mut self, id: String, mut found: Found) -> u64 {
+        self.stamp += 1;
+        found.stamp = self.stamp;
         self.recent.retain(|(held, _)| *held != id);
         self.recent.push_front((id, found));
         self.recent.truncate(RECENT);
+        self.stamp
     }
 
     /// Reads the answer stored for `id` off the main thread.
@@ -366,9 +724,12 @@ impl Lyrics {
             .collect();
         let store = self.store.clone();
         cx.background_executor().spawn(async move {
-            store
-                .get(&key, &known)
-                .map(|(hits, answered)| Found { hits, answered })
+            store.get(&key, &known).map(|(hits, answered)| Found {
+                hits,
+                answered,
+                stamp: 0,
+                shown: None,
+            })
         })
     }
 
@@ -456,6 +817,9 @@ impl Lyrics {
             return;
         }
         self.task = None;
+        self.translate_task = None;
+        self.translate_generation = self.translate_generation.wrapping_add(1);
+        self.translate_failed_for = None;
         self.following = None;
         self.following_query = None;
         self.hits.clear();
@@ -481,56 +845,98 @@ impl Lyrics {
     }
 
     fn prefetch(&mut self, cx: &mut Context<Self>) {
-        if !self.enabled || self.task.is_some() {
+        if !self.enabled || self.task.is_some() || self.ahead_settled(cx) {
             return;
         }
         let queue = self.playback.read(cx).shown_queue(cx);
         let Some(track) = queue.track(QueuePosition::Upcoming(0), cx) else {
             return;
         };
-        let Some(id) = track.id.as_deref() else {
+        let Some(id) = track
+            .id
+            .as_ref()
+            .filter(|id| !id.is_station())
+            .map(TrackId::to_string)
+        else {
             return;
         };
-        if self.ahead_of.as_deref() == Some(id) || self.recalls(id) {
+        if self.ahead_of.as_deref() == Some(id.as_str()) {
             return;
         }
-        let id = id.to_owned();
+        if self.recalls(&id) {
+            // an answer held from an earlier play is ranked ahead like one looked up for it,
+            // except a file's own lyrics, which are read again on every play
+            if !self.reads_file(&id, cx) {
+                let query = self.query(&track, &id, cx);
+                self.prepare(&id, &query, cx);
+            }
+            return;
+        }
         self.ahead_of = Some(id.clone());
         self.ahead = Some(self.fetch(id, track, cx));
     }
 
-    /// Looks a track up: in memory, then in the cache database, then with the providers. Only
-    /// the services that have not answered for this track are asked, unless nothing usable is
-    /// stored, and a file's own lyrics are read again on every play. What the cache holds is
-    /// shown alongside the new answers.
+    /// Checks the local queue for an upcoming track that still needs a lookup or ranking.
+    /// Steered queues return false so [`Self::prefetch`] can read their snapshots.
+    fn ahead_settled(&self, cx: &App) -> bool {
+        if self.playback.read(cx).steered(cx).is_some() {
+            return false;
+        }
+        let Some(track) = self.queue.read(cx).upcoming().next() else {
+            return true;
+        };
+        let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) else {
+            return true;
+        };
+        self.ahead_of.as_deref().is_some_and(|ahead| *id == *ahead)
+            || self.recent.iter().any(|(held, found)| {
+                *id == **held
+                    && (found
+                        .shown
+                        .as_ref()
+                        .is_some_and(|shown| self.ranks_now(&shown.ranking, track, held, cx))
+                        || self.reads_file(held, cx)
+                        || self
+                            .preparing
+                            .iter()
+                            .any(|(at, stamp, _)| at == held && *stamp == found.stamp))
+            })
+    }
+
+    /// Looks in memory and on disk before asking providers for missing answers or fresh file
+    /// tags. Ranks cached and incoming sheets together in the background as replies arrive.
     fn fetch(&mut self, id: String, track: Track, cx: &mut Context<Self>) -> Task<()> {
-        let settings = self.settings.read(cx);
-        let priority = settings.lyrics_provider_priority();
-        let worded_first = settings.lyrics_word_synced_first();
         let (enabled, asked) = self.sources(&id, cx);
         let key = self.key(&id, &track, cx);
         let remembered = self.recall(&id);
         let stored = remembered.is_none().then(|| self.stored(&id, &track, cx));
         let query = self.query(&track, &id, cx);
+        let ranking = Arc::new(self.ranking(query.clone()));
+        let target = self.settings.read(cx).translation_target();
+        let store = self.store.clone();
         let io = self.io.clone();
         cx.spawn(async move |this, cx| {
             let cached = match stored {
                 Some(stored) => stored.await,
                 None => remembered,
             };
-            if let Some(found) = &cached {
-                let held = found.clone();
-                let id = id.clone();
-                this.update(cx, |this, _| this.hold(id, held)).ok();
+            let mut cached = cached;
+            if let Some(found) = cached.as_mut() {
+                let (held, id) = (found.clone(), id.clone());
+                // the copy shown below has to carry the stamp, so its ranking is kept with it
+                if let Ok(stamp) = this.update(cx, |this, _| this.hold(id, held)) {
+                    found.stamp = stamp;
+                }
             }
             let cached = cached.unwrap_or_default();
             let providers = cached.pending(asked, &query, &enabled);
             if providers.is_empty() {
-                this.update(cx, |this, cx| {
-                    if this.finished(&id) {
+                this.update(cx, |this, cx| match this.finished(&id) {
+                    true => {
                         log::debug!("lyrics: showing the stored answer");
-                        this.show(&cached, &query, cx);
+                        this.show(&id, &cached, &query, cx);
                     }
+                    false => this.prepare(&id, &query, cx),
                 })
                 .ok();
                 return;
@@ -542,18 +948,62 @@ impl Lyrics {
             if !held.is_empty() {
                 sender.send((None, held)).ok();
             }
-            let mut pending: Vec<&'static str> =
+            let requested: Vec<&'static str> =
                 providers.iter().map(|provider| provider.name()).collect();
-            let ranking = query.clone();
+            let mut pending = requested.clone();
             let worker = io.spawn(async move { gather(providers, query, sender).await });
+            let background = cx.background_executor().clone();
+            let mut romanizer = Romanizer::new(ranking.scripts);
             let mut hits = Vec::new();
+            let mut ranked = Vec::new();
+            let mut instrumental = false;
             let mut displayed: Option<LyricsHit> = None;
             let mut synced = false;
 
             while let Some((from, mut found)) = incoming.recv().await {
                 pending.retain(|name| Some(*name) != from);
-                hits.append(&mut found);
-                let ranked = ordered(&ranking, hits.clone(), &priority, worded_first);
+                // A sheet carries no translation of its own: re-attach one stored for these
+                // exact words in the language now chosen, before the sheet is painted, so a
+                // restart never shows the untranslated sheet or spends a request.
+                for hit in found.iter_mut().filter(|hit| !translated(&hit.lyrics)) {
+                    let key = translation_key(&id, &hit.lyrics, &target);
+                    let source = hit.source;
+                    let store = store.clone();
+                    let stored = cx
+                        .background_executor()
+                        .spawn(async move { store.get(&key, &[source]) })
+                        .await;
+                    let Some((stored, _)) = stored else {
+                        continue;
+                    };
+                    let Some(stored) = stored.into_iter().next() else {
+                        continue;
+                    };
+                    // The language may have moved while the database was read: only a
+                    // translation for the language now chosen is attached.
+                    let current = this
+                        .update(cx, |this, cx| this.settings.read(cx).translation_target())
+                        .ok();
+                    if current.as_deref() != Some(target.as_str()) {
+                        continue;
+                    }
+                    if translated(&stored.lyrics) {
+                        hit.lyrics = stored.lyrics;
+                    }
+                }
+                // Reshaping a karaoke sheet and romanizing what survives the ranking can take
+                // milliseconds, so it never runs on the main thread. The romanizer goes along,
+                // so a sheet seen in an earlier ranking is not romanized again.
+                let order = ranking.clone();
+                (hits, ranked, instrumental, romanizer) = background
+                    .spawn(async move {
+                        let mut hits = hits;
+                        hits.extend(found);
+                        let instrumental = lyrics::instrumental(&order.query, &hits);
+                        let ranked = order.order(hits.clone(), &mut romanizer);
+                        (hits, ranked, instrumental, romanizer)
+                    })
+                    .await;
                 let Some(best) = ranked.first().cloned() else {
                     continue;
                 };
@@ -562,14 +1012,20 @@ impl Lyrics {
                     displayed = Some(best);
                 }
                 let waiting = displayed.as_ref().is_some_and(|displayed| {
-                    awaits_better(&ranking, displayed, &pending, &priority, worded_first)
+                    awaits_better(
+                        &ranking.query,
+                        displayed,
+                        &pending,
+                        &ranking.priority,
+                        ranking.worded_first,
+                    )
                 });
-                let anchor = displayed.clone();
+                let (painted, anchor) = (ranked.clone(), displayed.clone());
                 this.update(cx, |this, cx| {
                     if this.following.as_deref() != Some(id.as_str()) {
                         return;
                     }
-                    this.paint(ranked, anchor.as_ref(), waiting, cx);
+                    this.paint(painted, anchor.as_ref(), waiting, ranking.scripts, cx);
                 })
                 .ok();
             }
@@ -581,11 +1037,34 @@ impl Lyrics {
                 match answered {
                     Ok(answered) => {
                         crate::Network::reached(cx);
-                        this.keep(id, key, cached, &hits, answered, cx);
+                        // Failed requests can leave old sheets in the cache that this ranking
+                        // did not see.
+                        let reusable = !this.reads_file(&id, cx)
+                            && !cached.hits.iter().any(|hit| {
+                                enabled.contains(&hit.source)
+                                    && requested.contains(&hit.source)
+                                    && !answered.contains(&hit.source)
+                            });
+                        let stamp = this.keep(id.clone(), key, cached, &hits, answered, cx);
+                        if let Some(stamp) = stamp.filter(|_| reusable) {
+                            this.remember(
+                                &id,
+                                stamp,
+                                Arc::new(Shown {
+                                    hits: ranked.clone(),
+                                    instrumental,
+                                    ranking: ranking.as_ref().clone(),
+                                }),
+                            );
+                        }
                         if current {
-                            let instrumental = lyrics::instrumental(&ranking, &hits);
-                            let ranked = ordered(&ranking, hits, &priority, worded_first);
-                            this.settle(ranked, displayed.as_ref(), instrumental, cx);
+                            this.settle(
+                                ranked,
+                                displayed.as_ref(),
+                                instrumental,
+                                ranking.scripts,
+                                cx,
+                            );
                         }
                     }
                     Err(error) => {
@@ -602,17 +1081,14 @@ impl Lyrics {
         })
     }
 
-    /// Shows an answer that arrived while others are still being looked for.
-    ///
-    /// A synced sheet settles the question the moment it turns up, unless `waiting` says a
-    /// source that could still beat it has not answered yet. Short of that, the first synced
-    /// answer is put up and nothing replaces it until the question settles, and an untimed one
-    /// is not shown at all while something better could still arrive.
+    /// Shows the first synced sheet as replies arrive. A synced sheet settles the lookup when
+    /// no pending source can beat it.
     fn paint(
         &mut self,
         ranked: Vec<LyricsHit>,
         displayed: Option<&LyricsHit>,
         waiting: bool,
+        romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
         if self.settled {
@@ -632,6 +1108,7 @@ impl Lyrics {
             true => log::debug!("lyrics: showing the first synced answer while the rest arrive"),
         }
         self.apply(ranked, displayed, cx);
+        self.catch_up(romanized, cx);
     }
 
     fn apply(
@@ -662,8 +1139,8 @@ impl Lyrics {
             .or_else(|| ranked.first())
     }
 
-    /// Replaces each successful source's stored answer with what it said in this lookup, including
-    /// a source retried after an empty answer. Failed sources keep their previous answers.
+    /// Stores fresh answers and retains the previous answers from failed sources.
+    /// Returns the cache stamp when the lookup can be held in memory.
     fn keep(
         &mut self,
         id: String,
@@ -672,19 +1149,24 @@ impl Lyrics {
         hits: &[LyricsHit],
         answered: Vec<&'static str>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<u64> {
         // A file's own lyrics are read again on every play, so they are never kept.
         if !self.online(&id, cx) {
-            return;
+            return None;
         }
         let answered: Vec<&'static str> =
             answered.into_iter().filter(|name| *name != LOCAL).collect();
         if !answered.is_empty() {
+            found.shown = None;
             found.hits.retain(|hit| !answered.contains(&hit.source));
             found.hits.extend(
                 hits.iter()
                     .filter(|hit| answered.contains(&hit.source))
-                    .cloned(),
+                    .map(|hit| {
+                        let mut hit = hit.clone();
+                        drop_translations(&mut hit.lyrics);
+                        hit
+                    }),
             );
             for name in answered {
                 if !found.answered.contains(&name) {
@@ -697,7 +1179,7 @@ impl Lyrics {
                 self.schedule_save(cx);
             }
         }
-        self.hold(id, found);
+        Some(self.hold(id, found))
     }
 
     /// Puts up the answer once every source has replied. Unless a word-by-word sheet already
@@ -707,6 +1189,7 @@ impl Lyrics {
         ranked: Vec<LyricsHit>,
         displayed: Option<&LyricsHit>,
         instrumental: bool,
+        romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
         if !self.settled {
@@ -714,9 +1197,507 @@ impl Lyrics {
             self.settled = true;
             self.pin(ranked, displayed);
             self.state = state_for(&self.hits, instrumental);
+            self.catch_up(romanized, cx);
         }
         cx.notify();
+        self.maybe_translate(cx);
         self.prefetch(cx);
+    }
+
+    /// Translates the lyrics on screen, once per track, when translation is on and the
+    /// current sheet carries no translation yet. A translation already kept for these
+    /// words in this language is re-attached with no request, so switching languages
+    /// or replaying a track never spends a request twice. A translation that arrives
+    /// is kept with the sheet, so the track is not translated again; a failed one is
+    /// neither kept nor, unless the request never completed, tried again, and a failure
+    /// is toasted about once per track, naming the key only when the failure is about
+    /// the key. A run the provider rate-limits waits out the asked-for wait and tries
+    /// once more, and only for the same track, sheet, and settings it started with.
+    fn maybe_translate(&mut self, cx: &mut Context<Self>) {
+        if self.translate_task.is_some() {
+            return;
+        }
+        let Some(id) = self.following.clone() else {
+            return;
+        };
+        if self.state == LyricsState::Instrumental {
+            return;
+        }
+        let Some(hit) = self.current().cloned() else {
+            return;
+        };
+        if translated(&hit.lyrics) {
+            return;
+        }
+        let settings = self.settings.read(cx);
+        if !settings.lyrics_translation_enabled() {
+            return;
+        }
+        let provider = settings.translation_provider();
+        // A provider whose key is not saved yet is never attempted: the attempt could
+        // only warn about the missing key, and the settings observer starts it once
+        // the key is saved.
+        if provider.needs_key() && !music::translate::has_translation_key(provider) {
+            return;
+        }
+        let provider_name = provider.name().to_owned();
+        let needs_key = provider.needs_key();
+        let toast_key = match &provider {
+            music::translate::Provider::Gemini => Some("toast-translation-failed-gemini"),
+            music::translate::Provider::OpenAI => Some("toast-translation-failed-openai"),
+            music::translate::Provider::OpenAiCompatible => {
+                Some("toast-translation-failed-openai-compatible")
+            }
+            music::translate::Provider::Google => None,
+        };
+        let request = settings.translation_request();
+        let target = request.target.clone();
+        let first_request = request.clone();
+        let outcome_request = request;
+        // The cache lookup below moves its own copy: the track id still belongs to
+        // the run that settles the attempt.
+        let cache_id = id.clone();
+        let source = hit.source;
+        let io = self.io.clone();
+        let http = self.http.clone();
+        let store = self.store.clone();
+        let lyrics = hit.lyrics.clone();
+        let first_lyrics = lyrics.clone();
+        self.translate_generation = self.translate_generation.wrapping_add(1);
+        let generation = self.translate_generation;
+        self.translate_task = Some(cx.spawn(async move |this, cx| {
+            // The request runs on the tokio runtime, the way the lyrics lookups
+            // run theirs: hyper's DNS lookup panics with "there is no reactor
+            // running" when polled on GPUI's executor, and that panic aborts the
+            // whole process. A failure here only ever shows the original lyrics.
+            let outcome = join(io.spawn(async move {
+                // A translation already kept for these words in this language is
+                // re-attached with no request: switching languages, or replaying a
+                // track, never spends a request twice.
+                let key = translation_key(&cache_id, &first_lyrics, &target);
+                if let Some((stored, _)) = store.get(&key, &[source])
+                    && let Some(stored) = stored.into_iter().next()
+                    && translated(&stored.lyrics)
+                {
+                    return Ok(stored.lyrics);
+                }
+                let outcome =
+                    music::translate::translate_sheet(&first_lyrics, &first_request, &http).await;
+                match outcome {
+                    Ok(translated) => Ok(translated),
+                    Err(error) => {
+                        // A request that never completed is worth one more try, on a
+                        // fresh connection: the endpoint may only have been
+                        // unreachable for a moment. A rejected request or an
+                        // unreadable answer would fail again, so those are not retried.
+                        if music::translate::classify_error(&error, &first_request).is_retryable() {
+                            let http = music::translate::translation_client();
+                            music::translate::translate_sheet(&first_lyrics, &first_request, &http)
+                                .await
+                        } else {
+                            Err(error)
+                        }
+                    }
+                }
+            }))
+            .await;
+            let retry = this.update(cx, |this, cx| {
+                this.finish_translation_attempt(
+                    TranslationAttempt {
+                        outcome,
+                        id: &id,
+                        hit: &hit,
+                        lyrics: &lyrics,
+                        generation,
+                        request: &outcome_request,
+                        provider_name: &provider_name,
+                        needs_key,
+                        toast_key,
+                    },
+                    cx,
+                )
+            });
+            let Ok(Some(wait)) = retry else {
+                return;
+            };
+            // The wait runs on this outer task, so the sheet is re-checked on the
+            // entity's thread before the second request is spent.
+            cx.background_executor().timer(wait).await;
+            let attempt = this.update(cx, |this, cx| {
+                this.wake_delayed_retry(generation, &id, &lyrics, &outcome_request, cx)
+            });
+            let Ok(Some(request)) = attempt else {
+                return;
+            };
+            let kind_request = request.clone();
+            let retry_lyrics = lyrics.clone();
+            let outcome = join(io.spawn(async move {
+                let http = music::translate::translation_client();
+                music::translate::translate_sheet(&retry_lyrics, &request, &http).await
+            }))
+            .await;
+            this.update(cx, |this, cx| {
+                this.finish_delayed_attempt(
+                    TranslationAttempt {
+                        outcome,
+                        id: &id,
+                        hit: &hit,
+                        lyrics: &lyrics,
+                        generation,
+                        request: &kind_request,
+                        provider_name: &provider_name,
+                        needs_key,
+                        toast_key,
+                    },
+                    cx,
+                )
+            })
+            .ok();
+        }));
+    }
+
+    /// Settles a first translation attempt on the entity's thread. A rate limit
+    /// schedules the one delayed retry and answers how long to wait, with no toast
+    /// yet; anything else is settled here and answers `None`. A run the world has
+    /// moved past is dropped, and the sheet on screen is handed a fresh attempt.
+    fn finish_translation_attempt(
+        &mut self,
+        attempt: TranslationAttempt<'_>,
+        cx: &mut Context<Self>,
+    ) -> Option<Duration> {
+        if let Some(reason) = self.translation_skip_reason(
+            attempt.generation,
+            attempt.id,
+            attempt.lyrics,
+            attempt.request,
+            cx,
+        ) {
+            if reason != "superseded" {
+                self.translate_task = None;
+                log::debug!("lyrics: discarding a translation: {reason}");
+                self.maybe_translate(cx);
+            }
+            return None;
+        }
+        match attempt.outcome {
+            Ok(translated) => {
+                self.translate_task = None;
+                self.keep_translation(attempt.id.to_owned(), attempt.hit.clone(), translated, cx);
+            }
+            Err(error) => {
+                let kind = music::translate::classify_error(&error, attempt.request);
+                if kind.is_rate_limited() {
+                    let wait = music::translate::failure_delay(&error)
+                        .unwrap_or(TRANSLATE_RETRY_DELAY)
+                        .clamp(TRANSLATE_RETRY_MIN, TRANSLATE_RETRY_MAX);
+                    log::debug!("lyrics: rate-limited; retrying once in {}s", wait.as_secs());
+                    return Some(wait);
+                }
+                self.translate_task = None;
+                // Only the failure's kind is logged: a provider error can name
+                // the request it failed on, and a key must never reach the log.
+                log::warn!(
+                    "lyrics: translation with {} failed: {}",
+                    attempt.provider_name,
+                    kind.token()
+                );
+                self.toast_translation_failure(
+                    attempt.id,
+                    attempt.provider_name,
+                    attempt.needs_key,
+                    attempt.toast_key,
+                    kind,
+                    cx,
+                );
+            }
+        }
+        None
+    }
+
+    /// Wakes a delayed retry: re-checks the track, sheet, and settings before the
+    /// second request is spent, and rebuilds the request from the settings now
+    /// held. Answers `None` when the retry is skipped, with the slot settled and
+    /// the sheet on screen handed a fresh attempt, or superseded, with the slot
+    /// left to the run that superseded it.
+    fn wake_delayed_retry(
+        &mut self,
+        generation: u64,
+        id: &str,
+        lyrics: &music::Lyrics,
+        request: &music::translate::TranslateRequest,
+        cx: &mut Context<Self>,
+    ) -> Option<music::translate::TranslateRequest> {
+        match self.translation_skip_reason(generation, id, lyrics, request, cx) {
+            Some("superseded") => {
+                log::debug!("lyrics: skipping delayed translation retry: superseded");
+                None
+            }
+            Some(reason) => {
+                self.translate_task = None;
+                log::debug!("lyrics: skipping delayed translation retry: {reason}");
+                self.maybe_translate(cx);
+                None
+            }
+            None => {
+                let settings = self.settings.read(cx);
+                Some(settings.translation_request())
+            }
+        }
+    }
+
+    /// Settles the delayed retry. It never schedules another: a second rate limit
+    /// is toasted about like any other failure.
+    fn finish_delayed_attempt(&mut self, attempt: TranslationAttempt<'_>, cx: &mut Context<Self>) {
+        if let Some(reason) = self.translation_skip_reason(
+            attempt.generation,
+            attempt.id,
+            attempt.lyrics,
+            attempt.request,
+            cx,
+        ) {
+            if reason != "superseded" {
+                self.translate_task = None;
+                log::debug!("lyrics: discarding a retried translation: {reason}");
+                self.maybe_translate(cx);
+            }
+            return;
+        }
+        self.translate_task = None;
+        match attempt.outcome {
+            Ok(translated) => {
+                self.keep_translation(attempt.id.to_owned(), attempt.hit.clone(), translated, cx)
+            }
+            Err(error) => {
+                // Only the failure's kind is logged: a provider error can name
+                // the request it failed on, and a key must never reach the log.
+                let kind = music::translate::classify_error(&error, attempt.request);
+                log::warn!(
+                    "lyrics: translation with {} failed: {}",
+                    attempt.provider_name,
+                    kind.token()
+                );
+                self.toast_translation_failure(
+                    attempt.id,
+                    attempt.provider_name,
+                    attempt.needs_key,
+                    attempt.toast_key,
+                    kind,
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Why a translation run no longer speaks for the sheet on screen, if it does
+    /// not: superseded by a newer run, or the track, sheet, provider, language, or
+    /// settings moved while it ran. `None` means the run still speaks for it.
+    fn translation_skip_reason(
+        &self,
+        generation: u64,
+        id: &str,
+        lyrics: &music::Lyrics,
+        request: &music::translate::TranslateRequest,
+        cx: &Context<Self>,
+    ) -> Option<&'static str> {
+        if self.translate_generation != generation {
+            return Some("superseded");
+        }
+        if self.following.as_deref() != Some(id) {
+            return Some("track-changed");
+        }
+        let Some(current) = self.current() else {
+            return Some("sheet-changed");
+        };
+        if &current.lyrics != lyrics {
+            return Some("sheet-changed");
+        }
+        if translated(&current.lyrics) {
+            return Some("already-translated");
+        }
+        let settings = self.settings.read(cx);
+        if settings.translation_provider() != request.provider {
+            return Some("provider-changed");
+        }
+        if settings.translation_target() != request.target {
+            return Some("language-changed");
+        }
+        if !settings.lyrics_translation_enabled() {
+            return Some("disabled");
+        }
+        if request.provider.needs_key() && !music::translate::has_translation_key(request.provider)
+        {
+            return Some("no-key");
+        }
+        None
+    }
+
+    /// Toasts about a translation failure once per track and provider, naming the
+    /// key only when the failure is about the key, the model when the provider
+    /// says the model is not there, and the connection for anything else, so a
+    /// network failure never looks like a wrong key.
+    fn toast_translation_failure(
+        &mut self,
+        id: &str,
+        provider_name: &str,
+        needs_key: bool,
+        toast_key: Option<&'static str>,
+        kind: music::translate::FailureKind,
+        cx: &mut Context<Self>,
+    ) {
+        let toasted = self
+            .translate_failed_for
+            .as_ref()
+            .is_some_and(|failed| failed.0 == id && failed.1 == provider_name);
+        if toasted {
+            return;
+        }
+        let key = if kind == music::translate::FailureKind::Status(404) {
+            Some("toast-translation-failed-model")
+        } else if needs_key && kind.is_key_error() {
+            toast_key
+        } else {
+            Some("toast-translation-failed-network")
+        };
+        if let Some(key) = key {
+            self.translate_failed_for = Some((id.to_owned(), provider_name.to_owned()));
+            Toasts::show(Outcome::Failed, key, cx);
+        }
+    }
+
+    /// Keeps a translated sheet where the untranslated one was: on screen and in the
+    /// answers held in memory, and, under its own key for this track, these words,
+    /// and this language, in the cache database, so the same words re-attach it on
+    /// the next play with no request, and another language keeps its own translation
+    /// apart. The track's own row keeps the untranslated lyrics.
+    fn keep_translation(
+        &mut self,
+        id: String,
+        untranslated: LyricsHit,
+        translated: music::Lyrics,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.settings.read(cx).translation_target();
+        let mut stored = untranslated.clone();
+        stored.lyrics = translated.clone();
+        let pending = Sheets::unsaved(
+            translation_key(&id, &untranslated.lyrics, &target),
+            &[stored],
+            &[untranslated.source],
+        );
+        let mut changed = false;
+        if let Some(hit) = self.hits.iter_mut().find(|hit| same(hit, &untranslated)) {
+            hit.lyrics = translated.clone();
+            changed = true;
+        }
+        if let Some((_, found)) = self.recent.iter_mut().find(|(held, _)| *held == id)
+            && let Some(hit) = found.hits.iter_mut().find(|hit| same(hit, &untranslated))
+        {
+            hit.lyrics = translated;
+            changed = true;
+        }
+        self.unsaved.push(pending);
+        self.schedule_save(cx);
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+            cx.notify();
+            // The listener may have picked another sheet while this one was translating;
+            // that one still wants translating.
+            if self.current().is_some_and(|hit| !same(hit, &untranslated)) {
+                self.maybe_translate(cx);
+            }
+        }
+    }
+
+    /// Drops every translation held in memory, so the sheets are translated again with
+    /// the provider or language now chosen. Sheets already saved in the cache database
+    /// keep the old provider's translations, under their own language, until the track
+    /// is translated again.
+    fn clear_translations(&mut self, cx: &mut Context<Self>) {
+        for hit in &mut self.hits {
+            drop_translations(&mut hit.lyrics);
+        }
+        for (_, found) in &mut self.recent {
+            for hit in &mut found.hits {
+                drop_translations(&mut hit.lyrics);
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+        cx.notify();
+    }
+
+    /// Re-attaches translations stored for the sheets now on screen, in the language now
+    /// chosen, so a stored answer never shows untranslated when a translation is already
+    /// kept. The sheets paint first; a stored translation follows on the next tick.
+    fn reattach_translations(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.following.clone() else {
+            return;
+        };
+        let target = self.settings.read(cx).translation_target();
+        let wanted: Vec<LyricsHit> = self
+            .hits
+            .iter()
+            .filter(|hit| !translated(&hit.lyrics))
+            .cloned()
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let store = self.store.clone();
+        cx.spawn(async move |this, cx| {
+            let mut attached: Vec<(LyricsHit, music::Lyrics)> = Vec::new();
+            for hit in &wanted {
+                let key = translation_key(&id, &hit.lyrics, &target);
+                let source = hit.source;
+                let store = store.clone();
+                let stored = cx
+                    .background_executor()
+                    .spawn(async move { store.get(&key, &[source]) })
+                    .await;
+                let Some((stored, _)) = stored else {
+                    continue;
+                };
+                if let Some(stored) = stored.into_iter().next()
+                    && translated(&stored.lyrics)
+                {
+                    attached.push((hit.clone(), stored.lyrics));
+                }
+            }
+            if attached.is_empty() {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                if this.following.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                // The language may have moved while the database was read: only a
+                // translation for the language now chosen is attached.
+                if this.settings.read(cx).translation_target() != target {
+                    return;
+                }
+                let mut changed = false;
+                for (untranslated, lyrics) in attached {
+                    if let Some(hit) = this.hits.iter_mut().find(|hit| same(hit, &untranslated))
+                        && !translated(&hit.lyrics)
+                    {
+                        hit.lyrics = lyrics.clone();
+                        changed = true;
+                    }
+                    if let Some((_, found)) = this.recent.iter_mut().find(|(held, _)| *held == id)
+                        && let Some(hit) =
+                            found.hits.iter_mut().find(|hit| same(hit, &untranslated))
+                        && !translated(&hit.lyrics)
+                    {
+                        hit.lyrics = lyrics;
+                    }
+                }
+                if changed {
+                    this.revision = this.revision.wrapping_add(1);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn pin(&mut self, ranked: Vec<LyricsHit>, displayed: Option<&LyricsHit>) {
@@ -772,12 +1753,56 @@ fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
         && left.lyrics.worded() == right.lyrics.worded()
 }
 
+/// Whether a sheet already carries a translation: any translated line, or a translated
+/// plain text.
+fn translated(lyrics: &music::Lyrics) -> bool {
+    match lyrics {
+        music::Lyrics::Plain { translated, .. } => translated.is_some(),
+        music::Lyrics::Synced { lines } => lines.iter().any(|line| line.translated.is_some()),
+    }
+}
+
+/// The cache key for a translation: the track, a hash of the words themselves, and the
+/// language it was translated into. The words are the identity here, not the track: an
+/// edit to a file's tags changes the words, so the old translation no longer matches
+/// and the track is translated again. The language is the identity too: each language
+/// keeps its own translation, so switching back re-attaches the old one with no new
+/// request. The hash is FNV-1a, hand-rolled because `DefaultHasher` is seeded at random
+/// per process and would not find the same row after a restart.
+fn translation_key(id: &str, lyrics: &music::Lyrics, target: &str) -> String {
+    let print = lyrics::fingerprint(lyrics);
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in id.as_bytes().iter().chain(print.as_bytes()) {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("translation:{id}:{hash:016x}:{target}")
+}
+
+/// Drops a sheet's translation, leaving the lyrics themselves alone.
+fn drop_translations(lyrics: &mut music::Lyrics) {
+    match lyrics {
+        music::Lyrics::Plain { translated, .. } => *translated = None,
+        music::Lyrics::Synced { lines } => {
+            for line in Arc::make_mut(lines) {
+                line.translated = None;
+            }
+        }
+    }
+}
+
 /// What the services have said about one track: every hit matched to it, unranked and from every
 /// source, and the services that replied. The selection is applied when it is shown.
 #[derive(Clone, Default)]
 struct Found {
     hits: Vec<LyricsHit>,
     answered: Vec<&'static str>,
+    /// Given when the answer is held in memory, so a ranking made ahead is only kept with the
+    /// answer it was made from.
+    stamp: u64,
+    /// The answer as last ranked for the screen, made off the main thread, so showing it again
+    /// with the same settings costs nothing.
+    shown: Option<Arc<Shown>>,
 }
 
 impl Found {
@@ -818,6 +1843,94 @@ impl Found {
     /// on every play.
     fn covers(&self, provider: &Arc<dyn LyricsProvider>) -> bool {
         provider.name() != LOCAL && self.answered.contains(&provider.name())
+    }
+}
+
+/// What ranks hits for the screen besides the hits: the track asked about, the sources the
+/// listener has on and their order, whether word-by-word lyrics come first, and the scripts read
+/// romanized.
+#[derive(Clone, PartialEq)]
+struct Ranking {
+    query: LyricsQuery,
+    enabled: Vec<String>,
+    priority: Vec<String>,
+    worded_first: bool,
+    scripts: Scripts,
+}
+
+impl Ranking {
+    /// `hits` in the order and shape they are shown in.
+    fn order(&self, hits: Vec<LyricsHit>, romanizer: &mut Romanizer) -> Vec<LyricsHit> {
+        ordered_with_romanizer(
+            &self.query,
+            hits,
+            &self.priority,
+            self.worded_first,
+            romanizer,
+        )
+    }
+
+    /// What `held` has from the enabled sources, ranked for the screen.
+    fn show(&self, held: &[LyricsHit]) -> Shown {
+        let hits: Vec<LyricsHit> = held
+            .iter()
+            .filter(|hit| self.enabled.iter().any(|name| name == hit.source))
+            .cloned()
+            .collect();
+        let instrumental = lyrics::instrumental(&self.query, &hits);
+        Shown {
+            hits: self.order(hits, &mut Romanizer::new(self.scripts)),
+            instrumental,
+            ranking: self.clone(),
+        }
+    }
+}
+
+/// A held answer ranked for the screen, whether it says the track is instrumental, and what it
+/// was ranked with.
+struct Shown {
+    hits: Vec<LyricsHit>,
+    instrumental: bool,
+    ranking: Ranking,
+}
+
+/// The writing systems the listener reads romanized, none while romanization is off.
+fn scripts_of(settings: &AppSettings) -> Scripts {
+    match settings.romanized_lyrics() {
+        true => {
+            let scripts = settings.romanization_scripts();
+            WritingSystem::ALL
+                .into_iter()
+                .filter(|system| scripts.contains(*system))
+                .collect()
+        }
+        false => Scripts::NONE,
+    }
+}
+
+/// Whether `query` is what [`query_for`] makes of `track` with the key of `provider` and `id`,
+/// compared field by field instead of built.
+fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: &str) -> bool {
+    query.title == track.name
+        && query.artist == track.artists
+        && query.album.as_deref() == (!track.album.is_empty()).then_some(track.album.as_str())
+        && query.duration == track.duration
+        && query
+            .track
+            .as_ref()
+            .map(|key| (key.provider, key.id.as_str()))
+            == provider.map(|provider| (provider, id))
+}
+
+/// Whether a sheet on screen is still the one a romanization was started from: the same lines,
+/// or the same text.
+fn unchanged(now: &music::Lyrics, then: &music::Lyrics) -> bool {
+    match (now, then) {
+        (music::Lyrics::Synced { lines: now }, music::Lyrics::Synced { lines: then }) => {
+            Arc::ptr_eq(now, then)
+        }
+        (now @ music::Lyrics::Plain { .. }, then @ music::Lyrics::Plain { .. }) => now == then,
+        _ => false,
     }
 }
 

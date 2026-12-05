@@ -182,7 +182,7 @@ impl Render for HomeView {
         if session.local_only() && session.local_paths().is_empty() && !session.scanning() {
             return div()
                 .size_full()
-                .child(crate::shared::local::unconfigured("home-local-folder"))
+                .child(crate::shared::local::unconfigured("home-local-folder", cx))
                 .into_any_element();
         }
         if let Some(failure) = self.failure(cx) {
@@ -197,7 +197,9 @@ impl Render for HomeView {
         let theme = *cx.theme();
         // The side padding sits on whole pixels, so Quick picks and the shelves under it are
         // laid out from one width and end on the same pixel at either side.
-        let pad = window.pixel_snap(theme.metrics.inset + Chrome::margin(window, cx));
+        let margin = Chrome::margin(window, cx);
+        let pad = window.pixel_snap(theme.metrics.inset + margin);
+        let shift = Chrome::shift(margin, window, cx);
         let available = (Chrome::content(window, cx) - pad * 2.).max(ui::MIN_CONTENT);
         if (available - self.width).abs() >= STEADY {
             self.width = available;
@@ -217,11 +219,12 @@ impl Render for HomeView {
         let sections = self.home.read(cx).sections();
         let feeding = self.home.read(cx).is_feeding();
         let width = self.width;
+        let bento = Sonora::global(cx).settings.read(cx).bento();
         let shelves = self
             .shelves
             .update(cx, |shelves, cx| match sections.is_empty() && feeding {
                 true => shelves.pending(width, window, cx),
-                false => vec![shelves.render(sections, Mode::Grid, width, window, cx)],
+                false => vec![shelves.render(sections, Mode::Grid, bento, width, window, cx)],
             });
 
         Scroller::new("home-page", &self.scrollbar)
@@ -229,13 +232,23 @@ impl Render for HomeView {
             .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
             .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
             .py(theme.metrics.inset)
-            .px(pad)
+            .pl(pad + shift)
+            .pr(pad - shift)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_8()
-                    .child(ui::held("home-quick-picks", picks))
+                    .child(match bento {
+                        true => ui::bento(
+                            div()
+                                .p(ui::BENTO_PAD)
+                                .child(ui::held("home-quick-picks", picks)),
+                            cx,
+                        )
+                        .into_any_element(),
+                        false => ui::held("home-quick-picks", picks).into_any_element(),
+                    })
                     .children(shelves),
             )
             .when_some(context_menu, |this, menu| this.child(menu))

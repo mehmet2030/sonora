@@ -97,11 +97,18 @@ impl CardGrid {
 impl RenderOnce for CardGrid {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let layout = self.layout;
-        div().flex().w_full().children(
+        let columns = layout.columns.max(1);
+        // Cards past the first row wrap onto the next one, and the lead is the
+        // card's place in its own row rather than in the whole grid, so every
+        // row starts at the left edge instead of the second row landing offset.
+        div().flex().flex_wrap().w_full().gap_y_6().children(
             self.cards
                 .into_iter()
                 .enumerate()
-                .map(move |(column, card)| div().flex_none().ml(layout.lead(column)).child(card)),
+                .map(move |(place, card)| {
+                    let lead = layout.lead(place % columns);
+                    div().flex_none().ml(lead).child(card)
+                }),
         )
     }
 }
@@ -121,8 +128,9 @@ pub(crate) struct TileLook {
 }
 
 /// An album card drawn as a view of its own through `cached`, so its hover fade, its press and
-/// its cover landing redraw it alone while the cards around it replay. It renders from the
-/// look its grid gave it and reads no other entity, `Playback` least of all.
+/// its cover landing redraw it alone while the cards around it replay, and a scroll moves the
+/// cards it drew before instead of drawing them again. It renders from the look its grid gave
+/// it and reads no other entity, `Playback` least of all.
 pub(crate) struct AlbumTile {
     /// What the card's element id starts with, the album id following it.
     prefix: &'static str,
@@ -246,7 +254,8 @@ impl AlbumTiles {
     }
 }
 
-/// One row of album tiles, each drawn through its view's cache unless it just changed.
+/// One row of album tiles, each drawn through its view's cache unless it just changed. A tile
+/// that only moved, as a scroll moves them, replays moved.
 #[derive(IntoElement)]
 pub(crate) struct AlbumGrid {
     layout: CardLayout,
@@ -284,6 +293,7 @@ impl RenderOnce for AlbumGrid {
                             .w(layout.card)
                             .h(height),
                     )
+                    .movable()
                     .into_any_element(),
             });
 
@@ -371,5 +381,20 @@ mod tests {
     fn a_single_column_has_no_gap() {
         let layout = CardLayout::new(CARD_MIN, 1.);
         assert_eq!(layout.gap, Pixels::ZERO);
+    }
+
+    #[test]
+    fn a_wrapped_row_starts_at_the_left_edge() {
+        for (_, _, layout) in layouts() {
+            let columns = layout.columns.max(1);
+            for place in 0..columns * 3 {
+                let lead = layout.lead(place % columns);
+                if place % columns == 0 {
+                    assert_eq!(lead, Pixels::ZERO, "card {place} starts a row");
+                } else {
+                    assert!(lead >= CARD_GAP, "card {place} touches its neighbour");
+                }
+            }
+        }
     }
 }

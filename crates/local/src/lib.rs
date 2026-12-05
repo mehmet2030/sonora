@@ -14,14 +14,16 @@ mod tags;
 mod wire;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, RwLock};
 
 use anyhow::{Context as _, Result, anyhow};
 use async_trait::async_trait;
+use music::features::{
+    FileDeletion, PlaylistArrival, PlaylistCovers, PlaylistFiles, PlaylistOrder, TagEditing,
+};
 use music::{
-    Arrival, Capabilities, Catalog, InputSource, MusicApi, MusicProvider, PlaybackFactory,
-    PromptSink, ProviderSession, ScanDepth, Shape, SignIn, Track, UserProfile,
+    Arrival, Catalog, Features, InputSource, MusicProvider, PlaybackFactory, PromptSink,
+    ProviderSession, ScanDepth, Shape, SignIn, Track, UserProfile,
 };
 use storage::{Cache, Database};
 
@@ -31,6 +33,9 @@ pub struct LocalProvider {
     cache_dir: PathBuf,
     database: Database,
     index: index::Index,
+    /// The formats a folder scan keeps, or `None` for every audio format. Set from
+    /// settings before each scan; the worker reads it once and never writes it.
+    formats: RwLock<Option<Vec<String>>>,
 }
 
 impl LocalProvider {
@@ -39,6 +44,7 @@ impl LocalProvider {
             cache_dir,
             database,
             index: index::Index::new(cache),
+            formats: RwLock::new(None),
         }
     }
 
@@ -50,9 +56,17 @@ impl LocalProvider {
     ) -> Result<ProviderSession> {
         let cache_dir = self.cache_dir.clone();
         let index = self.index.clone();
+        let formats = self.formats.read().unwrap().clone();
         let roots = paths.clone();
         let mut scanned = tokio::task::spawn_blocking(move || {
-            scan::reserved(&paths, &cache_dir, &index, ticket, depth)
+            scan::reserved(
+                &paths,
+                &cache_dir,
+                &index,
+                ticket,
+                depth,
+                formats.as_deref(),
+            )
         })
         .await
         .context("local scan task panicked")?
@@ -84,12 +98,14 @@ impl LocalProvider {
             }
             Err(error) => log::warn!("local: cannot check missing music references: {error:#}"),
         }
-        let api: Arc<dyn MusicApi> = Arc::new(client::LocalClient::new(
+        let client = Arc::new(client::LocalClient::new(
             scanned,
             self.database.clone(),
             self.index.clone(),
+            self.cache_dir.clone(),
+            self.formats.read().unwrap().clone(),
         ));
-        let playback: Arc<dyn PlaybackFactory> = Arc::new(playback::Factory);
+        let playback: Arc<dyn PlaybackFactory> = playback::factory();
 
         Ok(ProviderSession {
             profile: UserProfile {
@@ -97,32 +113,20 @@ impl LocalProvider {
                 display_name: "Local Files".to_owned(),
                 avatar: None,
             },
-            api,
-            playback,
-            shape: Shape::Catalog(Catalog::Fixed),
-            authenticated: false,
             // Files on disk: favorites are kept here, but nothing suggests a station and
             // nothing counts a play. A song's date is its file's, which says nothing about when
             // it went into a playlist, but a playlist only ever grows at its end.
-            capabilities: Capabilities {
-                follow_artists: true,
-                radio: false,
-                collection_radio: &[],
-                playcounts: false,
-                pins: false,
-                transcode: false,
-                playlist_covers: true,
-                smart_playlists: false,
-                playlist_order: true,
-                keeps: false,
-                downloads: false,
-                plain_downloads: false,
-                qualities: &[],
-                download_gap: Duration::ZERO,
-                song_arrival: None,
-                playlist_arrival: Some(Arrival::OldestFirst),
-                playlist_visibility: true,
-            },
+            features: Features::default()
+                .with::<dyn PlaylistCovers>(client.clone())
+                .with::<dyn PlaylistOrder>(client.clone())
+                .with::<dyn TagEditing>(client.clone())
+                .with::<dyn FileDeletion>(client.clone())
+                .with::<dyn PlaylistFiles>(client.clone())
+                .fact(PlaylistArrival(Arrival::OldestFirst)),
+            api: client,
+            playback,
+            shape: Shape::Catalog(Catalog::Fixed),
+            authenticated: false,
         })
     }
 }
@@ -138,7 +142,7 @@ impl MusicProvider for LocalProvider {
     }
 
     fn playback_factory(&self) -> Option<Arc<dyn PlaybackFactory>> {
-        Some(Arc::new(playback::Factory))
+        Some(playback::factory())
     }
 
     fn track_from_path(&self, path: &Path) -> Option<Track> {
@@ -178,6 +182,10 @@ impl MusicProvider for LocalProvider {
         };
         self.scan_paths(paths, music::progress::reserve(), ScanDepth::Quick)
             .await
+    }
+
+    fn set_scan_formats(&self, formats: Option<Vec<String>>) {
+        *self.formats.write().unwrap() = formats;
     }
 
     async fn scan(

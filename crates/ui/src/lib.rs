@@ -50,6 +50,7 @@ mod separator;
 mod shader;
 mod shield;
 mod skeleton;
+mod slots;
 mod sparkle;
 mod spinner;
 mod swipe;
@@ -71,8 +72,8 @@ mod waves;
 
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
-    Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, cover_palette, prefetch, prefetching,
-    set_artwork_variants,
+    Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, clear_artwork_cache, cover_palette,
+    prefetch, prefetching, set_artwork_variants,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
@@ -91,7 +92,8 @@ pub use filters::{
 pub use flight::{Flight, Zoom};
 pub use form::{FORM_CONTEXT, Field, Form, NextField, PreviousField, Submit, step_focus};
 pub use glass::{
-    GLASS_BLUR, GLASS_FILL, bar_surface, blurring, frost, glass, popover_fill, popover_surface,
+    BENTO_PAD, BENTO_RADIUS, GLASS_BLUR, GLASS_FILL, bar_surface, bento, blurring, frost, glass,
+    popover_fill, popover_surface,
 };
 pub use glide::{Glide, ScrollPosition, scrolling};
 pub use hold::{Held, Hold, held};
@@ -147,15 +149,17 @@ pub use scrubber::{Scrubber, ScrubberState};
 pub use separator::Separator;
 pub use shield::Shield;
 pub use skeleton::{Initials, Skeleton};
+pub use slots::Slots;
 pub use sparkle::Sparkle;
 pub use spinner::{Spin, Spinner};
 pub use swipe::{hold_swipe, swipe_pull, swiped};
 pub use switch::Switch;
 pub use table::{
-    Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, Pending,
-    ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectNext, SelectPrevious, Sort, Sorting,
-    TABLE_CONTEXT, Table, TableDelegate, TableEvent, TableSource, TableState, Toggle, Viewport,
-    Width, clear_listing, rank, show_listing, shown_listing, table,
+    Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, PageDown,
+    PageUp, Pending, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows, SelectFirst,
+    SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table, TableDelegate,
+    TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing, rank,
+    show_listing, shown_listing, table,
 };
 pub use tabs::{TabBar, Tabs};
 pub use theme::{

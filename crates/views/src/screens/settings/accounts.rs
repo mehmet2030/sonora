@@ -13,10 +13,10 @@ use router::{Destination, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Checkbox, HoverFade, Initials, LEADING, MenuItem, Modal,
-    Perch, Picker, Radio, Room, Skeleton, Text, Theme, Tipped as _, mix,
+    Perch, Picker, Radio, Room, Skeleton, Switch, Text, Theme, Tipped as _, mix,
 };
 
-use super::rows::{dashed, drill};
+use super::rows::{Row, dashed, drill};
 use super::{Group, SettingsView, Slot};
 use crate::shared::device_code::device_code;
 use crate::shared::local;
@@ -109,7 +109,11 @@ fn offered(options: &[SignIn], guest: bool) -> Vec<SignIn> {
 
 impl SettingsView {
     pub(super) fn accounts_groups(&self) -> Vec<Group> {
-        vec![Group::new("settings-group-library").rows([Slot::AccountsLink, Slot::LocalFolder])]
+        vec![Group::new("settings-group-library").rows([
+            Slot::AccountsLink,
+            Slot::LocalFolder,
+            Slot::RadioLink,
+        ])]
     }
 
     /// The streaming services page: a card per provider and guest mode, then the library
@@ -708,6 +712,48 @@ impl SettingsView {
                             .text_size(theme.text(Text::Label))
                     })),
             )
+            .child(self.scan_formats_section(cx))
+            .into_any_element()
+    }
+
+    /// The scan format filter: a switch that limits folder scans to the formats listed
+    /// below it, and the list itself while the switch is on.
+    fn scan_formats_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).scan_format_filter();
+        let toggle = Row::new(
+            t!("settings-scan-formats"),
+            Switch::new("scan-formats", on)
+                .name(t!("settings-scan-formats"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let on = !this.settings.read(cx).scan_format_filter();
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_scan_format_filter(on, cx));
+                    if on {
+                        let formats = this.settings.read(cx).scan_formats();
+                        this.scan_formats
+                            .update(cx, |input, cx| input.set_text(formats, cx));
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+        .detail(t!("settings-scan-formats-detail"));
+        let formats = on.then(|| {
+            Row::new(
+                t!("settings-scan-formats-list"),
+                div()
+                    .w(Picker::WIDE)
+                    .child(self.scan_formats.clone())
+                    .into_any_element(),
+            )
+            .yielding()
+            .into_any_element()
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(toggle.into_any_element())
+            .children(formats)
             .into_any_element()
     }
 
@@ -949,8 +995,11 @@ impl SettingsView {
         } = account;
         let kind = music::credentials::kind(slug);
         let several = kept.len() > 1;
+        // the account in use whose plan streams nothing says so in red
+        let unplayable = active && self.playback.read(cx).plan_refused();
         let status = match (active, stored, guest) {
             (_, true, true) => Some(t!("login-guest-title")),
+            (true, ..) if unplayable => Some(t!("settings-provider-plan-refused")),
             (true, ..) => Some(t!("settings-provider-current")),
             (false, true, false) => Some(t!("settings-provider-signed-in")),
             (false, false, _) => None,
@@ -1000,7 +1049,7 @@ impl SettingsView {
             stored,
             name: name.into(),
             status,
-            alert: false,
+            alert: unplayable,
             offer,
             press: press.filter(|_| !pending),
             error,

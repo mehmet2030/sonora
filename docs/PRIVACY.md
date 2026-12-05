@@ -32,7 +32,6 @@ Lyrics are on by default. While they are on, Sonora looks up lyrics for every tr
 The sources on by default are:
 
 - lrc.red, listed as "Apple Music" in the settings, which receives title, artist, album and length
-- Musixmatch, which receives title, artist, album and length, or the Spotify track ID for a Spotify track. Sonora obtains a Musixmatch user token, keeps it on the device and sends it with every request, so Musixmatch can tell requests from the same installation apart.
 - LRCLIB, which receives title and artist
 - YouTube Music, searched as a guest with title and artist, even without a YouTube account
 - Spotify, searched with title and artist through the signed-in account, only when a Spotify account is signed in
@@ -73,7 +72,7 @@ While YouTube Music is the current service, Sonora looks for Google Cast devices
 
 ## Sonora Sessions
 
-Sonora Sessions lets people listen together. It is the one online service Sonora runs, at sessions.sonorahq.org, and it is used only when the user starts or joins a session. A different server can be set in the settings.
+Sonora Sessions lets people listen together. It runs at sessions.sonorahq.org and is used only when the user starts or joins a session. A different server can be set in the settings.
 
 While in a session, Sonora sends the server and every other member:
 
@@ -96,7 +95,7 @@ SponsorBlock is off by default. When it is on, Sonora asks SponsorBlock (sponsor
 
 Discord rich presence is off by default. When it is turned on and Discord is running on the same computer, Sonora sends Discord the title, artist and album of the playing track, a link to its cover, and when it started. Discord shows this on the user's profile. By default the status also carries a button linking to the track on its provider. The settings can hide the track details, so the status only says that music is playing.
 
-Discord can only show a cover it can download. When the track's own cover is not public, as for local files and Subsonic, Jellyfin or Plex tracks, Sonora by default uploads a copy of the cover, at most 512 pixels wide, to uguu.se, a public file host that deletes it after three hours. Sonora uploads it again every two and a half hours while the status stays up. Uploading can be turned off in the settings.
+Discord can only show a cover it can download. When the track's own cover is not public, as for local files and Subsonic, Jellyfin or Plex tracks, Sonora by default uploads a copy of the cover, at most 512 pixels wide, to Sonora's cover server at covers.sonorahq.org. The server keeps the picture in memory, serves it to anyone who has its link and deletes it after three hours. Sonora uploads it again every two and a half hours while the status stays up. The settings take the address of another cover server, such as one the user runs, and uploading can be turned off there too.
 
 When the upload is off or fails, Sonora searches public catalogs for a cover by the track's artist and album, or its title when it has no album. It asks Deezer first, then iTunes, then MusicBrainz and the Cover Art Archive. For local files this search can be turned off in the settings.
 
