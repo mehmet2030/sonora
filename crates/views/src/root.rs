@@ -1659,12 +1659,10 @@ impl Render for Root {
         // keeps the shell where it was, and the bar is drawn after it, over the wash.
         let lifted =
             theme.liquid_glass && !show_sign_in && matches!(self.view, RootView::Workspace);
-        let title_bar = self.title_bar.clone().cached(
-            StyleRefinement::default()
-                .w_full()
-                .h(bar)
-                .flex_none(),
-        );
+        let title_bar = self
+            .title_bar
+            .clone()
+            .cached(StyleRefinement::default().w_full().h(bar).flex_none());
         let (inline_bar, lifted_bar) = match lifted {
             true => (None, Some(title_bar)),
             false => (Some(title_bar), None),
@@ -1773,9 +1771,7 @@ impl Render for Root {
                         .child(bar),
                 )
             })
-            .when(lifted, |this| {
-                this.child(div().w_full().flex_none().h(bar))
-            })
+            .when(lifted, |this| this.child(div().w_full().flex_none().h(bar)))
             .when(!show_sign_in, |this| this.child(shell))
             // A lifted bar is drawn over the workspace, in its own place, rather than under it.
             .when_some(lifted_bar, |this, bar| {

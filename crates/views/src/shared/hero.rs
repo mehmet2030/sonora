@@ -153,8 +153,9 @@ impl RenderOnce for HeroMetaStrip {
         if ui::liquid_glass(cx) {
             let chip = theme.foreground.opacity(CHIP_FILL);
             let rim = theme.foreground.opacity(CHIP_RIM);
-            return strip.gap_2().children(self.items.into_iter().enumerate().map(
-                |(index, item)| {
+            return strip
+                .gap_2()
+                .children(self.items.into_iter().enumerate().map(|(index, item)| {
                     let item = match item {
                         MetaItem::Text(text) => spoken(("hero-meta", index), text)
                             .flex_none()
@@ -172,8 +173,7 @@ impl RenderOnce for HeroMetaStrip {
                         .border_1()
                         .border_color(rim)
                         .child(item)
-                },
-            ));
+                }));
         }
 
         for (index, item) in self.items.into_iter().enumerate() {
