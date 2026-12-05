@@ -888,6 +888,10 @@ impl Render for DetailView {
 
         self.table.claim(cx);
         let inset = cx.theme().metrics.inset;
+        // Under Liquid Glass the page runs up under the title bar, so the wash of the cover's
+        // colour behind the header reaches the top edge of the sheet. The table still measures
+        // from below the bar, so its head pins there rather than under the page's tools.
+        let under = crate::chrome::Chrome::under_bar(window, cx);
         let framed = page::framed(window, cx);
         let width = page::bleed_width(window, cx);
         if (width - self.width).abs() >= px(0.5) {
@@ -939,27 +943,37 @@ impl Render for DetailView {
             .relative()
             .size_full()
             .child(
-                Scroller::new("detail-page", &self.scrollbar)
-                    .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(page::below_head(window, cx))
-                    .map(|page| crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page))
-                    .pt(inset)
-                    .pb(inset)
-                    .child(div().px(inset).child(self.header(window, cx)))
-                    .when_some(countdown, |this, pill| {
-                        this.child(div().flex().px(inset).pb_6().child(pill))
-                    })
-                    .child(page::bleed(table(&self.table), framed, cx))
-                    .children(self.notices(cx))
+                div()
+                    .absolute()
+                    .top(-under)
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
                     .child(
-                        div()
-                            .px(inset)
-                            .pt_10()
-                            .flex()
-                            .flex_col()
-                            .gap_10()
-                            .children(rails),
+                        Scroller::new("detail-page", &self.scrollbar)
+                            .hold()
+                            .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
+                            .top_inset(page::below_head(window, cx))
+                            .map(|page| {
+                                crate::chrome::Chrome::sides(Pixels::ZERO, window, cx).pad(page)
+                            })
+                            .pt(inset + under)
+                            .pb(inset)
+                            .child(div().px(inset).child(self.header(window, cx)))
+                            .when_some(countdown, |this, pill| {
+                                this.child(div().flex().px(inset).pb_6().child(pill))
+                            })
+                            .child(page::bleed(table(&self.table), framed, cx))
+                            .children(self.notices(cx))
+                            .child(
+                                div()
+                                    .px(inset)
+                                    .pt_10()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_10()
+                                    .children(rails),
+                            ),
                     ),
             )
             .when_some(context_menu, |this, menu| this.child(menu))

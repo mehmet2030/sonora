@@ -1432,11 +1432,14 @@ impl Render for ArtistView {
             weak.update(cx, |_, cx| cx.notify()).ok();
         });
         let rails = self.recommended(window, &notify, cx);
+        // Under Liquid Glass the page runs up under the title bar, so the artist's picture
+        // reaches the top edge of the sheet.
+        let under = crate::chrome::Chrome::under_bar(window, cx);
         let page = Scroller::new("artist-page", &self.scrollbar)
             .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
             .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
             .px(inset)
-            .pt(inset)
+            .pt(inset + under)
             .pb(inset)
             .on_scroll(cx.listener(Self::release_scroll))
             .child(
@@ -1478,7 +1481,15 @@ impl Render for ArtistView {
         div()
             .relative()
             .size_full()
-            .child(page)
+            .child(
+                div()
+                    .absolute()
+                    .top(-under)
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .child(page),
+            )
             .when_some(track_menu, |this, menu| this.child(menu))
             .children(self.about_dialog(cx))
             .children(self.favorites_dialog(window, cx))

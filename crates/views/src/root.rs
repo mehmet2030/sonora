@@ -1654,6 +1654,22 @@ impl Render for Root {
             .child(self.theme_invite.clone())
             .child(self.powerbar.clone());
 
+        // Under Liquid Glass the bar floats over the workspace, so a page's wash can run up
+        // under it and show through its glass instead of stopping at a flat strip. The spacer
+        // keeps the shell where it was, and the bar is drawn after it, over the wash.
+        let lifted =
+            theme.liquid_glass && !show_sign_in && matches!(self.view, RootView::Workspace);
+        let title_bar = self.title_bar.clone().cached(
+            StyleRefinement::default()
+                .w_full()
+                .h(bar)
+                .flex_none(),
+        );
+        let (inline_bar, lifted_bar) = match lifted {
+            true => (None, Some(title_bar)),
+            false => (Some(title_bar), None),
+        };
+
         let root = div()
             .relative()
             .flex()
@@ -1743,26 +1759,38 @@ impl Render for Root {
             })
             // The bar only changes when it is told to, so a frame drawn for the lyrics or the
             // progress bar replays it rather than building it again.
-            .child(
-                div()
-                    .w_full()
-                    .flex_none()
-                    // A see-through workspace's bar paints its own ground, so it fades in with
-                    // the rest of the workspace rather than standing whole under the player
-                    // leaving.
-                    .when(hidden > 0. && grounded, |this| {
-                        this.opacity(stacked(hidden, parted.background.a))
-                    })
-                    .child(
-                        self.title_bar.clone().cached(
-                            StyleRefinement::default()
-                                .w_full()
-                                .h(ui::snapped(theme.metrics.title_bar, window))
-                                .flex_none(),
-                        ),
-                    ),
-            )
-            .when(!show_sign_in, |this| this.child(shell));
+            .when_some(inline_bar, |this, bar| {
+                this.child(
+                    div()
+                        .w_full()
+                        .flex_none()
+                        // A see-through workspace's bar paints its own ground, so it fades in with
+                        // the rest of the workspace rather than standing whole under the player
+                        // leaving.
+                        .when(hidden > 0. && grounded, |this| {
+                            this.opacity(stacked(hidden, parted.background.a))
+                        })
+                        .child(bar),
+                )
+            })
+            .when(lifted, |this| {
+                this.child(div().w_full().flex_none().h(bar))
+            })
+            .when(!show_sign_in, |this| this.child(shell))
+            // A lifted bar is drawn over the workspace, in its own place, rather than under it.
+            .when_some(lifted_bar, |this, bar| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .when(hidden > 0. && grounded, |this| {
+                            this.opacity(stacked(hidden, parted.background.a))
+                        })
+                        .child(bar),
+                )
+            });
         // A closed menu or dialog fades out here, over everything else in the window.
         let root = root.child(ui::lingers());
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
