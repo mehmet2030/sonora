@@ -142,13 +142,17 @@ pub const BENTO_PAD: Pixels = px(12.);
 pub const BENTO_RADIUS: Pixels = px(20.);
 
 /// Styles an element as a bento box: its own rounded surface with a gap around it.
-/// A plain secondary surface with the theme border. It sets no text colour, so the
+/// The secondary surface thinned to liquid glass while the look is on, so a card over a
+/// wash or a picture frosts instead of sitting flat on it. It sets no text colour, so the
 /// content inside keeps the page's own colours.
 pub fn bento<E: Styled + ParentElement>(element: E, cx: &App) -> E {
     let theme = cx.theme();
-    element
-        .rounded(BENTO_RADIUS)
-        .border_1()
-        .bg(theme.secondary)
-        .border_color(theme.border)
+    liquid(
+        element
+            .rounded(BENTO_RADIUS)
+            .border_1()
+            .border_color(theme.border),
+        cx,
+        theme.secondary,
+    )
 }
