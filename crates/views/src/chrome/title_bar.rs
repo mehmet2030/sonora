@@ -432,6 +432,7 @@ impl Render for TitleBar {
         self.keep_provider_menus(cx);
         let theme = cx.theme();
         let height = ui::snapped(theme.metrics.title_bar, window);
+        let liquid = theme.liquid_glass;
         let navigation = self.options.navigation;
         let sidebar_right = self
             .options
@@ -471,21 +472,25 @@ impl Render for TitleBar {
             .flex_none()
             .when_some(radius, |this, radius| this.rounded_t(radius))
             // A sheet's bar is chrome, which paints its own part of any window. The page colour
-            // a see-through window gets from the root, under every shell without a sheet.
+            // a see-through window gets from the root, under every shell without a sheet. Under
+            // Liquid Glass the fill thins to frost instead, so the bar reads as glass over what
+            // passes under it.
             .when(
                 !self.options.transparent && (self.options.sheet || !theme.transparent),
                 |this| {
-                    this.bg(match self.options.sheet {
+                    let base = match self.options.sheet {
                         true => theme.sidebar,
                         false => theme.background,
-                    })
+                    };
+                    ui::liquid(this, cx, base)
                 },
             )
             // The height is a border box, so a bar that drops its border centres its controls
             // one pixel lower than one that keeps it. The edge is always an edge; only its
-            // colour goes, and fullscreen's controls land where the workspace's do.
+            // colour goes, and fullscreen's controls land where the workspace's do. A glass bar
+            // drops it too, so no hard line cuts the wash running up under it.
             .border_b_1()
-            .border_color(match self.options.border {
+            .border_color(match self.options.border && !liquid {
                 true => theme.title_bar_border,
                 false => gpui::transparent_black(),
             })
