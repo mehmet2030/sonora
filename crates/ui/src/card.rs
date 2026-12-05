@@ -715,7 +715,9 @@ impl RenderOnce for Card {
                     .min_w_0()
             })
             .when(glance, |this| this.justify_center())
-            .when(glance && tips, |this| this.tip_label(name_tip.clone(), Perch::Trailing))
+            .when(glance && tips, |this| {
+                this.tip_label(name_tip.clone(), Perch::Trailing)
+            })
             .when(chosen, |this| this.bg(theme.table_active))
             .when_some(hovered.filter(|_| !chosen), |this, style| {
                 this.hover(move |_| style)
