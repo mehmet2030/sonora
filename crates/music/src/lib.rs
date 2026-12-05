@@ -298,7 +298,6 @@ pub trait MusicApi: Send + Sync {
         0
     }
 
-
     /// Tells the provider's own server whether a track is playing and where it is. It is sent on
     /// every start, pause, seek and stop, and as `Report::Progress` every few seconds while the
     /// track plays, and never counts as a listen. A provider that keeps no

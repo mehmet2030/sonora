@@ -62,7 +62,7 @@ impl Romanizer {
     /// from the whole sheet so kanji-only lines in a Japanese song use Japanese readings.
     pub fn sheet(&mut self, lyrics: &mut Lyrics) {
         match lyrics {
-            Lyrics::Plain { text, romanized } => {
+            Lyrics::Plain { text, romanized, .. } => {
                 if romanized.is_none() {
                     *romanized = self.plain(text);
                 }

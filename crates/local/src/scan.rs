@@ -7,7 +7,9 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use music::progress;
-use music::{AUDIO_EXTENSIONS, Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId};
+use music::{
+    AUDIO_EXTENSIONS, Album, ReleaseType, SavedArtist, ScanDepth, ScanReport, Track, TrackId,
+};
 
 use super::index::{Changes, Index, Remembered};
 use super::remote;

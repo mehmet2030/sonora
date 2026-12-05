@@ -174,13 +174,7 @@ impl LocalClient {
         if let Some(album) = self.album_by_id(id) {
             return Some(album);
         }
-        let moved = self
-            .lookup
-            .read()
-            .unwrap()
-            .moved_albums
-            .get(id)
-            .cloned()?;
+        let moved = self.lookup.read().unwrap().moved_albums.get(id).cloned()?;
         self.album_by_id(&moved)
     }
 
@@ -274,10 +268,7 @@ impl LocalClient {
     }
 
     fn album_track_paths(&self, track_id: &str) -> Vec<PathBuf> {
-        let Some(album_id) = self
-            .track_by_id(track_id)
-            .and_then(|track| track.album_id)
-        else {
+        let Some(album_id) = self.track_by_id(track_id).and_then(|track| track.album_id) else {
             return Vec::new();
         };
 
