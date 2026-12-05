@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lyrics can now be translated into the language chosen in Settings → Lyrics, showing the translation under each line.
 - A closed sidebar now keeps its icons as a narrow strip, with a name on hover and an arrow to open it again; Settings → Appearance chooses icons only or fully closed, and whether hovering names the icons.
 - Liquid Glass in Settings → Appearance frosts the sidebars, player bar, menus and fullscreen panel over a blur of what is behind them, with a slider for how strong the glass is.
+- Album and artist pages now wash their heroes in the cover's colour, with the artist's picture bleeding to the top of the page, and the title bar wears the same Liquid Glass so the wash runs up under it.
+- Home sections and the search field now wear Liquid Glass: the quick picks and shelves sit on frosted panels, and the search bar and its suggestions panel blur what is behind them.
 - Automatic playlists for favorites, most played and recently added, a bento layout switch, songs opened from disk staying in the library, and a format filter for folder scans.
 - Search falls back to the local library when the online provider cannot be reached, showing local matches instead of the failure screen.
 
@@ -19,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Playlist cards sit in a tidy grid, and the smart playlists above the lists line up with the lists below.
 - Songs opened straight from disk now join the library at once instead of waiting for the next scan, and stay there after restarts.
+- Tooltips now right-align their text in Persian instead of leaving a wrapped second line on the left.
+- Turning the window blur on or off in Settings → Appearance now takes effect at once instead of needing a restart.
 
 ## [0.52.0] - 2026-12-05
 
