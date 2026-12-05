@@ -228,10 +228,15 @@ settings-discord-name-album-artist = Album artist
 settings-discord-name-artist-title = Artist - Title
 settings-discord-show-paused = Show when paused
 settings-discord-show-paused-detail = Keep the status on your Discord profile while the track is paused
-settings-discord-badge = Show the provider badge
-settings-discord-badge-detail = Mark the status with a small icon of the service the track came from
+settings-discord-badge = Badge
+settings-discord-badge-detail = The small picture on the cover: the service the track came from, the artist or Sonora
+settings-discord-badge-provider = Provider
+settings-discord-badge-artist = Artist picture
+settings-discord-badge-off = None
 settings-discord-anonymous = Hide details
 settings-discord-anonymous-detail = Say only that music is playing, without the title, artist or artwork
+settings-discord-show-album = Show album
+settings-discord-show-album-detail = Name the album on the line under the artist
 settings-discord-hide-on-connect = Hide during Spotify Connect
 settings-discord-hide-on-connect-detail = Leave the status to Spotify's own while Sonora plays as a Spotify device or another device plays
 settings-discord-buttons = Buttons
@@ -368,6 +373,8 @@ soloist-key-step-generate = Accept the terms there and generate an API key
 soloist-key-step-paste = Paste the key below
 soloist-key-open = Open the dashboard
 soloist-continue = Continue
+soloist-signing-in = Signing Soloist in to your Spotify account…
+soloist-pair-manual = Soloist could not sign in by itself. Pick it from a Spotify app instead.
 soloist-pair-step-open = Open Spotify on a phone or computer on this network
 soloist-pair-step-play = Start any song there
 soloist-pair-step-pick = Open the device list and pick { $device }
@@ -413,7 +420,9 @@ settings-lyrics-for-local-files-detail = Use metadata from local files to fetch 
 settings-artwork-for-local-files = Artwork for local files
 settings-artwork-for-local-files-detail = Use metadata from local files to find a cover on Deezer for your Discord status
 settings-discord-upload-covers = Upload covers
-settings-discord-upload-covers-detail = Upload the cover from your server or your local files to uguu.se for 3 hours so your status shows that exact picture, rather than one found online
+settings-discord-upload-covers-detail = Upload the cover from your server or your local files to a cover server so your status shows that exact picture, rather than one found online
+settings-discord-cover-official = Use the official cover server
+settings-discord-cover-server-hint = https://covers.example.com
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Highlight lyrics word by word when timing is available
 settings-blur-lyrics = Blur inactive lines
@@ -443,8 +452,7 @@ settings-lyrics-provider-jellyfin = Jellyfin
 settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
-settings-lyrics-provider-apple-music = Apple Music
-settings-lyrics-provider-musixmatch = Musixmatch
+settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -467,6 +475,7 @@ settings-accounts = Streaming services
 settings-accounts-detail = The services this device can play from
 settings-provider-current = In use
 settings-provider-signed-in = Signed in
+settings-provider-plan-refused = In use · Needs a paid plan
 settings-provider-sign-in = Sign in
 settings-provider-guest-sign-in = Guest / Sign in
 settings-provider-add-server = Add server
@@ -521,11 +530,18 @@ settings-license = License
 settings-license-detail = GNU General Public License version 3 or later
 settings-source = Source code
 settings-source-detail = The corresponding source for this build
-settings-team = Team
+settings-team = Built with ❤️ by
 settings-role-lead-maintainer = Lead Maintainer
 settings-role-maintainer = Maintainer
 settings-role-contributor = Contributor
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora comes with absolutely no warranty. It is free software, and you are welcome to redistribute it under the terms of the GNU General Public License version 3 or later. Sonora is unofficial and is not affiliated with Spotify AB.
+# Under the team, beside the faces of a few of them.
+settings-team-others = { $count ->
+    [one] and { $count } other contributor
+   *[other] and { $count } other contributors
+}
+# Under the team, a link to the page about how the project uses AI tools.
+settings-ai = Learn how we use AI in development
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora comes with absolutely no warranty. It is free software, and you are welcome to redistribute it under the terms of the GNU General Public License version 3 or later. Sonora is an unofficial client.
 
 # themes
 theme-system = System
@@ -604,6 +620,9 @@ settings-log-detail = What Sonora wrote while running. Attach it to a bug report
 settings-log-open = Open log
 
 settings-music-folders = Music folders
+settings-radio-stations = Radio stations
+settings-radio-stations-detail = Internet radio you tune in to by its stream address. Once you add one, Radio shows in the sidebar
+settings-radio-stations-none = No stations yet
 settings-looking = Looking…
 settings-downloading = Downloading…
 settings-installing = Installing…
