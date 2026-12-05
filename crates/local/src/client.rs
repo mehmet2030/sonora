@@ -11,8 +11,8 @@ use music::order;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Genre, GenreDetail,
     GenreItem, GenreSection, HomeFeed, ImportedPlaylist, LOCAL_GENRE_PREFIX, MediaKind, MusicApi,
-    Playlist, PlaylistDetail, ReleaseType, SavedArtist, ScanReport, Track, TrackId,
-    TrackTags, UserProfile, distinct_covers,
+    Playlist, PlaylistDetail, ReleaseType, SavedArtist, ScanReport, Track, TrackId, TrackTags,
+    UserProfile, distinct_covers,
 };
 use storage::Database;
 

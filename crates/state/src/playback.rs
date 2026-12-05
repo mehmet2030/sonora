@@ -2250,7 +2250,7 @@ impl Playback {
         self.devices
             .as_ref()
             .and_then(|devices| devices.upgrade())
-            .is_some_and(|devices| devices.read(cx).controls_local_device())
+            .is_some_and(|devices| devices.read(cx).observes())
             && self.start_elsewhere(
                 connect::Snapshot {
                     context: Some(context),
