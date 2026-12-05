@@ -257,7 +257,7 @@ impl SettingsView {
                 true => "settings-blur-window-compositor-detail",
                 false => "settings-blur-window-detail",
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 let blur_window = !look.blur_window;
                 this.settings
                     .update(cx, |settings, cx| settings.set_blur_window(blur_window, cx));
@@ -269,6 +269,10 @@ impl SettingsView {
                     &overrides,
                     cx,
                 );
+                // The theme carries the new blur, but only the window can put it on: tell the
+                // live window too, so the blur comes and goes with the tap instead of waiting
+                // for a restart.
+                window.set_background_appearance(ui::backdrop(blur_window, look.transparent));
                 cx.notify();
             }))
         });
