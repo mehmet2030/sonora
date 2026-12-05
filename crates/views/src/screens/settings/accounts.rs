@@ -109,7 +109,11 @@ fn offered(options: &[SignIn], guest: bool) -> Vec<SignIn> {
 
 impl SettingsView {
     pub(super) fn accounts_groups(&self) -> Vec<Group> {
-        vec![Group::new("settings-group-library").rows([Slot::AccountsLink, Slot::LocalFolder])]
+        vec![Group::new("settings-group-library").rows([
+            Slot::AccountsLink,
+            Slot::LocalFolder,
+            Slot::RadioLink,
+        ])]
     }
 
     /// The streaming services page: a card per provider and guest mode, then the library
@@ -949,8 +953,11 @@ impl SettingsView {
         } = account;
         let kind = music::credentials::kind(slug);
         let several = kept.len() > 1;
+        // the account in use whose plan streams nothing says so in red
+        let unplayable = active && self.playback.read(cx).plan_refused();
         let status = match (active, stored, guest) {
             (_, true, true) => Some(t!("login-guest-title")),
+            (true, ..) if unplayable => Some(t!("settings-provider-plan-refused")),
             (true, ..) => Some(t!("settings-provider-current")),
             (false, true, false) => Some(t!("settings-provider-signed-in")),
             (false, false, _) => None,
@@ -1000,7 +1007,7 @@ impl SettingsView {
             stored,
             name: name.into(),
             status,
-            alert: false,
+            alert: unplayable,
             offer,
             press: press.filter(|_| !pending),
             error,
