@@ -223,10 +223,7 @@ impl LocalClient {
                         && match album {
                             true => !scanned.albums.iter().any(|album| album.id == *from),
                             false => !scanned.tracks.iter().any(|track| {
-                                track
-                                    .id
-                                    .as_ref()
-                                    .is_some_and(|held| held == from.as_str())
+                                track.id.as_ref().is_some_and(|held| held == from.as_str())
                             }),
                         }
                 })
