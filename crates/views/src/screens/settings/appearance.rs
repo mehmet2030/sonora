@@ -738,9 +738,7 @@ impl SettingsView {
 
         self.row(
             t!("settings-sidebar-collapsed"),
-            choices
-                .name(t!("settings-sidebar-collapsed"))
-                .into_any_element(),
+            choices.name(t!("settings-sidebar-collapsed")).into_any_element(),
         )
     }
 

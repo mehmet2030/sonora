@@ -309,9 +309,7 @@ impl SidebarLeft {
         ui::Button::new("sidebar-expand")
             .icon("icons/chevron-right.svg")
             .when(named, |button| button.tooltip("sidebar-expand"))
-            .when(!named, |button| {
-                button.name(i18n::lookup("sidebar-expand", None))
-            })
+            .when(!named, |button| button.name(i18n::lookup("sidebar-expand", None)))
             .on_click(cx.listener(|this, _, _, cx| this.expand(cx)))
     }
 
@@ -970,9 +968,7 @@ impl Render for SidebarLeft {
                 }
                 cx.notify();
             }))
-            .when(!self.is_open() && !self.strip && !self.lingering, |this| {
-                this.hidden()
-            })
+            .when(!self.is_open() && !self.strip && !self.lingering, |this| this.hidden())
             .bg(sidebar_bg)
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
