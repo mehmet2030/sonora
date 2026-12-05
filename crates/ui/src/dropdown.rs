@@ -106,11 +106,8 @@ impl RenderOnce for Dropdown {
                 .relative()
                 .when(blurring(cx), |this| {
                     this.child(
-                        frost_at(
-                            div().absolute().inset_0().rounded(theme.radius),
-                            cx,
-                        )
-                        .fading("dropdown-frost"),
+                        frost_at(div().absolute().inset_0().rounded(theme.radius), cx)
+                            .fading("dropdown-frost"),
                     )
                 })
                 .child(panel),
