@@ -747,6 +747,16 @@ struct Appearance {
     page_width: String,
     /// Whether each home section renders inside its own rounded card.
     bento: bool,
+    /// Whether a closed sidebar keeps its icons as a strip, rather than hiding altogether.
+    sidebar_collapsed_icons: bool,
+    /// Whether a folded sidebar names each icon while the pointer rests on it.
+    sidebar_hover_names: bool,
+    /// Whether chrome wears frosted liquid glass: translucent panels, bars and menus over a
+    /// blur of what passes behind them.
+    liquid_glass: bool,
+    /// How strong the liquid glass is, from faint to dense. 0 is nearly clear, 1 is nearly
+    /// solid.
+    glass_intensity: f32,
     /// Whether the app paints its frosted treatments. The key kept its old name, which stood
     /// for a blurred desktop behind the window, so a stored preference carries over.
     blur: bool,
@@ -1151,6 +1161,10 @@ impl Default for Appearance {
             row_size: RowSize::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
             bento: false,
+            sidebar_collapsed_icons: true,
+            sidebar_hover_names: true,
+            liquid_glass: true,
+            glass_intensity: 0.6,
             blur: true,
             blur_window: true,
             font_size: DEFAULT_FONT_SIZE,
@@ -1895,6 +1909,26 @@ impl AppSettings {
         self.values.appearance.bento
     }
 
+    /// Whether a closed sidebar keeps its icons as a strip, rather than hiding altogether.
+    pub fn sidebar_collapsed_icons(&self) -> bool {
+        self.values.appearance.sidebar_collapsed_icons
+    }
+
+    /// Whether a folded sidebar names each icon while the pointer rests on it.
+    pub fn sidebar_hover_names(&self) -> bool {
+        self.values.appearance.sidebar_hover_names
+    }
+
+    /// Whether chrome wears frosted liquid glass.
+    pub fn liquid_glass(&self) -> bool {
+        self.values.appearance.liquid_glass
+    }
+
+    /// How strong the liquid glass is, from faint to dense.
+    pub fn glass_intensity(&self) -> f32 {
+        self.values.appearance.glass_intensity.clamp(0., 1.)
+    }
+
     /// Whether the app paints its frosted treatments. See `ui::blurring`.
     pub fn blur(&self) -> bool {
         self.values.appearance.blur
@@ -1935,6 +1969,8 @@ impl AppSettings {
             transparency: self.transparency(),
             blur: self.blur(),
             blur_window: self.blur_window(),
+            liquid_glass: self.liquid_glass(),
+            glass_intensity: self.glass_intensity(),
             tint: None,
             tint_secondary: None,
         }
@@ -2999,6 +3035,47 @@ impl AppSettings {
         }
         self.values.appearance.bento = bento;
         cx.refresh_windows();
+        self.schedule_save(cx);
+    }
+
+    /// Saves the collapsed sidebar's behaviour and redraws every window, since the sidebar
+    /// reads it while rendering.
+    pub fn set_sidebar_collapsed_icons(&mut self, icons: bool, cx: &mut Context<Self>) {
+        if self.sidebar_collapsed_icons() == icons {
+            return;
+        }
+        self.values.appearance.sidebar_collapsed_icons = icons;
+        cx.refresh_windows();
+        self.schedule_save(cx);
+    }
+
+    /// Saves whether a folded sidebar names its icons and redraws every window, since the
+    /// sidebar reads it while rendering.
+    pub fn set_sidebar_hover_names(&mut self, names: bool, cx: &mut Context<Self>) {
+        if self.sidebar_hover_names() == names {
+            return;
+        }
+        self.values.appearance.sidebar_hover_names = names;
+        cx.refresh_windows();
+        self.schedule_save(cx);
+    }
+
+    /// Saves whether chrome wears liquid glass. The settings page redraws the theme itself.
+    pub fn set_liquid_glass(&mut self, glass: bool, cx: &mut Context<Self>) {
+        if self.liquid_glass() == glass {
+            return;
+        }
+        self.values.appearance.liquid_glass = glass;
+        self.schedule_save(cx);
+    }
+
+    /// Saves how strong the liquid glass is. The settings page redraws the theme itself.
+    pub fn set_glass_intensity(&mut self, intensity: f32, cx: &mut Context<Self>) {
+        let intensity = intensity.clamp(0., 1.);
+        if self.glass_intensity() == intensity {
+            return;
+        }
+        self.values.appearance.glass_intensity = intensity;
         self.schedule_save(cx);
     }
 

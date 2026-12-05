@@ -102,6 +102,8 @@ pub(crate) struct SidebarLeft {
     /// Whether the window leaves too little room for the full width, so only the rail fits.
     narrow: bool,
     cramped: bool,
+    /// Whether the sidebar stands closed as a strip of icons, rather than hiding altogether.
+    strip: bool,
     forced: Option<bool>,
     /// The width and fold an edge drag started from, which a drag that closes the sidebar
     /// puts back so it reopens the way it was.
@@ -174,6 +176,7 @@ impl SidebarLeft {
             narrow: false,
             forced: None,
             cramped: false,
+            strip: false,
             grabbed: None,
             closing: false,
             lingering: false,
@@ -222,9 +225,10 @@ impl SidebarLeft {
         self.narrow && !self.cramped
     }
 
-    /// Whether the sidebar is drawn as the rail, by choice or because the window is narrow.
+    /// Whether the sidebar is drawn as the rail, by choice, because the window is narrow, or
+    /// because it stands closed as a strip of icons.
     fn folded(&self) -> bool {
-        self.rail || self.squeezed()
+        self.rail || self.squeezed() || self.strip
     }
 
     /// Keeps a closed sidebar drawn while it slides away beside the page.
@@ -264,7 +268,7 @@ impl SidebarLeft {
     }
 
     pub fn occupied_width(&self) -> Pixels {
-        match self.is_open() && !self.overlays() {
+        match self.is_open() && !self.overlays() || self.strip {
             true => self.breadth(),
             false => Pixels::ZERO,
         }
@@ -280,6 +284,35 @@ impl SidebarLeft {
             }
         }
         cx.notify();
+    }
+
+    /// Opens the sidebar from its icon strip, keeping the width and fold it closed with.
+    fn expand(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            return;
+        }
+        self.slides += 1;
+        self.open = true;
+        self.persist(cx);
+        cx.notify();
+    }
+
+    /// Whether a folded row names itself while the pointer rests on it.
+    fn hover_names(&self, cx: &App) -> bool {
+        self.settings.read(cx).sidebar_hover_names()
+    }
+
+    /// The arrow that opens the sidebar from its icon strip, perched over its foot.
+    fn expand_button(&self, cx: &mut Context<Self>) -> ui::Button {
+        let named = self.hover_names(cx);
+
+        ui::Button::new("sidebar-expand")
+            .icon("icons/chevron-right.svg")
+            .when(named, |button| button.tooltip("sidebar-expand"))
+            .when(!named, |button| {
+                button.name(i18n::lookup("sidebar-expand", None))
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.expand(cx)))
     }
 
     fn ceiling(&self, window: &Window, cx: &Context<Self>) -> Pixels {
@@ -304,14 +337,22 @@ impl SidebarLeft {
         let room = window.viewport_size().width - right;
         let narrow = room - self.width < SNUG;
         let cramped = room - self.rail_width < SNUG;
-        if narrow == self.narrow && cramped == self.cramped {
+        let changed = narrow != self.narrow || cramped != self.cramped;
+        if changed {
+            if cramped != self.cramped {
+                self.forced = None;
+            }
+            self.narrow = narrow;
+            self.cramped = cramped;
+        }
+        // The strip shows while the sidebar is closed and the listener keeps icons for it,
+        // and never while the window is too cramped for even the rail.
+        let strip =
+            !self.is_open() && self.settings.read(cx).sidebar_collapsed_icons() && !self.cramped;
+        if !changed && strip == self.strip {
             return;
         }
-        if cramped != self.cramped {
-            self.forced = None;
-        }
-        self.narrow = narrow;
-        self.cramped = cramped;
+        self.strip = strip;
         cx.notify();
         cx.refresh_windows();
     }
@@ -321,6 +362,10 @@ impl SidebarLeft {
     /// Otherwise it folds to the rail below halfway between the rail and `MIN_WIDTH` and
     /// unfolds above it, except while the window holds the sidebar on the rail.
     fn resize(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        // The strip is not dragged: it opens with its arrow or the title bar's toggle.
+        if self.strip {
+            return;
+        }
         self.grabbed.get_or_insert((self.width, self.rail));
         self.closing = width < self.rail_width / 2.;
         if !self.closing && !self.squeezed() {
@@ -509,6 +554,7 @@ impl SidebarLeft {
                     false => theme.muted_foreground,
                 },
                 theme.sidebar_accent,
+                self.hover_names(cx),
             )
             .aria_expanded(open)
             .on_click(cx.listener(|this, _, _, cx| this.flip_pins(cx)))
@@ -689,6 +735,7 @@ impl SidebarLeft {
             .when(pin.kind == PinKind::Liked, Card::accent)
             .when(live, Card::stops)
             .when(self.folded(), Card::glance)
+            .tips(self.hover_names(cx))
             .play(
                 playing,
                 cx.listener(move |this, _, _, cx| match &started {
@@ -779,7 +826,7 @@ impl SidebarLeft {
             false => theme.muted_foreground,
         };
         let row = match self.folded() {
-            true => nav_icon(index, key, icon, tint, accent),
+            true => nav_icon(index, key, icon, tint, accent, self.hover_names(cx)),
             false => nav_row(index, key, tint, accent).icon(icon),
         };
 
@@ -922,8 +969,10 @@ impl Render for SidebarLeft {
                 }
                 cx.notify();
             }))
-            .when(!self.is_open() && !self.lingering, |this| this.hidden())
-            .bg(sidebar_bg)
+            .when(!self.is_open() && !self.strip && !self.lingering, |this| {
+                this.hidden()
+            })
+            .map(|panel| ui::liquid(panel, cx, sidebar_bg))
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
             .border_color(match overlaid {
@@ -983,7 +1032,15 @@ impl Render for SidebarLeft {
                     .children(
                         ui::return_top("sidebar-return-top", &self.scrollbar, cx)
                             .map(|perch| super::Chrome::sidebar_perch(perch, cx)),
-                    ),
+                    )
+                    // The strip's arrow to open the sidebar again, perched over its foot
+                    // the way the return-to-top button is.
+                    .when(self.strip, |this| {
+                        this.child(super::Chrome::sidebar_perch(
+                            ui::perched(self.expand_button(cx), cx),
+                            cx,
+                        ))
+                    }),
             )
             .children(self.menu(cx));
 

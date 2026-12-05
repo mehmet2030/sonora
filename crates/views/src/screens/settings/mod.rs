@@ -189,6 +189,14 @@ enum Slot {
     Motion,
     Pace,
     Bento,
+    /// How a closed sidebar shows: its icons as a strip, or nothing at all.
+    SidebarCollapsed,
+    /// Whether a folded sidebar names each icon while the pointer rests on it.
+    SidebarHoverNames,
+    /// Whether chrome wears frosted liquid glass.
+    LiquidGlass,
+    /// How strong the liquid glass is.
+    GlassIntensity,
     Saver,
     AdaptiveMenu,
     Version,
@@ -303,6 +311,7 @@ pub struct SettingsView {
     /// The column width, text size and rounding the cached heights were measured for.
     geometry: Option<(Pixels, Pixels, Pixels)>,
     opacity: ScrubberState,
+    glass_intensity: ScrubberState,
     sleep: ScrubberState,
     pending_sleep: Option<Option<Sleep>>,
     cache: ScrubberState,
@@ -588,6 +597,7 @@ impl SettingsView {
             layout_revision: 0,
             geometry: None,
             opacity: ScrubberState::new("opacity"),
+            glass_intensity: ScrubberState::new("glass-intensity"),
             sleep: ScrubberState::new("sleep"),
             pending_sleep: None,
             cache: ScrubberState::new("cache-size"),
@@ -1217,6 +1227,22 @@ impl SettingsView {
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
             Slot::Bento => (t!("settings-bento"), t!("settings-bento-detail")),
+            Slot::SidebarCollapsed => (
+                t!("settings-sidebar-collapsed"),
+                t!("settings-sidebar-collapsed-detail"),
+            ),
+            Slot::SidebarHoverNames => (
+                t!("settings-sidebar-hover-names"),
+                t!("settings-sidebar-hover-names-detail"),
+            ),
+            Slot::LiquidGlass => (
+                t!("settings-liquid-glass"),
+                t!("settings-liquid-glass-detail"),
+            ),
+            Slot::GlassIntensity => (
+                t!("settings-glass-intensity"),
+                t!("settings-glass-intensity-detail"),
+            ),
             Slot::Saver => (t!("settings-saver"), t!("settings-saver-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => (
@@ -1486,6 +1512,10 @@ impl SettingsView {
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),
             Slot::Bento => self.bento_row(cx),
+            Slot::SidebarCollapsed => self.collapsed_sidebar_row(cx),
+            Slot::SidebarHoverNames => self.sidebar_hover_names_row(cx),
+            Slot::LiquidGlass => self.liquid_glass_row(cx),
+            Slot::GlassIntensity => self.glass_intensity_row(cx),
             Slot::Saver => self.saver_row(cx),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => self.server_side_decorations_row(cx),

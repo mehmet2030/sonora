@@ -137,6 +137,10 @@ pub struct Look {
     pub blur: bool,
     /// Whether a see-through window asks the platform to blur the desktop behind it.
     pub blur_window: bool,
+    /// Whether chrome wears frosted liquid glass, with its strength in `glass_intensity`.
+    pub liquid_glass: bool,
+    /// How strong the liquid glass is, from faint to dense.
+    pub glass_intensity: f32,
     pub tint: Option<Hsla>,
     pub tint_secondary: Option<Hsla>,
 }
@@ -477,6 +481,11 @@ pub struct Theme {
     /// Whether a see-through window asks the platform to blur the desktop behind it. Only
     /// `ui::backdrop` reads it.
     pub blur_window: bool,
+    /// Whether chrome wears frosted liquid glass. Read it through `ui::liquid` rather than
+    /// reaching for the field, so every site asks the same question.
+    pub liquid_glass: bool,
+    /// How strong the liquid glass is, from faint to dense. See `ui::glass_strength`.
+    pub glass_intensity: f32,
     pub tint: Option<Hsla>,
     /// The cover's runner-up hue, carried beside the lead tint for two-colour
     /// surfaces like the fullscreen ambient background. The selection itself stays single.
@@ -536,6 +545,8 @@ impl Theme {
             opacity: 1.,
             blur: false,
             blur_window: false,
+            liquid_glass: false,
+            glass_intensity: 0.6,
             tint: None,
             tint_secondary: None,
         }
@@ -584,6 +595,8 @@ impl Theme {
             opacity: 1.,
             blur: false,
             blur_window: false,
+            liquid_glass: false,
+            glass_intensity: 0.6,
             tint: None,
             tint_secondary: None,
         }
@@ -949,6 +962,8 @@ impl Theme {
         theme.transparent = look.transparent;
         theme.blur = look.blur;
         theme.blur_window = look.blur_window;
+        theme.liquid_glass = look.liquid_glass;
+        theme.glass_intensity = look.glass_intensity.clamp(0., 1.);
         theme.tint = look.tint;
         theme.tint_secondary = look.tint_secondary;
         theme
@@ -1158,6 +1173,8 @@ mod tests {
             transparency: 0.,
             blur: false,
             blur_window: false,
+            liquid_glass: false,
+            glass_intensity: 0.6,
             tint: Some(TINT),
             tint_secondary: None,
         };

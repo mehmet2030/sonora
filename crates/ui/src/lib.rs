@@ -92,8 +92,8 @@ pub use filters::{
 pub use flight::{Flight, Zoom};
 pub use form::{FORM_CONTEXT, Field, Form, NextField, PreviousField, Submit, step_focus};
 pub use glass::{
-    BENTO_PAD, BENTO_RADIUS, GLASS_BLUR, GLASS_FILL, bar_surface, bento, blurring, frost, glass,
-    popover_fill, popover_surface,
+    BENTO_PAD, BENTO_RADIUS, GLASS_BLUR, GLASS_FILL, bar_surface, bento, blurring, frost, frost_at,
+    glass, glass_strength, liquid, liquid_glass, popover_fill, popover_surface,
 };
 pub use glide::{Glide, ScrollPosition, scrolling};
 pub use hold::{Held, Hold, held};
