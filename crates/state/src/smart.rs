@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::App;
-use music::{Playlist, Track};
+use music::{Playlist, Track, TrackId};
 use rusqlite::Connection;
 
 use crate::{History, Library, Shelf, Sonora};
@@ -82,7 +82,7 @@ fn title(id: &str) -> String {
 /// Every track the library and history can resolve, by id. History comes
 /// first, then the shelves, so a library track wins over the history's copy
 /// of the same song.
-fn track_map(library: &Library, history: &History) -> HashMap<String, Track> {
+fn track_map(library: &Library, history: &History) -> HashMap<TrackId, Track> {
     let mut map = HashMap::new();
     for track in history
         .tracks()
@@ -113,7 +113,7 @@ fn most_played(library: &Library, history: &History) -> Vec<Track> {
     let map = track_map(library, history);
     most_played_ids()
         .into_iter()
-        .filter_map(|id| map.get(&id).cloned())
+        .filter_map(|id| map.get(&TrackId::from(id.as_str())).cloned())
         .collect()
 }
 

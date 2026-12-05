@@ -46,6 +46,7 @@ mod rows;
 mod scrobbling;
 mod sessions;
 mod sound;
+mod stations;
 mod storage;
 mod themes;
 
@@ -83,8 +84,12 @@ enum Slot {
     Accounts,
     AccountsLink,
     LocalFolder,
+    /// The row that opens the radio stations page, saying how many stations there are.
+    RadioLink,
     SubsonicLibrary,
     Folders,
+    /// The radio stations page's list with its add, import and export buttons.
+    Stations,
     Theme,
     Adaptive,
     CommunityThemes,
@@ -157,6 +162,9 @@ enum Slot {
     Discord,
     /// The status's choices the card cannot show, as chips under it.
     DiscordOptions,
+    DiscordCoverOfficial,
+    /// The listener's own cover server, used while the official one is off.
+    DiscordCoverServer,
     /// Every scrobbling service, as cards.
     Scrobbles,
     ScrobbleProvider,
@@ -249,8 +257,8 @@ pub struct SettingsView {
     session: Entity<Session>,
     playback: Entity<Playback>,
     /// Measures the cache and the downloads again every so often while the storage section's
-    /// tab is on screen, since tracks are kept and evicted as they play.
-    _storage: Task<()>,
+    /// tab is on screen, since tracks are kept and evicted as they play. None on every other page.
+    storage: Option<Task<()>>,
     drm: Entity<Drm>,
     soloist: Entity<Soloist>,
     equalizer: Entity<Equalizer>,
@@ -328,6 +336,8 @@ pub struct SettingsView {
     /// The formats a folder scan keeps, typed as a comma-separated list. Typing here
     /// saves it at once; the next scan reads it.
     scan_formats: Entity<Input>,
+    /// The address of the listener's own cover server for the Discord status.
+    cover_server: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -426,21 +436,13 @@ impl SettingsView {
         .detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         playback.update(cx, |playback, cx| playback.measure_storage(cx));
-        let storage = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(STORAGE_POLL).await;
-                let measured = this.update(cx, |this, cx| {
-                    let shown = router::trail(cx).read(cx).current();
-                    if matches!(shown, Destination::Settings(page) if page.tab() == SettingsTab::Playback) {
-                        this.playback
-                            .update(cx, |playback, cx| playback.measure_storage(cx));
-                    }
-                });
-                if measured.is_err() {
-                    return;
-                }
-            }
-        });
+        let trail = router::trail(cx);
+        cx.observe(&trail, |this, _, cx| this.poll_storage(cx))
+            .detach();
+        cx.observe(&Sonora::global(cx).radio_stations.clone(), |this, _, cx| {
+            this.remeasure(cx)
+        })
+        .detach();
         cx.observe(&Scan::global(cx), |this, _, cx| this.remeasure(cx))
             .detach();
         let chrome = Chrome::entity(cx);
@@ -543,17 +545,25 @@ impl SettingsView {
         })
         .detach();
 
+        let cover_server =
+            cx.new(|cx| Input::new("settings-discord-cover-server-hint", cx).compact());
+        let typed = settings.read(cx).discord_cover_server().to_owned();
+        cover_server.update(cx, |input, cx| input.set_text(typed, cx));
+        // what is typed is kept only once the Save button is pressed, so no cover goes to a
+        // half-typed address
+        cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
+
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
         let previews = preview::Previews::new(cx);
 
         let selected_libraries = session.read(cx).chosen_libraries();
-        Self {
+        let mut this = Self {
             session,
             updates,
             contributors,
             update_spin: RefCell::default(),
-            _storage: storage,
+            storage: None,
             playback,
             drm,
             soloist,
@@ -609,6 +619,7 @@ impl SettingsView {
             translation_base_url,
             translation_model,
             scan_formats,
+            cover_server,
             scrobble_prompt: None,
             languages,
             typefaces,
@@ -620,7 +631,36 @@ impl SettingsView {
             parts: Vec::new(),
             recording: None,
             recorder: None,
+        };
+        this.poll_storage(cx);
+        this
+    }
+
+    /// Starts measuring storage every [`STORAGE_POLL`] when the Playback tab comes on screen and
+    /// stops when it leaves, so no other page wakes the app for it.
+    fn poll_storage(&mut self, cx: &mut Context<Self>) {
+        let shown = router::trail(cx).read(cx).current();
+        let playback =
+            matches!(shown, Destination::Settings(page) if page.tab() == SettingsTab::Playback);
+        if !playback {
+            self.storage = None;
+            return;
         }
+        if self.storage.is_some() {
+            return;
+        }
+        self.storage = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(STORAGE_POLL).await;
+                let measured = this.update(cx, |this, cx| {
+                    this.playback
+                        .update(cx, |playback, cx| playback.measure_storage(cx));
+                });
+                if measured.is_err() {
+                    return;
+                }
+            }
+        }));
     }
 
     /// Shows the tab a page belongs to and ends any search, so a route always lands on a plain
@@ -894,6 +934,7 @@ impl SettingsView {
             SettingsPage::Keybinds => self.keybinds_groups(),
             SettingsPage::LyricsSources => self.lyrics_sources_groups(),
             SettingsPage::MusicFolders => self.music_folders_groups(),
+            SettingsPage::RadioStations => self.radio_stations_groups(),
             SettingsPage::Accounts => self.accounts_page_groups(cx),
         }
     }
@@ -1040,7 +1081,7 @@ impl SettingsView {
     /// of searches.
     fn slot_meta(&self, slot: Slot, cx: &App) -> Option<(SharedString, SharedString)> {
         let meta = match slot {
-            Slot::Folders | Slot::AccountsLink => return None,
+            Slot::Folders | Slot::Stations | Slot::AccountsLink => return None,
             Slot::Startup => (t!("settings-startup"), t!("settings-startup-detail")),
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
             Slot::Entries => (t!("settings-entries"), t!("settings-entries-detail")),
@@ -1070,6 +1111,10 @@ impl SettingsView {
                     true => t!("settings-local-folder-empty"),
                     false => SharedString::default(),
                 },
+            ),
+            Slot::RadioLink => (
+                t!("settings-radio-stations"),
+                t!("settings-radio-stations-detail"),
             ),
             Slot::SubsonicLibrary => (t!("settings-subsonic-library"), SharedString::default()),
             Slot::Theme => (t!("settings-theme"), t!("settings-theme-detail")),
@@ -1369,6 +1414,11 @@ impl SettingsView {
                 .join(" ")
                 .into(),
             ),
+            Slot::DiscordCoverOfficial => (
+                t!("settings-discord-cover-official"),
+                SharedString::default(),
+            ),
+            Slot::DiscordCoverServer => (t!("common-server-address"), SharedString::default()),
             Slot::Scrobbles => self.scrobbles_meta(cx),
             Slot::ScrobbleProvider => self.scrobble_provider_meta(cx)?,
             Slot::Keybind(index) => self.keybind_meta(index, cx)?,
@@ -1410,6 +1460,8 @@ impl SettingsView {
             Slot::LocalFolder => self.local_folder_row(cx),
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
             Slot::Folders => self.folders(cx),
+            Slot::RadioLink => self.radio_link_row(cx),
+            Slot::Stations => self.stations(cx),
             Slot::Theme | Slot::Icons | Slot::Corners => div().into_any_element(),
             Slot::Adaptive => self.adaptive_row(cx),
             Slot::CommunityThemes => self.community_themes_row(cx),
@@ -1486,6 +1538,8 @@ impl SettingsView {
             Slot::SessionsServer => self.sessions_server_row(cx),
             Slot::Discord => self.discord_card(window, cx),
             Slot::DiscordOptions => self.discord_options(cx),
+            Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
+            Slot::DiscordCoverServer => self.discord_cover_server_row(cx),
             Slot::Scrobbles => div().into_any_element(),
             Slot::ScrobbleProvider => self.scrobble_provider_row(cx),
             Slot::Keybind(index) => self.keybind_row(index, cx),

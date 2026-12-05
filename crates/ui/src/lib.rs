@@ -50,6 +50,7 @@ mod separator;
 mod shader;
 mod shield;
 mod skeleton;
+mod slots;
 mod sparkle;
 mod spinner;
 mod swipe;
@@ -71,8 +72,8 @@ mod waves;
 
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
-    Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, cover_palette, prefetch, prefetching,
-    set_artwork_variants,
+    Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, clear_artwork_cache, cover_palette,
+    prefetch, prefetching, set_artwork_variants,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
@@ -148,6 +149,7 @@ pub use scrubber::{Scrubber, ScrubberState};
 pub use separator::Separator;
 pub use shield::Shield;
 pub use skeleton::{Initials, Skeleton};
+pub use slots::Slots;
 pub use sparkle::Sparkle;
 pub use spinner::{Spin, Spinner};
 pub use swipe::{hold_swipe, swipe_pull, swiped};

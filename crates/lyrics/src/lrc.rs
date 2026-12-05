@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
 
-use super::romanize;
 const HOMOGLYPHS: &[(char, char)] = &[
     ('а', 'a'),
     ('в', 'b'),
@@ -80,6 +79,11 @@ const SECTIONS: &[&str] = &[
     "outro",
 ];
 
+/// The ID tags an LRC sheet carries in its header, such as `[ar: Artist]` or `[length: 03:12]`.
+const HEADER_TAGS: &[&str] = &[
+    "ar", "al", "ti", "au", "lr", "by", "re", "ve", "la", "id", "#", "tool", "length", "offset",
+];
+
 pub fn parse(lrc: &str) -> Vec<LyricsLine> {
     let mut shift = 0i64;
     let mut lines: Vec<LyricsLine> = Vec::new();
@@ -101,6 +105,43 @@ pub fn parse(lrc: &str) -> Vec<LyricsLine> {
     }
     normalize(&mut lines);
     lines
+}
+
+/// Unsynced lyrics without the LRC header some sources leave in them.
+pub fn untagged(text: &str) -> String {
+    text.lines()
+        .filter(|line| !header(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
+/// Whether unsynced lyrics say nothing but that the song is instrumental, as an `[Instrumental]`
+/// label alone under an optional LRC header.
+pub fn only_instrumental(text: &str) -> bool {
+    untagged(text)
+        .trim_matches(['[', ']', '(', ')'])
+        .trim()
+        .eq_ignore_ascii_case("instrumental")
+}
+
+/// Whether a line is one ID tag of an LRC header, such as `[ar: Artist]`.
+fn header(line: &str) -> bool {
+    let Some(tag) = line
+        .trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    else {
+        return false;
+    };
+    let Some((name, _)) = tag.split_once(':') else {
+        return false;
+    };
+    let name = name.trim();
+    HEADER_TAGS
+        .iter()
+        .any(|known| name.eq_ignore_ascii_case(known))
 }
 
 fn offset_of(line: &str) -> Option<i64> {
@@ -143,6 +184,9 @@ fn apply_shift(lines: &mut [LyricsLine], ms: i64) {
     }
 }
 
+/// Puts parsed lines in the shape every sheet is shown in: in order, closed, without section
+/// labels, stamps or spoofed letters, with bracketed asides as background lanes. Romanization is
+/// left to [`crate::romanize::Romanizer`], once a sheet is picked to be shown.
 pub fn normalize(lines: &mut Vec<LyricsLine>) {
     lines.sort_by_key(|line| line.start);
     close(lines);
@@ -177,7 +221,6 @@ pub fn normalize(lines: &mut Vec<LyricsLine>) {
     unwiden(&mut normalized);
     bracket(&mut normalized);
     recapitalize(&mut normalized);
-    romanize::apply(&mut normalized);
     *lines = normalized;
 }
 

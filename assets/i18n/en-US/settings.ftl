@@ -370,6 +370,8 @@ soloist-key-step-generate = Accept the terms there and generate an API key
 soloist-key-step-paste = Paste the key below
 soloist-key-open = Open the dashboard
 soloist-continue = Continue
+soloist-signing-in = Signing Soloist in to your Spotify account…
+soloist-pair-manual = Soloist could not sign in by itself. Pick it from a Spotify app instead.
 soloist-pair-step-open = Open Spotify on a phone or computer on this network
 soloist-pair-step-play = Start any song there
 soloist-pair-step-pick = Open the device list and pick { $device }
@@ -415,7 +417,9 @@ settings-lyrics-for-local-files-detail = Use metadata from local files to fetch 
 settings-artwork-for-local-files = Artwork for local files
 settings-artwork-for-local-files-detail = Use metadata from local files to find a cover on Deezer for your Discord status
 settings-discord-upload-covers = Upload covers
-settings-discord-upload-covers-detail = Upload the cover from your server or your local files to uguu.se for 3 hours so your status shows that exact picture, rather than one found online
+settings-discord-upload-covers-detail = Upload the cover from your server or your local files to a cover server so your status shows that exact picture, rather than one found online
+settings-discord-cover-official = Use the official cover server
+settings-discord-cover-server-hint = https://covers.example.com
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Highlight lyrics word by word when timing is available
 settings-blur-lyrics = Blur inactive lines
@@ -446,7 +450,7 @@ settings-lyrics-provider-jellyfin = Jellyfin
 settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
-settings-lyrics-provider-apple-music = Apple Music
+settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -487,6 +491,7 @@ settings-accounts = Streaming services
 settings-accounts-detail = The services this device can play from
 settings-provider-current = In use
 settings-provider-signed-in = Signed in
+settings-provider-plan-refused = In use · Needs a paid plan
 settings-provider-sign-in = Sign in
 settings-provider-guest-sign-in = Guest / Sign in
 settings-provider-add-server = Add server
@@ -554,7 +559,9 @@ settings-team-others = { $count ->
     [one] and { $count } other contributor
    *[other] and { $count } other contributors
 }
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora comes with absolutely no warranty. It is free software, and you are welcome to redistribute it under the terms of the GNU General Public License version 3 or later. Sonora is unofficial and is not affiliated with Spotify AB.
+# Under the team, a link to the page about how the project uses AI tools.
+settings-ai = Learn how we use AI in development
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora comes with absolutely no warranty. It is free software, and you are welcome to redistribute it under the terms of the GNU General Public License version 3 or later. Sonora is an unofficial client.
 
 # themes
 theme-system = System
@@ -633,6 +640,9 @@ settings-log-detail = What Sonora wrote while running. Attach it to a bug report
 settings-log-open = Open log
 
 settings-music-folders = Music folders
+settings-radio-stations = Radio stations
+settings-radio-stations-detail = Internet radio you tune in to by its stream address. Once you add one, Radio shows in the sidebar
+settings-radio-stations-none = No stations yet
 settings-looking = Looking…
 settings-downloading = Downloading…
 settings-installing = Installing…
