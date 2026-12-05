@@ -747,6 +747,10 @@ struct Appearance {
     page_width: String,
     /// Whether each home section renders inside its own rounded card.
     bento: bool,
+    /// Whether a closed sidebar keeps its icons as a strip, rather than hiding altogether.
+    sidebar_collapsed_icons: bool,
+    /// Whether a folded sidebar names each icon while the pointer rests on it.
+    sidebar_hover_names: bool,
     /// Whether the app paints its frosted treatments. The key kept its old name, which stood
     /// for a blurred desktop behind the window, so a stored preference carries over.
     blur: bool,
@@ -1151,6 +1155,8 @@ impl Default for Appearance {
             row_size: RowSize::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
             bento: false,
+            sidebar_collapsed_icons: true,
+            sidebar_hover_names: true,
             blur: true,
             blur_window: true,
             font_size: DEFAULT_FONT_SIZE,
@@ -1893,6 +1899,16 @@ impl AppSettings {
     /// Whether each home section renders inside its own rounded card.
     pub fn bento(&self) -> bool {
         self.values.appearance.bento
+    }
+
+    /// Whether a closed sidebar keeps its icons as a strip, rather than hiding altogether.
+    pub fn sidebar_collapsed_icons(&self) -> bool {
+        self.values.appearance.sidebar_collapsed_icons
+    }
+
+    /// Whether a folded sidebar names each icon while the pointer rests on it.
+    pub fn sidebar_hover_names(&self) -> bool {
+        self.values.appearance.sidebar_hover_names
     }
 
     /// Whether the app paints its frosted treatments. See `ui::blurring`.
@@ -2998,6 +3014,28 @@ impl AppSettings {
             return;
         }
         self.values.appearance.bento = bento;
+        cx.refresh_windows();
+        self.schedule_save(cx);
+    }
+
+    /// Saves the collapsed sidebar's behaviour and redraws every window, since the sidebar
+    /// reads it while rendering.
+    pub fn set_sidebar_collapsed_icons(&mut self, icons: bool, cx: &mut Context<Self>) {
+        if self.sidebar_collapsed_icons() == icons {
+            return;
+        }
+        self.values.appearance.sidebar_collapsed_icons = icons;
+        cx.refresh_windows();
+        self.schedule_save(cx);
+    }
+
+    /// Saves whether a folded sidebar names its icons and redraws every window, since the
+    /// sidebar reads it while rendering.
+    pub fn set_sidebar_hover_names(&mut self, names: bool, cx: &mut Context<Self>) {
+        if self.sidebar_hover_names() == names {
+            return;
+        }
+        self.values.appearance.sidebar_hover_names = names;
         cx.refresh_windows();
         self.schedule_save(cx);
     }

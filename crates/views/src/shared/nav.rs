@@ -24,18 +24,21 @@ pub(crate) fn nav_row(
         .active(move |style| style.bg(accent))
 }
 
-/// A navigation row reduced to its icon, named by a tooltip beside it.
+/// A navigation row reduced to its icon, named by a tooltip beside it while `named` holds.
+/// With the names off the icon keeps its name for screen readers, but shows nothing on hover.
 pub(crate) fn nav_icon(
     id: impl Into<ElementId>,
     key: &'static str,
     icon: &'static str,
     tint: Hsla,
     accent: Hsla,
+    named: bool,
 ) -> Button {
     Button::new(id)
         .ghost()
         .icon(icon)
-        .tooltip_trailing(key)
+        .when(named, |button| button.tooltip_trailing(key))
+        .when(!named, |button| button.name(i18n::lookup(key, None)))
         .tint(tint)
         // Its fill hugs the icon rather than spanning the rail.
         .self_center()

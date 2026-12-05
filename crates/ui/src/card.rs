@@ -82,6 +82,8 @@ pub struct Card {
     chosen: bool,
     tucked: bool,
     glance: bool,
+    /// Whether a glance card shows its title as a tooltip beside its cover.
+    tips: bool,
     action: Option<AnyElement>,
     /// Whether the hover action takes no room until the card is hovered.
     collapsed: bool,
@@ -129,6 +131,7 @@ impl Card {
             chosen: false,
             tucked: false,
             glance: false,
+            tips: true,
             action: None,
             collapsed: false,
             drag_start: None,
@@ -350,6 +353,13 @@ impl Card {
         self
     }
 
+    /// Whether a glance card shows its title as a tooltip beside its cover. The title stays
+    /// the card's accessible name either way.
+    pub fn tips(mut self, show: bool) -> Self {
+        self.tips = show;
+        self
+    }
+
     pub fn chosen(mut self, chosen: bool) -> Self {
         self.chosen = chosen;
         self
@@ -421,6 +431,7 @@ impl RenderOnce for Card {
             chosen,
             tucked,
             glance,
+            tips,
             action,
             collapsed,
             drag_start,
@@ -703,9 +714,9 @@ impl RenderOnce for Card {
                     .w_full()
                     .min_w_0()
             })
-            .when(glance, |this| {
-                this.justify_center()
-                    .tip_label(name_tip.clone(), Perch::Trailing)
+            .when(glance, |this| this.justify_center())
+            .when(glance && tips, |this| {
+                this.tip_label(name_tip.clone(), Perch::Trailing)
             })
             .when(chosen, |this| this.bg(theme.table_active))
             .when_some(hovered.filter(|_| !chosen), |this, style| {
