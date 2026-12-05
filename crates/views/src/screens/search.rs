@@ -152,6 +152,7 @@ impl SearchView {
             Input::new("search-placeholder", cx)
                 .icon("icons/search.svg")
                 .clearable()
+                .blurred()
         });
 
         cx.observe(&input, |this, input, cx| {

@@ -7,7 +7,7 @@ use gpui::{
     div, px,
 };
 
-use crate::glass::{GLASS_BLUR, blurring, popover_fill};
+use crate::glass::{blurring, frost_at, popover_fill};
 use crate::linger::Linger;
 use crate::motion::{Fading as _, Rising as _};
 use crate::theme::ActiveTheme as _;
@@ -105,14 +105,14 @@ impl RenderOnce for Dropdown {
             div()
                 .relative()
                 .when(blurring(cx), |this| {
-                    this.child(
+                    this.child(frost_at(
                         div()
                             .absolute()
                             .inset_0()
                             .rounded(theme.radius)
-                            .backdrop_blur(GLASS_BLUR)
                             .fading("dropdown-frost"),
-                    )
+                        cx,
+                    ))
                 })
                 .child(panel),
         );
