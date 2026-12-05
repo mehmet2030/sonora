@@ -10,15 +10,15 @@ use gpui::{Window, deferred, div, linear_color_stop, linear_gradient};
 use input::WORKSPACE_CONTEXT;
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{
-    Activate, ActiveTheme as _, Deselect, Entrance, Remove, SelectNext, SelectPrevious, Sprung,
-    VeilEdge, VeilRamp, entering, shown_listing, veil, veiled,
+    Activate, ActiveTheme as _, Deselect, Entrance, PageDown, PageUp, Remove, SelectAllRows,
+    SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, VeilEdge, VeilRamp, entering,
+    shown_listing, veil, veiled,
 };
 
 use crate::chrome::{
     AppNotice, Chrome, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue, TitleBarOptions,
     sheet_frame,
 };
-use crate::shared::menus::CardMenu;
 use crate::shells::Shell;
 
 /// How close in pixels a sliding sidebar has to come to its width to count as landed.
@@ -43,7 +43,6 @@ pub(crate) struct Workspace {
     player_bar: Entity<PlayerBar>,
     settings: Entity<AppSettings>,
     sidebar_right: Entity<SidebarRight>,
-    card_menu: Entity<CardMenu>,
     notice: Entity<AppNotice>,
     swipe_cue: Entity<SwipeCue>,
     content: AnyView,
@@ -114,7 +113,6 @@ impl Workspace {
             player_bar,
             settings,
             sidebar_right,
-            card_menu: CardMenu::entity(cx),
             notice: cx.new(AppNotice::new),
             swipe_cue: cx.new(SwipeCue::new),
             content,
@@ -450,13 +448,50 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .on_action(|_: &SelectNext, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.select_next(window, cx);
                     cx.stop_propagation();
                 }
             })
             .on_action(|_: &SelectPrevious, window, cx| {
                 if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
                     table.select_previous(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(|_: &PageDown, window, cx| {
+                if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
+                    table.page_down(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(|_: &PageUp, window, cx| {
+                if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
+                    table.page_up(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(|_: &SelectFirst, window, cx| {
+                if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
+                    table.select_first(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(|_: &SelectLast, window, cx| {
+                if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
+                    table.select_last(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(|_: &SelectAllRows, window, cx| {
+                if let Some(table) = shown_listing(cx) {
+                    table.focus(window, cx);
+                    table.select_all(window, cx);
                     cx.stop_propagation();
                 }
             })
@@ -599,7 +634,6 @@ impl Render for Workspace {
             // Deferred so the cards sit above the sidebars' resize grips. The root draws the
             // dialogs after the shell, so those still cover them.
             .child(deferred(self.notice.clone()))
-            .child(self.card_menu.clone())
     }
 }
 

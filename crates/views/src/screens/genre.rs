@@ -8,7 +8,7 @@ use i18n::t;
 use state::{AppSettings, GenreDetails, Playback, Sonora};
 use ui::{ActiveTheme as _, Mode, Popovers, Scrollbar, Scroller, Skeleton, Text, vacant};
 
-use crate::chrome::{Chrome, Toolbar, Tooled, tools};
+use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cells;
 use crate::shared::shelves::{self, Shelves};
 use crate::shared::trouble;
@@ -81,15 +81,16 @@ impl Tooled for GenreView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, cx: &App) -> Vec<AnyElement> {
+    fn tools(&self, cx: &App) -> Vec<Tool> {
         let viewed = self.me.clone();
 
-        if category_directory(&self.detail.read(cx).sections()).is_some() {
-            return Vec::new();
-        }
-        vec![tools::views(&self.popovers, self.mode, move |mode, cx| {
-            viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-        })]
+        let directory = category_directory(&self.detail.read(cx).sections()).is_some();
+        vec![
+            tools::views(&self.popovers, self.mode, move |mode, cx| {
+                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+            })
+            .shown(!directory),
+        ]
     }
 }
 
@@ -147,6 +148,7 @@ impl Render for GenreView {
         let sections = detail.sections();
         let empty = !loading && sections.is_empty();
         let (mode, width) = (self.mode, self.width);
+        let bento = self.settings.read(cx).bento();
         let shelves = match category_directory(&sections) {
             Some(categories) => vec![shelves::categories(
                 "genre-directory",
@@ -158,7 +160,7 @@ impl Render for GenreView {
                 .shelves
                 .update(cx, |shelves, cx| match loading && sections.is_empty() {
                     true => shelves.pending(width, window, cx),
-                    false => vec![shelves.render(sections, mode, width, window, cx)],
+                    false => vec![shelves.render(sections, mode, bento, width, window, cx)],
                 }),
         };
 
@@ -172,7 +174,7 @@ impl Render for GenreView {
                     .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
                     .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
                     .py(pad)
-                    .px(pad + crate::chrome::Chrome::margin(window, cx))
+                    .map(|page| crate::chrome::Chrome::sides(pad, window, cx).pad(page))
                     .child(
                         div()
                             .flex()
