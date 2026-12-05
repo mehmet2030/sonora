@@ -204,7 +204,7 @@ impl LocalClient {
     /// Keeps old album links usable after an entire folder-based album moves.
     fn current_album_id(&self, id: &str) -> String {
         self.local_album(id)
-            .map_or_else(|| id.to_owned(), |album| album.id.clone())
+            .map_or_else(|| id.to_owned(), |album| album.id)
     }
 
     /// Old IDs written by a scan's previous client belong to the same removal, unless reused.
@@ -226,7 +226,7 @@ impl LocalClient {
                                 track
                                     .id
                                     .as_ref()
-                                    .is_some_and(|held| *held == TrackId::from(from.as_str()))
+                                    .is_some_and(|held| held == from.as_str())
                             }),
                         }
                 })
