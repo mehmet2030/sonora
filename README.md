@@ -216,7 +216,7 @@ Discord is the primary one, but we do have a Matrix bridge.
 | Türkçe (`tr`) | 1426/1516 | 94% |
 | Shqip (`sq`) | 1426/1516 | 94% |
 | Tiếng Việt (`vi`) | 1426/1516 | 94% |
-| فارسی (`fa`) | 1434/1516 | 95% |
+| فارسی (`fa`) | 1516/1516 | 100% |
 
 <!-- i18n:end -->
 
