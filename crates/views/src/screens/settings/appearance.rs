@@ -48,6 +48,7 @@ impl SettingsView {
                 Slot::Motion,
                 Slot::Pace,
                 Slot::Entries,
+                Slot::SidebarCollapsed,
             ]),
             Group::new("settings-group-window").rows(
                 [Slot::Opacity, Slot::Blur]
@@ -696,6 +697,33 @@ impl SettingsView {
         self.row(
             t!("settings-pace"),
             choices.name(t!("settings-pace")).into_any_element(),
+        )
+    }
+
+    /// How a closed sidebar shows: its icons as a strip, or nothing at all.
+    pub(super) fn collapsed_sidebar_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let icons = self.settings.read(cx).sidebar_collapsed_icons();
+
+        let choices = segmented(
+            "sidebar-collapsed",
+            [
+                (true, t!("settings-sidebar-collapsed-icons")),
+                (false, t!("settings-sidebar-collapsed-closed")),
+            ],
+            icons,
+            cx.listener(move |this, icons: &bool, _, cx| {
+                let icons = *icons;
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_sidebar_collapsed_icons(icons, cx)
+                });
+            }),
+        );
+
+        self.row(
+            t!("settings-sidebar-collapsed"),
+            choices
+                .name(t!("settings-sidebar-collapsed"))
+                .into_any_element(),
         )
     }
 }

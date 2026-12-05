@@ -182,6 +182,8 @@ enum Slot {
     Side,
     Motion,
     Pace,
+    /// How a closed sidebar shows: its icons as a strip, or nothing at all.
+    SidebarCollapsed,
     Saver,
     AdaptiveMenu,
     Version,
@@ -1170,6 +1172,10 @@ impl SettingsView {
             ),
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
+            Slot::SidebarCollapsed => (
+                t!("settings-sidebar-collapsed"),
+                t!("settings-sidebar-collapsed-detail"),
+            ),
             Slot::Saver => (t!("settings-saver"), t!("settings-saver-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => (
@@ -1410,6 +1416,7 @@ impl SettingsView {
             Slot::Font => self.font_row(cx),
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),
+            Slot::SidebarCollapsed => self.collapsed_sidebar_row(cx),
             Slot::Saver => self.saver_row(cx),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => self.server_side_decorations_row(cx),
