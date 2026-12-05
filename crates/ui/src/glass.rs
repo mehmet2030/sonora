@@ -26,16 +26,51 @@ pub fn blurring(cx: &App) -> bool {
     cx.theme().blur
 }
 
+/// How strong the liquid glass reads, from faint to dense. 0 keeps the lightest fill and
+/// blur, 1 the heaviest.
+pub fn glass_strength(cx: &App) -> f32 {
+    cx.theme().glass_intensity.clamp(0., 1.)
+}
+
+/// Whether chrome wears liquid glass. Sites that paint a surface read it through `liquid`
+/// rather than reaching for the theme field, so every site asks the same question.
+pub fn liquid_glass(cx: &App) -> bool {
+    cx.theme().liquid_glass
+}
+
 /// Styles an element as frosted glass: a faint popover fill over a hard blur of
 /// whatever it floats on. Over a flat colour the blur shows nothing, so the fill is all
 /// that separates the control from the page there. A site the blur setting reaches asks
-/// `blurring` before calling this, since the thin fill needs the wash to read.
+/// `blurring` before calling this, since the thin fill needs the wash to read. While
+/// liquid glass is on, the fill and the blur follow its strength instead of the fixed
+/// glass constants.
 pub fn glass<E: Styled>(element: E, cx: &App) -> E {
     let theme = cx.theme();
+    match theme.liquid_glass {
+        true => {
+            let strength = glass_strength(cx);
+            element
+                .bg(theme.popover.opacity(0.08 + 0.37 * strength))
+                .backdrop_blur(px(4. + 20. * strength))
+        }
+        false => element.bg(theme.popover.opacity(GLASS_FILL)).backdrop_blur(GLASS_BLUR),
+    }
+}
 
-    element
-        .bg(theme.popover.opacity(GLASS_FILL))
-        .backdrop_blur(GLASS_BLUR)
+/// Styles a chrome surface as liquid glass while the setting is on: the base colour thinned
+/// by the glass strength over a blur of what passes behind it. With the setting off it is
+/// the plain base colour, so a site calls this in place of its own fill.
+pub fn liquid<E: Styled>(element: E, cx: &App, base: Hsla) -> E {
+    let theme = cx.theme();
+    match theme.liquid_glass {
+        true => {
+            let strength = glass_strength(cx);
+            element
+                .bg(base.opacity(1. - 0.55 * strength))
+                .backdrop_blur(px(4. + 20. * strength))
+        }
+        false => element.bg(base),
+    }
 }
 
 /// The fill shared by context menus and raised translucent panels. With blur disabled it
@@ -54,7 +89,7 @@ pub fn popover_surface<E: Styled>(element: E, cx: &App) -> E {
         .bg(popover_fill(cx))
         .text_color(cx.theme().popover_foreground);
     match blurring(cx) {
-        true => frost(element),
+        true => frost_at(element, cx),
         false => element,
     }
 }
@@ -67,10 +102,19 @@ pub fn popover_surface<E: Styled>(element: E, cx: &App) -> E {
 /// `blurring` first, since without the blur the text would sit on the bare page.
 pub fn bar_surface<E: Styled>(element: E, cx: &App) -> E {
     let theme = cx.theme();
-    element
-        .backdrop_blur(BAR_BLUR)
-        .backdrop_saturate(BAR_SATURATION)
-        .backdrop_tint(theme.popover.opacity(theme.opacity), BAR_FILL)
+    match theme.liquid_glass {
+        true => {
+            let strength = glass_strength(cx);
+            element
+                .backdrop_blur(px(10. + 18. * strength))
+                .backdrop_saturate(BAR_SATURATION)
+                .backdrop_tint(theme.popover.opacity(theme.opacity), 0.3 + 0.5 * strength)
+        }
+        false => element
+            .backdrop_blur(BAR_BLUR)
+            .backdrop_saturate(BAR_SATURATION)
+            .backdrop_tint(theme.popover.opacity(theme.opacity), BAR_FILL),
+    }
 }
 
 /// Blurs what is behind an element by the glass width and nothing more, for a hover fill
@@ -79,6 +123,15 @@ pub fn bar_surface<E: Styled>(element: E, cx: &App) -> E {
 /// `blurring` first, since this one has no theme to read.
 pub fn frost<E: Styled>(element: E) -> E {
     element.backdrop_blur(GLASS_BLUR)
+}
+
+/// Blurs what is behind an element by the glass width, scaled by the liquid glass strength
+/// while it is on. The caller asks `blurring` first, as with `frost`.
+pub fn frost_at<E: Styled>(element: E, cx: &App) -> E {
+    match cx.theme().liquid_glass {
+        true => element.backdrop_blur(px(4. + 20. * glass_strength(cx))),
+        false => frost(element),
+    }
 }
 
 /// The padding inside a bento box, and the room between two of them.

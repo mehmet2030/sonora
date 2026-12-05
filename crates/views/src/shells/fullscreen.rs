@@ -2025,6 +2025,13 @@ impl Render for FullscreenView {
                         .min_w_0()
                         .min_h_0()
                         .h_full()
+                        // Liquid glass turns the panel into a frosted card over the cover,
+                        // with round corners where the ambient shows through.
+                        .map(|panel| match cx.theme().liquid_glass {
+                            true => ui::liquid(panel, cx, theme.popover)
+                                .rounded(theme.radius * 2.),
+                            false => panel,
+                        })
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child({
                             let panel_bounds = self.panel_bounds.clone();

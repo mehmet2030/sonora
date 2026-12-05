@@ -818,10 +818,12 @@ impl PlayerBar {
     /// window's corners. Under square corners it keeps square corners too.
     pub(crate) fn surface(base: Stateful<Div>, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = *cx.theme();
+        // Liquid glass frosts the bar whether or not its own transparency is on.
         let transparent = Sonora::global(cx)
             .settings
             .read(cx)
-            .player_bar_translucent();
+            .player_bar_translucent()
+            || theme.liquid_glass;
         let island = Self::floating(window, cx);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let radius = crate::chrome::window_radius(Sonora::global(cx).settings.read(cx), cx, window);

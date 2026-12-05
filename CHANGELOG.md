@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Lyrics can now be translated into the language chosen in Settings → Lyrics, showing the translation under each line.
 - A closed sidebar now keeps its icons as a narrow strip, with a name on hover and an arrow to open it again; Settings → Appearance chooses icons only or fully closed, and whether hovering names the icons.
+- Liquid Glass in Settings → Appearance frosts the sidebars, player bar, menus and fullscreen panel over a blur of what is behind them, with a slider for how strong the glass is.
 - Automatic playlists for favorites, most played and recently added, a bento layout switch, songs opened from disk staying in the library, and a format filter for folder scans.
 - Search falls back to the local library when the online provider cannot be reached, showing local matches instead of the failure screen.
 

@@ -51,6 +51,8 @@ impl SettingsView {
                 Slot::Bento,
                 Slot::SidebarCollapsed,
                 Slot::SidebarHoverNames,
+                Slot::LiquidGlass,
+                Slot::GlassIntensity,
             ]),
             Group::new("settings-group-window").rows(
                 [Slot::Opacity, Slot::Blur]
@@ -758,6 +760,86 @@ impl SettingsView {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// Whether chrome wears frosted liquid glass.
+    pub(super) fn liquid_glass_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).liquid_glass();
+        let look = self.look(cx);
+        let overrides = self.settings.read(cx).theme_overrides();
+
+        self.row(
+            t!("settings-liquid-glass"),
+            Switch::new("liquid-glass", on)
+                .name(t!("settings-liquid-glass"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let glass = !on;
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_liquid_glass(glass, cx));
+                    Theme::set(
+                        Look {
+                            liquid_glass: glass,
+                            ..look
+                        },
+                        &overrides,
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// How strong the liquid glass is, from faint to dense.
+    pub(super) fn glass_intensity_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let look = self.look(cx);
+        let overrides = self.settings.read(cx).theme_overrides();
+        let intensity = look.glass_intensity;
+        let percent = (intensity * 100.).round() as i64;
+
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .id("settings-glass-intensity-slider")
+                    .role(Role::Group)
+                    .aria_label(t!("settings-glass-intensity"))
+                    .w(theme.metrics.cover)
+                    .child(
+                        Scrubber::new(&self.glass_intensity, intensity)
+                            .name(t!("settings-glass-intensity"))
+                            .value(t!("unit-percent", value = percent))
+                            .colors(theme.progress_bar, theme.muted, theme.foreground)
+                            .on_move(cx.listener(move |this, fraction: &f32, _, cx| {
+                                let intensity = fraction.clamp(0., 1.);
+                                this.settings.update(cx, |settings, cx| {
+                                    settings.set_glass_intensity(intensity, cx)
+                                });
+                                Theme::set(
+                                    Look {
+                                        glass_intensity: intensity,
+                                        ..look
+                                    },
+                                    &overrides,
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
+            .child(
+                ui::spoken(
+                    "settings-glass-intensity-value",
+                    t!("unit-percent", value = percent),
+                )
+                .flex_none()
+                .w(theme.metrics.control * 1.5)
+                .whitespace_nowrap()
+                .text_right(),
+            );
+
+        self.row(t!("settings-glass-intensity"), control.into_any_element())
     }
 }
 

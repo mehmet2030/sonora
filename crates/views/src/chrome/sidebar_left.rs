@@ -972,7 +972,7 @@ impl Render for SidebarLeft {
             .when(!self.is_open() && !self.strip && !self.lingering, |this| {
                 this.hidden()
             })
-            .bg(sidebar_bg)
+            .map(|panel| ui::liquid(panel, cx, sidebar_bg))
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
             .border_color(match overlaid {
