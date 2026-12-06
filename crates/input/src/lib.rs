@@ -38,6 +38,7 @@ actions!(
         OpenSearch,
         OpenSettings,
         ToggleFullscreen,
+        ToggleMiniPlayer,
         ToggleQueue,
         ToggleLyrics,
         TogglePowerbar,

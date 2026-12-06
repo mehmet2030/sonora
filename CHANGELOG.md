@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Menus now stay much clearer than bars at full glass strength, and snap to nearly opaque when the glass is turned faint, so their text stays readable.
 - The sidebar can now stay clear of any fill in Settings → Appearance, showing what stands behind it.
 - The home page now washes its top in the playing cover's colours, dimmed so the sections stay readable.
+- A mini player shrinks the window to just the cover, the song and the transport, from a button in the player bar or with Ctrl+M, and grows back from a button at its top.
 - Album and artist pages now wash their heroes in the cover's colour, with the artist's picture bleeding to the top of the page, and the title bar wears the same Liquid Glass so the wash runs up under it.
 - Home sections and the search field now wear Liquid Glass: the quick picks and shelves sit on frosted panels, and the search bar and its suggestions panel blur what is behind them.
 - Automatic playlists for favorites, most played and recently added, a bento layout switch, songs opened from disk staying in the library, and a format filter for folder scans.

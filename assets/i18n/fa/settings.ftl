@@ -64,6 +64,7 @@ keybind-open-filter = فیلتر کردن صفحه
 keybind-open-settings = باز کردن تنظیمات
 keybind-refresh = تازه‌سازی
 keybind-toggle-fullscreen = در حال پخش
+keybind-toggle-mini-player = پخش‌کننده کوچک
 keybind-toggle-queue = نمایش صف پخش
 keybind-toggle-lyrics = نمایش متن ترانه
 keybind-toggle-window-fullscreen = پنجرهٔ تمام‌صفحه

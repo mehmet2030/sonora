@@ -34,7 +34,9 @@ pub(crate) use theme_invite::ThemeInvite;
 pub(crate) use timeline::Timeline;
 #[cfg(target_os = "macos")]
 pub use title_bar::traffic_lights;
-pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
+pub(crate) use title_bar::{
+    Busy, TitleBar, TitleBarEvent, TitleBarOptions, traffic_light, window_controls,
+};
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
 

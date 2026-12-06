@@ -452,9 +452,7 @@ impl Render for TitleBar {
         let decorated = cfg!(not(target_os = "macos")) && controls;
         let leading = decorated && settings.controls_on_left();
         #[cfg(not(target_os = "macos"))]
-        let traffic_light = settings
-            .traffic_light_controls()
-            .then(|| settings.traffic_light_reversed());
+        let traffic_light = traffic_light(settings);
         #[cfg(target_os = "macos")]
         let traffic_light = None;
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -675,7 +673,23 @@ fn open_startup(cx: &mut App) {
 
 /// The window controls Sonora draws. `traffic_light` holds whether the dots are reversed when
 /// they are drawn as traffic lights, and is `None` for the plain controls.
-fn window_controls(leading: bool, traffic_light: Option<bool>) -> AnyElement {
+/// Whether the window's controls are traffic-light dots, and whether they swap minimize
+/// and maximize. macOS draws its own, so it answers none there.
+pub(crate) fn traffic_light(settings: &AppSettings) -> Option<bool> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        settings
+            .traffic_light_controls()
+            .then(|| settings.traffic_light_reversed())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = settings;
+        None
+    }
+}
+
+pub(crate) fn window_controls(leading: bool, traffic_light: Option<bool>) -> AnyElement {
     match traffic_light {
         Some(reversed) => TrafficLightControls::new(leading)
             .reversed(reversed)
