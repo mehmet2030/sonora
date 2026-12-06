@@ -197,6 +197,8 @@ enum Slot {
     LiquidGlass,
     /// How strong the liquid glass is.
     GlassIntensity,
+    /// Whether the sidebar keeps no fill of its own.
+    SidebarTransparent,
     Saver,
     AdaptiveMenu,
     Version,
@@ -1243,6 +1245,10 @@ impl SettingsView {
                 t!("settings-glass-intensity"),
                 t!("settings-glass-intensity-detail"),
             ),
+            Slot::SidebarTransparent => (
+                t!("settings-sidebar-transparent"),
+                t!("settings-sidebar-transparent-detail"),
+            ),
             Slot::Saver => (t!("settings-saver"), t!("settings-saver-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => (
@@ -1516,6 +1522,7 @@ impl SettingsView {
             Slot::SidebarHoverNames => self.sidebar_hover_names_row(cx),
             Slot::LiquidGlass => self.liquid_glass_row(cx),
             Slot::GlassIntensity => self.glass_intensity_row(cx),
+            Slot::SidebarTransparent => self.sidebar_transparent_row(cx),
             Slot::Saver => self.saver_row(cx),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => self.server_side_decorations_row(cx),

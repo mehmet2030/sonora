@@ -757,6 +757,9 @@ struct Appearance {
     /// How strong the liquid glass is, from faint to dense. 0 is nearly clear, 1 is nearly
     /// solid.
     glass_intensity: f32,
+    /// Whether the sidebar keeps no fill of its own, showing what stands behind it instead
+    /// of frosting over it.
+    sidebar_transparent: bool,
     /// Whether the app paints its frosted treatments. The key kept its old name, which stood
     /// for a blurred desktop behind the window, so a stored preference carries over.
     blur: bool,
@@ -1165,6 +1168,7 @@ impl Default for Appearance {
             sidebar_hover_names: true,
             liquid_glass: true,
             glass_intensity: 0.6,
+            sidebar_transparent: false,
             blur: true,
             blur_window: true,
             font_size: DEFAULT_FONT_SIZE,
@@ -1927,6 +1931,11 @@ impl AppSettings {
     /// How strong the liquid glass is, from faint to dense.
     pub fn glass_intensity(&self) -> f32 {
         self.values.appearance.glass_intensity.clamp(0., 1.)
+    }
+
+    /// Whether the sidebar keeps no fill of its own.
+    pub fn sidebar_transparent(&self) -> bool {
+        self.values.appearance.sidebar_transparent
     }
 
     /// Whether the app paints its frosted treatments. See `ui::blurring`.
@@ -3076,6 +3085,17 @@ impl AppSettings {
             return;
         }
         self.values.appearance.glass_intensity = intensity;
+        self.schedule_save(cx);
+    }
+
+    /// Saves whether the sidebar keeps no fill of its own and redraws every window, since
+    /// the sidebar reads it while rendering.
+    pub fn set_sidebar_transparent(&mut self, transparent: bool, cx: &mut Context<Self>) {
+        if self.sidebar_transparent() == transparent {
+            return;
+        }
+        self.values.appearance.sidebar_transparent = transparent;
+        cx.refresh_windows();
         self.schedule_save(cx);
     }
 

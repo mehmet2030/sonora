@@ -6,12 +6,12 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
-    WeakEntity, Window, div, px,
+    WeakEntity, Window, div, linear_color_stop, linear_gradient, px, relative,
 };
 use i18n::t;
 use music::GenreItem;
 use state::{Home, Network, Playback, Sonora};
-use ui::{ActiveTheme as _, Lazy, Mode, Popup, Scrollbar, Scroller};
+use ui::{ActiveTheme as _, Artwork, Lazy, Mode, Popup, Scrollbar, Scroller};
 
 use crate::shared::picks::{Picks, Shape};
 use crate::shared::shelves::Shelves;
@@ -19,6 +19,14 @@ use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
 
 const STEADY: Pixels = px(0.5);
+/// How tall the playing cover's wash behind the top of the home page stands.
+const WASH_HEIGHT: Pixels = px(420.);
+/// How much of the page's colour lies over the wash, so the sections over it stay readable.
+const WASH_DIM: f32 = 0.35;
+/// The blur over the wash's cover, enough to leave only its colours.
+const WASH_BLUR: Pixels = px(48.);
+/// Where down the wash the page's colour starts to deepen towards solid.
+const WASH_HOLD: f32 = 0.5;
 
 pub(crate) struct HomeView {
     home: Entity<Home>,
@@ -220,6 +228,12 @@ impl Render for HomeView {
         let feeding = self.home.read(cx).is_feeding();
         let width = self.width;
         let bento = Sonora::global(cx).settings.read(cx).bento();
+        // The playing cover washed behind the top of the page, fading out down it.
+        let wash = self
+            .playback
+            .read(cx)
+            .shown_track(cx)
+            .and_then(|track| track.cover.clone());
         let shelves = self
             .shelves
             .update(cx, |shelves, cx| match sections.is_empty() && feeding {
@@ -239,6 +253,18 @@ impl Render for HomeView {
                     .flex()
                     .flex_col()
                     .gap_8()
+                    .relative()
+                    .when_some(wash, |column, cover| {
+                        column.child(
+                            div()
+                                .absolute()
+                                .top(-theme.metrics.inset)
+                                .left(-pad)
+                                .right(-pad)
+                                .h(WASH_HEIGHT)
+                                .child(wash_behind(cover, available + pad * 2., theme)),
+                        )
+                    })
                     .child(match bento {
                         true => ui::bento(
                             div()
@@ -254,6 +280,40 @@ impl Render for HomeView {
             .when_some(context_menu, |this, menu| this.child(menu))
             .into_any_element()
     }
+}
+
+/// The playing cover washed behind the top of the home page, blurred to its colours and
+/// dimmed so the sections over it stay readable, fading out down the page.
+fn wash_behind(cover: String, width: Pixels, theme: ui::Theme) -> impl IntoElement {
+    // Every copy reaches past the box by twice the blur, so no blur pulls in the
+    // transparent edge, and the picture is centred in the box.
+    let spread = WASH_BLUR * 2.;
+    div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .child(
+            Artwork::new(Some(cover))
+                .size(width + spread)
+                .wide(WASH_HEIGHT + spread)
+                .overlay()
+                .absolute()
+                .left(relative(0.5))
+                .ml(-(width / 2. + WASH_BLUR))
+                .top(-WASH_BLUR)
+                .blur(WASH_BLUR),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(theme.background.opacity(WASH_DIM))
+                .child(div().absolute().inset_0().bg(linear_gradient(
+                    180.,
+                    linear_color_stop(theme.background.opacity(0.), WASH_HOLD),
+                    linear_color_stop(theme.background.opacity(1.), 1.),
+                ))),
+        )
 }
 
 fn open_item_menu(

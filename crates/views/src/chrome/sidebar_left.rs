@@ -1001,7 +1001,12 @@ impl Render for SidebarLeft {
             .when(!self.is_open() && !self.strip && !self.lingering, |this| {
                 this.hidden()
             })
-            .map(|panel| ui::liquid(panel, cx, sidebar_bg))
+            // A see-through sidebar keeps no fill of its own, showing what stands behind
+            // it; a frosted one wears the liquid glass like every other chrome surface.
+            .map(|panel| match self.settings.read(cx).sidebar_transparent() {
+                true => panel.bg(gpui::transparent_black()),
+                false => ui::liquid(panel, cx, sidebar_bg),
+            })
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
             .border_color(match overlaid {

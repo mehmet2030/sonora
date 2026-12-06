@@ -7,6 +7,22 @@ use crate::theme::ActiveTheme as _;
 pub const GLASS_FILL: f32 = 0.2;
 /// How hard a glass control blurs what is behind it.
 pub const GLASS_BLUR: Pixels = px(8.);
+/// How faint a menu's fill is at full glass strength, and how much of it the strength adds.
+/// Menus stay much clearer than bars, the way Fluent themes do: a menu at full strength
+/// keeps only a quarter of its colour over the blur behind it.
+const MENU_FILL_BASE: f32 = 0.05;
+const MENU_FILL_STRENGTH: f32 = 0.2;
+/// Below this strength a menu snaps to nearly opaque instead of staying faintly see-through,
+/// since a faint fill over busy content leaves its text unreadable.
+const MENU_FLOOR: f32 = 0.3;
+const MENU_FLOOR_FILL: f32 = 0.9;
+/// How much of a bar's base colour the glass strength thins away: a bar at full strength
+/// keeps a little over half of it, denser than any menu.
+const BAR_THIN: f32 = 0.45;
+/// How far the player bar's tint mixes towards the popover colour: a quarter at no strength,
+/// a little over half at full strength.
+const BAR_TINT_BASE: f32 = 0.25;
+const BAR_TINT_STRENGTH: f32 = 0.3;
 /// Raised surfaces retain contrast even over bright artwork, while a faint backdrop remains visible.
 const POPOVER_FILL: f32 = 0.82;
 /// How far a frosted bar mixes what passes under it towards the popover colour, how far it
@@ -38,19 +54,30 @@ pub fn liquid_glass(cx: &App) -> bool {
     cx.theme().liquid_glass
 }
 
+/// How much of its colour a menu keeps over the blur behind it at `strength`: faint at full
+/// strength, and nearly opaque below the floor, where a faint fill would leave its text
+/// unreadable over whatever passes behind it.
+fn menu_fill(strength: f32) -> f32 {
+    match strength < MENU_FLOOR {
+        true => MENU_FLOOR_FILL,
+        false => MENU_FILL_BASE + MENU_FILL_STRENGTH * strength,
+    }
+}
+
 /// Styles an element as frosted glass: a faint popover fill over a hard blur of
 /// whatever it floats on. Over a flat colour the blur shows nothing, so the fill is all
 /// that separates the control from the page there. A site the blur setting reaches asks
 /// `blurring` before calling this, since the thin fill needs the wash to read. While
-/// liquid glass is on, the fill and the blur follow its strength instead of the fixed
-/// glass constants.
+/// liquid glass is on, the fill follows its strength — much fainter than a bar's, and
+/// snapping to nearly opaque below the floor where a faint fill would leave text unreadable
+/// — instead of the fixed glass constants.
 pub fn glass<E: Styled>(element: E, cx: &App) -> E {
     let theme = cx.theme();
     match theme.liquid_glass {
         true => {
             let strength = glass_strength(cx);
             element
-                .bg(theme.popover.opacity(0.08 + 0.37 * strength))
+                .bg(theme.popover.opacity(menu_fill(strength)))
                 .backdrop_blur(px(4. + 20. * strength))
         }
         false => element
@@ -60,7 +87,8 @@ pub fn glass<E: Styled>(element: E, cx: &App) -> E {
 }
 
 /// Styles a chrome surface as liquid glass while the setting is on: the base colour thinned
-/// by the glass strength over a blur of what passes behind it. With the setting off it is
+/// by the glass strength over a blur of what passes behind it. A bar keeps a little over half
+/// of its colour at full strength, denser than any menu. With the setting off it is
 /// the plain base colour, so a site calls this in place of its own fill.
 pub fn liquid<E: Styled>(element: E, cx: &App, base: Hsla) -> E {
     let theme = cx.theme();
@@ -68,7 +96,7 @@ pub fn liquid<E: Styled>(element: E, cx: &App, base: Hsla) -> E {
         true => {
             let strength = glass_strength(cx);
             element
-                .bg(base.opacity(1. - 0.55 * strength))
+                .bg(base.opacity(1. - BAR_THIN * strength))
                 .backdrop_blur(px(4. + 20. * strength))
         }
         false => element.bg(base),
@@ -76,11 +104,16 @@ pub fn liquid<E: Styled>(element: E, cx: &App, base: Hsla) -> E {
 }
 
 /// The fill shared by context menus and raised translucent panels. With blur disabled it
-/// becomes opaque, since there is no wash behind the text to preserve its contrast.
+/// becomes opaque, since there is no wash behind the text to preserve its contrast. While
+/// liquid glass is on it follows the menu curve: faint at full strength, nearly opaque
+/// below the floor.
 pub fn popover_fill(cx: &App) -> Hsla {
     let theme = cx.theme();
     match blurring(cx) {
-        true => theme.popover.opacity(POPOVER_FILL),
+        true => match theme.liquid_glass {
+            true => theme.popover.opacity(menu_fill(glass_strength(cx))),
+            false => theme.popover.opacity(POPOVER_FILL),
+        },
         false => theme.popover,
     }
 }
@@ -110,7 +143,10 @@ pub fn bar_surface<E: Styled>(element: E, cx: &App) -> E {
             element
                 .backdrop_blur(px(10. + 18. * strength))
                 .backdrop_saturate(BAR_SATURATION)
-                .backdrop_tint(theme.popover.opacity(theme.opacity), 0.3 + 0.5 * strength)
+                .backdrop_tint(
+                    theme.popover.opacity(theme.opacity),
+                    BAR_TINT_BASE + BAR_TINT_STRENGTH * strength,
+                )
         }
         false => element
             .backdrop_blur(BAR_BLUR)

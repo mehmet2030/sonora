@@ -53,6 +53,7 @@ impl SettingsView {
                 Slot::SidebarHoverNames,
                 Slot::LiquidGlass,
                 Slot::GlassIntensity,
+                Slot::SidebarTransparent,
             ]),
             Group::new("settings-group-window").rows(
                 [Slot::Opacity, Slot::Blur]
@@ -844,6 +845,24 @@ impl SettingsView {
             );
 
         self.row(t!("settings-glass-intensity"), control.into_any_element())
+    }
+
+    /// Whether the sidebar keeps no fill of its own, showing what stands behind it
+    /// instead of frosting over it.
+    pub(super) fn sidebar_transparent_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).sidebar_transparent();
+
+        self.row(
+            t!("settings-sidebar-transparent"),
+            Switch::new("sidebar-transparent", on)
+                .name(t!("settings-sidebar-transparent"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_sidebar_transparent(!on, cx)
+                    });
+                }))
+                .into_any_element(),
+        )
     }
 }
 
