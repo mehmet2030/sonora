@@ -10,9 +10,9 @@ use ui::{FORM_CONTEXT, INPUT_CONTEXT, MENU_CONTEXT, TABLE_CONTEXT};
 use crate::{
     CycleRepeat, DecreaseFontSize, IncreaseFontSize, NavigateBack, NavigateForward, OpenFilter,
     OpenSearch, OpenSettings, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack,
-    SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, TogglePlayback,
-    TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleWindowFullscreen, VolumeDown, VolumeUp,
-    WORKSPACE_CONTEXT,
+    SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, ToggleMiniPlayer,
+    TogglePlayback, TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleWindowFullscreen, VolumeDown,
+    VolumeUp, WORKSPACE_CONTEXT,
 };
 
 /// The modifiers that make a keystroke a command rather than typing. A key pressed without any
@@ -280,6 +280,15 @@ const SHORTCUTS: &[Shortcut] = &[
         scope: Scope::AwayFromText,
         bind: bind::<ToggleFullscreen>,
         defaults: &["f"],
+        mac: &[],
+    },
+    Shortcut {
+        id: "toggle-mini-player",
+        key: "keybind-toggle-mini-player",
+        section: Section::View,
+        scope: Scope::AwayFromText,
+        bind: bind::<ToggleMiniPlayer>,
+        defaults: &["ctrl-m"],
         mac: &[],
     },
     Shortcut {

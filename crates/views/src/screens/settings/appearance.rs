@@ -49,6 +49,11 @@ impl SettingsView {
                 Slot::Pace,
                 Slot::Entries,
                 Slot::Bento,
+                Slot::SidebarCollapsed,
+                Slot::SidebarHoverNames,
+                Slot::LiquidGlass,
+                Slot::GlassIntensity,
+                Slot::SidebarTransparent,
             ]),
             Group::new("settings-group-window").rows(
                 [Slot::Opacity, Slot::Blur]
@@ -253,7 +258,7 @@ impl SettingsView {
                 true => "settings-blur-window-compositor-detail",
                 false => "settings-blur-window-detail",
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 let blur_window = !look.blur_window;
                 this.settings
                     .update(cx, |settings, cx| settings.set_blur_window(blur_window, cx));
@@ -265,6 +270,10 @@ impl SettingsView {
                     &overrides,
                     cx,
                 );
+                // The theme carries the new blur, but only the window can put it on: tell the
+                // live window too, so the blur comes and goes with the tap instead of waiting
+                // for a restart.
+                window.set_background_appearance(ui::backdrop(blur_window, look.transparent));
                 cx.notify();
             }))
         });
@@ -710,6 +719,146 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings
                         .update(cx, |settings, cx| settings.set_bento(!on, cx));
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// How a closed sidebar shows: its icons as a strip, or nothing at all.
+    pub(super) fn collapsed_sidebar_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let icons = self.settings.read(cx).sidebar_collapsed_icons();
+
+        let choices = segmented(
+            "sidebar-collapsed",
+            [
+                (true, t!("settings-sidebar-collapsed-icons")),
+                (false, t!("settings-sidebar-collapsed-closed")),
+            ],
+            icons,
+            cx.listener(move |this, icons: &bool, _, cx| {
+                let icons = *icons;
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_sidebar_collapsed_icons(icons, cx)
+                });
+            }),
+        );
+
+        self.row(
+            t!("settings-sidebar-collapsed"),
+            choices
+                .name(t!("settings-sidebar-collapsed"))
+                .into_any_element(),
+        )
+    }
+
+    /// Whether a folded sidebar names each icon while the pointer rests on it.
+    pub(super) fn sidebar_hover_names_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).sidebar_hover_names();
+
+        self.row(
+            t!("settings-sidebar-hover-names"),
+            Switch::new("sidebar-hover-names", on)
+                .name(t!("settings-sidebar-hover-names"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_sidebar_hover_names(!on, cx));
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// Whether chrome wears frosted liquid glass.
+    pub(super) fn liquid_glass_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).liquid_glass();
+        let look = self.look(cx);
+        let overrides = self.settings.read(cx).theme_overrides();
+
+        self.row(
+            t!("settings-liquid-glass"),
+            Switch::new("liquid-glass", on)
+                .name(t!("settings-liquid-glass"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let glass = !on;
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_liquid_glass(glass, cx));
+                    Theme::set(
+                        Look {
+                            liquid_glass: glass,
+                            ..look
+                        },
+                        &overrides,
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// How strong the liquid glass is, from faint to dense.
+    pub(super) fn glass_intensity_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let look = self.look(cx);
+        let overrides = self.settings.read(cx).theme_overrides();
+        let intensity = look.glass_intensity;
+        let percent = (intensity * 100.).round() as i64;
+
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .id("settings-glass-intensity-slider")
+                    .role(Role::Group)
+                    .aria_label(t!("settings-glass-intensity"))
+                    .w(theme.metrics.cover)
+                    .child(
+                        Scrubber::new(&self.glass_intensity, intensity)
+                            .name(t!("settings-glass-intensity"))
+                            .value(t!("unit-percent", value = percent))
+                            .colors(theme.progress_bar, theme.muted, theme.foreground)
+                            .on_move(cx.listener(move |this, fraction: &f32, _, cx| {
+                                let intensity = fraction.clamp(0., 1.);
+                                this.settings.update(cx, |settings, cx| {
+                                    settings.set_glass_intensity(intensity, cx)
+                                });
+                                Theme::set(
+                                    Look {
+                                        glass_intensity: intensity,
+                                        ..look
+                                    },
+                                    &overrides,
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
+            .child(
+                ui::spoken(
+                    "settings-glass-intensity-value",
+                    t!("unit-percent", value = percent),
+                )
+                .flex_none()
+                .w(theme.metrics.control * 1.5)
+                .whitespace_nowrap()
+                .text_right(),
+            );
+
+        self.row(t!("settings-glass-intensity"), control.into_any_element())
+    }
+
+    /// Whether the sidebar keeps no fill of its own, showing what stands behind it
+    /// instead of frosting over it.
+    pub(super) fn sidebar_transparent_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).sidebar_transparent();
+
+        self.row(
+            t!("settings-sidebar-transparent"),
+            Switch::new("sidebar-transparent", on)
+                .name(t!("settings-sidebar-transparent"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_sidebar_transparent(!on, cx));
                 }))
                 .into_any_element(),
         )

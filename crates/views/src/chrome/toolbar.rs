@@ -78,6 +78,7 @@ impl Toolbar {
             Input::new("common-search", cx)
                 .icon("icons/search.svg")
                 .compact()
+                .blurred()
         });
 
         cx.observe(&input, |this, input, cx| {

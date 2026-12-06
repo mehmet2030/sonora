@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui::{Div, Window, deferred, div, px, rems};
 use i18n::t;
-use input::{ShowMembers, ToggleFullscreen, ToggleLyrics, ToggleQueue};
+use input::{ShowMembers, ToggleFullscreen, ToggleLyrics, ToggleMiniPlayer, ToggleQueue};
 use state::{
     AppSettings, Playback, PlayerBarIsland, PlayerBarLayout, Queue, QueuePosition, SideTab, Sonora,
 };
@@ -381,6 +381,17 @@ impl PlayerBar {
         }
     }
 
+    /// The button that shrinks the window to the mini player.
+    fn mini_player_button(&self, _cx: &gpui::App) -> AnyElement {
+        Button::new("toggle-mini-player")
+            .ghost()
+            .small()
+            .icon("icons/minimize.svg")
+            .tooltip_above("player-mini-player")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleMiniPlayer), cx))
+            .into_any_element()
+    }
+
     fn now_playing(&self, room: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let playback = self.playback.read(cx);
         let recommended = playback
@@ -500,9 +511,9 @@ impl PlayerBar {
         let button = px(ICON_BUTTON);
         let row = row - rem * COLUMN_GAP * 2.;
         let tools = button * tools as f32 + rem * TOOL_GAP * tools.saturating_sub(1) as f32;
-        // The right side without its slider: the buttons, the mute and fullscreen buttons and
-        // the gaps between them.
-        let rising = tools + button * 2. + rem * SIDE_GAP * 2.;
+        // The right side without its slider: the buttons, the mute, mini-player and
+        // fullscreen buttons and the gaps between them.
+        let rising = tools + button * 3. + rem * SIDE_GAP * 3.;
         let around = rising + rem * VOLUME_GAP;
         let keep = (row / 3.).max(px(SEEK_KEEP)).min(px(SEEK_MAX));
         let slider = (row - keep) / 2. - around;
@@ -602,12 +613,12 @@ impl PlayerBar {
     }
 
     /// How wide the bar's right side stands with its volume folded into a button: the icon
-    /// buttons `TOOL_GAP` apart, then the mute and fullscreen buttons `SIDE_GAP` on from them.
+    /// buttons `TOOL_GAP` apart, then the mute, mini-player and fullscreen buttons `SIDE_GAP` on from them.
     fn rising_side(window: &Window, cx: &App) -> Pixels {
         let rem = window.rem_size();
         let button = px(ICON_BUTTON);
         let tools = Self::tool_count(window, cx) as f32;
-        button * tools + rem * TOOL_GAP * (tools - 1.).max(0.) + button * 2. + rem * SIDE_GAP * 2.
+        button * tools + rem * TOOL_GAP * (tools - 1.).max(0.) + button * 3. + rem * SIDE_GAP * 3.
     }
 
     /// Whether the whole island fits on a sheet `sheet_width` wide. One that does not widens over
@@ -818,10 +829,12 @@ impl PlayerBar {
     /// window's corners. Under square corners it keeps square corners too.
     pub(crate) fn surface(base: Stateful<Div>, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = *cx.theme();
+        // Liquid glass frosts the bar whether or not its own transparency is on.
         let transparent = Sonora::global(cx)
             .settings
             .read(cx)
-            .player_bar_translucent();
+            .player_bar_translucent()
+            || theme.liquid_glass;
         let island = Self::floating(window, cx);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let radius = crate::chrome::window_radius(Sonora::global(cx).settings.read(cx), cx, window);
@@ -1046,7 +1059,7 @@ impl Render for PlayerBar {
                     + Self::transport_width(window);
                 left.max(Self::rising_side(window, cx))
             }
-            false => theme.metrics.control * 4. + px(VOLUME_WIDTH) + theme.metrics.pad * 3.,
+            false => theme.metrics.control * 5. + px(VOLUME_WIDTH) + theme.metrics.pad * 4.,
         };
         // The island keeps to the minimal row's width in every layout, so its volume is a button
         // with a slider that rises, as the minimal row's is.
@@ -1198,6 +1211,7 @@ impl Render for PlayerBar {
                             island_volume.unwrap_or(Volume::Slider(px(VOLUME_WIDTH))),
                             cx,
                         ))
+                        .child(self.mini_player_button(cx))
                         .child(self.fullscreen_button(cx)),
                 ),
             (false, PlayerBarLayout::Minimal) => {
@@ -1251,6 +1265,7 @@ impl Render for PlayerBar {
                             .gap_2()
                             .child(buttons)
                             .child(self.sound(Volume::Rising, cx))
+                            .child(self.mini_player_button(cx))
                             .child(self.fullscreen_button(cx)),
                     )
             }
@@ -1272,7 +1287,13 @@ impl Render for PlayerBar {
                         island_volume.unwrap_or_else(|| Self::volume_in(row, window, cx)),
                         cx,
                     ),
-                    corner: self.fullscreen_button(cx),
+                    corner: div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(self.mini_player_button(cx))
+                        .child(self.fullscreen_button(cx))
+                        .into_any_element(),
                 };
                 let slim = opened.filter(|_| floating);
                 Self::lay_out(base, parts, row, slim, window, cx)

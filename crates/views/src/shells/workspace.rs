@@ -3,22 +3,24 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Context, Corners, Div, Entity, FocusHandle, Pixels, Render, SpringConfig,
-    StyleRefinement, px,
+    AnyView, App, Context, Corners, Div, Entity, FocusHandle, Pixels, Render, SharedString, Size,
+    SpringConfig, StyleRefinement, px, size,
 };
 use gpui::{Window, deferred, div, linear_color_stop, linear_gradient};
-use input::WORKSPACE_CONTEXT;
+use i18n::t;
+use input::{ToggleMiniPlayer, WORKSPACE_CONTEXT};
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{
-    Activate, ActiveTheme as _, Deselect, Entrance, PageDown, PageUp, Remove, SelectAllRows,
-    SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, VeilEdge, VeilRamp, entering,
-    shown_listing, veil, veiled,
+    Activate, ActiveTheme as _, Artwork, Button, Deselect, Entrance, PageDown, PageUp, Remove,
+    SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, VeilEdge, VeilRamp,
+    entering, shown_listing, veil, veiled,
 };
 
 use crate::chrome::{
     AppNotice, Chrome, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue, TitleBarOptions,
-    sheet_frame,
+    sheet_frame, traffic_light, window_controls,
 };
+use crate::shared::transport::transport;
 use crate::shells::Shell;
 
 /// How close in pixels a sliding sidebar has to come to its width to count as landed.
@@ -37,6 +39,10 @@ const ISLAND_HAZE: f32 = 0.5;
 /// How many straight pieces the eased fade under the island is drawn in, since a gradient only
 /// runs straight between two stops.
 const HAZE_PIECES: usize = 8;
+/// The mini player's window: the smallest the app allows, so it stays a small window.
+const MINI_SIZE: Size<Pixels> = size(px(480.), px(400.));
+/// How wide the mini player's cover stands.
+const MINI_COVER: Pixels = px(180.);
 
 pub(crate) struct Workspace {
     sidebar: Entity<SidebarLeft>,
@@ -65,6 +71,10 @@ pub(crate) struct Workspace {
     /// Where the island stood when the pointer left it, and how far it has glided on from there
     /// to where it belongs, 0 to 1.
     island_glide: Option<((Pixels, Pixels), Sprung)>,
+    /// Whether the window shows only the mini player, and the content size it had before
+    /// shrinking to it.
+    mini: bool,
+    mini_restore: Option<Size<Pixels>>,
 }
 
 /// How far a sidebar beside the page has slid out. It springs only when the listener opens or
@@ -125,6 +135,8 @@ impl Workspace {
             island_shift: None,
             island_at: None,
             island_glide: None,
+            mini: false,
+            mini_restore: None,
         }
     }
 
@@ -181,6 +193,120 @@ impl Workspace {
 
     pub fn toggle_sidebar_right(&self, cx: &mut Context<Self>) {
         self.sidebar_right.update(cx, |panel, cx| panel.toggle(cx));
+    }
+
+    /// Shrinks the window to the mini player, or grows it back to the size it had before.
+    /// A maximised window is restored first, since a maximised window cannot shrink.
+    pub fn toggle_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mini = !self.mini;
+        match self.mini {
+            true => {
+                if window.is_maximized() {
+                    window.zoom_window();
+                }
+                self.mini_restore = Some(window.viewport_size());
+                window.resize(MINI_SIZE);
+            }
+            false => {
+                let size = self.mini_restore.take().unwrap_or(MINI_SIZE);
+                window.resize(size);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The mini player alone in the window: the playing cover, its title and artist, the
+    /// transport and a way back to the full view. The whole strip drags the window, the
+    /// way the title bar does, and the window's own controls sit at its top.
+    fn mini_player(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
+        let playback = Sonora::global(cx).playback.clone();
+        let track = playback.read(cx).shown_track(cx);
+        let cover = track.as_ref().and_then(|track| track.cover.clone());
+        let title = match track.as_ref() {
+            Some(track) => SharedString::from(track.name.clone()),
+            None => t!("player-nothing-playing"),
+        };
+        let artist = track
+            .as_ref()
+            .map(|track| SharedString::from(track.artists.clone()))
+            .unwrap_or_default();
+
+        div()
+            .id("mini-player")
+            .role(Role::Main)
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .size_full()
+            .bg(theme.background)
+            .window_control_area(gpui::WindowControlArea::Drag)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .px_3()
+                    .pt_3()
+                    .child(
+                        Button::new("mini-player-expand")
+                            .ghost()
+                            .small()
+                            .icon("icons/maximize.svg")
+                            .tooltip("player-mini-player-expand")
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(ToggleMiniPlayer), cx)
+                            }),
+                    )
+                    .child(window_controls(
+                        false,
+                        traffic_light(self.settings.read(cx)),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(Artwork::new(cover).size(MINI_COVER))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_1()
+                            .px_6()
+                            .child(
+                                div()
+                                    .text_size(theme.text(ui::Text::Large))
+                                    .text_color(theme.foreground)
+                                    .truncate()
+                                    .child(title),
+                            )
+                            .when(!artist.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .text_size(theme.text(ui::Text::Small))
+                                        .text_color(theme.muted_foreground)
+                                        .truncate()
+                                        .child(artist),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .pb_4()
+                    .child(transport(&playback, false, cx)),
+            )
     }
 
     pub fn show_side(&self, tab: SideTab, cx: &mut Context<Self>) {
@@ -259,6 +385,9 @@ impl Shell for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.mini {
+            return self.mini_player(cx).into_any_element();
+        }
         let reserved = self.sidebar_right.read(cx).reserved_width();
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.adapt(reserved, window, cx));
@@ -634,6 +763,7 @@ impl Render for Workspace {
             // Deferred so the cards sit above the sidebars' resize grips. The root draws the
             // dialogs after the shell, so those still cover them.
             .child(deferred(self.notice.clone()))
+            .into_any_element()
     }
 }
 

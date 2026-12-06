@@ -32,10 +32,11 @@ use crate::shared::station_menu::tune_all;
 const PINS: &str = "sidebar-pins";
 
 /// The sidebar's navigation rows in order: the entry that can hide each, its icon and where it goes.
-/// New Releases, Recents and Settings sit under Search, and the four library rows after them each
+/// New Releases and Recents sit under Search, and the four library rows after them each
 /// open one page of the merged streaming and local library. Settings lives in the account menu of
-/// the title bar and shows here only when added. It opens on the settings page last visited
-/// rather than on the one named here. Radio closes the library group.
+/// the title bar and shows here only when added, at the foot of the sidebar apart from the rest.
+/// It opens on the settings page last visited rather than on the one named here. Radio closes the
+/// library group.
 pub(crate) const NAV: [(NavEntry, &str, Destination); 10] = [
     (NavEntry::Home, "icons/house.svg", Destination::Home),
     (NavEntry::Search, "icons/search.svg", Destination::Search),
@@ -75,6 +76,8 @@ pub(crate) const NAV: [(NavEntry, &str, Destination); 10] = [
 
 const MIN_WIDTH: Pixels = px(160.);
 const MAX_WIDTH: Pixels = px(400.);
+/// The navigation row Settings sits on, at the foot of the sidebar rather than with the rest.
+const SETTINGS: usize = 4;
 const HINT_HEIGHT: Pixels = px(42.);
 const VACANCY_HEIGHT: Pixels = px(88.);
 /// How far the pin mark on a library row falls back from the accent.
@@ -102,6 +105,8 @@ pub(crate) struct SidebarLeft {
     /// Whether the window leaves too little room for the full width, so only the rail fits.
     narrow: bool,
     cramped: bool,
+    /// Whether the sidebar stands closed as a strip of icons, rather than hiding altogether.
+    strip: bool,
     forced: Option<bool>,
     /// The width and fold an edge drag started from, which a drag that closes the sidebar
     /// puts back so it reopens the way it was.
@@ -174,6 +179,7 @@ impl SidebarLeft {
             narrow: false,
             forced: None,
             cramped: false,
+            strip: false,
             grabbed: None,
             closing: false,
             lingering: false,
@@ -222,9 +228,10 @@ impl SidebarLeft {
         self.narrow && !self.cramped
     }
 
-    /// Whether the sidebar is drawn as the rail, by choice or because the window is narrow.
+    /// Whether the sidebar is drawn as the rail, by choice, because the window is narrow, or
+    /// because it stands closed as a strip of icons.
     fn folded(&self) -> bool {
-        self.rail || self.squeezed()
+        self.rail || self.squeezed() || self.strip
     }
 
     /// Keeps a closed sidebar drawn while it slides away beside the page.
@@ -264,7 +271,7 @@ impl SidebarLeft {
     }
 
     pub fn occupied_width(&self) -> Pixels {
-        match self.is_open() && !self.overlays() {
+        match self.is_open() && !self.overlays() || self.strip {
             true => self.breadth(),
             false => Pixels::ZERO,
         }
@@ -280,6 +287,11 @@ impl SidebarLeft {
             }
         }
         cx.notify();
+    }
+
+    /// Whether a folded row names itself while the pointer rests on it.
+    fn hover_names(&self, cx: &App) -> bool {
+        self.settings.read(cx).sidebar_hover_names()
     }
 
     fn ceiling(&self, window: &Window, cx: &Context<Self>) -> Pixels {
@@ -304,14 +316,22 @@ impl SidebarLeft {
         let room = window.viewport_size().width - right;
         let narrow = room - self.width < SNUG;
         let cramped = room - self.rail_width < SNUG;
-        if narrow == self.narrow && cramped == self.cramped {
+        let changed = narrow != self.narrow || cramped != self.cramped;
+        if changed {
+            if cramped != self.cramped {
+                self.forced = None;
+            }
+            self.narrow = narrow;
+            self.cramped = cramped;
+        }
+        // The strip shows while the sidebar is closed and the listener keeps icons for it,
+        // and never while the window is too cramped for even the rail.
+        let strip =
+            !self.is_open() && self.settings.read(cx).sidebar_collapsed_icons() && !self.cramped;
+        if !changed && strip == self.strip {
             return;
         }
-        if cramped != self.cramped {
-            self.forced = None;
-        }
-        self.narrow = narrow;
-        self.cramped = cramped;
+        self.strip = strip;
         cx.notify();
         cx.refresh_windows();
     }
@@ -321,6 +341,10 @@ impl SidebarLeft {
     /// Otherwise it folds to the rail below halfway between the rail and `MIN_WIDTH` and
     /// unfolds above it, except while the window holds the sidebar on the rail.
     fn resize(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        // The strip is not dragged: it opens with the title bar's toggle.
+        if self.strip {
+            return;
+        }
         self.grabbed.get_or_insert((self.width, self.rail));
         self.closing = width < self.rail_width / 2.;
         if !self.closing && !self.squeezed() {
@@ -355,6 +379,7 @@ impl SidebarLeft {
     }
 
     /// The navigation entries the listener has not hidden, on the rail and in the full sidebar alike.
+    /// Settings is not among them: it sits at the foot of the sidebar, apart from the rest.
     fn navigation(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let stations = any_stations(cx);
         let shown = |range: std::ops::Range<usize>, cx: &App| -> Vec<usize> {
@@ -366,8 +391,8 @@ impl SidebarLeft {
                 })
                 .collect()
         };
-        let top = shown(0..5, cx);
-        let library = shown(5..NAV.len(), cx);
+        let top = shown(0..SETTINGS, cx);
+        let library = shown(SETTINGS + 1..NAV.len(), cx);
         let mut rows = Vec::new();
         if self.folded() {
             for (group, indices) in [top, library]
@@ -395,6 +420,54 @@ impl SidebarLeft {
             rows.push(self.gap(cx));
         }
         rows
+    }
+
+    /// Settings at the foot of the sidebar, apart from the other entries, behind a rule the
+    /// way a section heading parts the groups above it. It shows only while the listener
+    /// keeps Settings in the sidebar entries, in the open sidebar and on the strip alike, and
+    /// the sidebar opens again from the title bar's toggle.
+    fn settings_footer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let stations = any_stations(cx);
+        let settings = NAV[SETTINGS].0;
+        if !(entry_offered(settings, cx)
+            && entry_present(settings, self.settings.read(cx), stations))
+        {
+            return None;
+        }
+        let theme = *cx.theme();
+        let rail = self.folded();
+
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .w_full()
+                .child(
+                    div()
+                        .h(BORDER)
+                        .bg(theme.sidebar_border)
+                        .map(|rule| match rail {
+                            true => rule.mx(window.rem_size() * RAIL_INSET),
+                            false => rule.mx_3(),
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .w_full()
+                        .pt(theme.metrics.pad)
+                        .pb_3()
+                        .map(|column| match rail {
+                            true => column.px(window.rem_size() * RAIL_INSET),
+                            false => column.px_3(),
+                        })
+                        .child(self.nav(SETTINGS, cx)),
+                )
+                .into_any_element(),
+        )
     }
 
     /// A heading over a group of entries, set like a settings group's heading. It starts where
@@ -509,6 +582,7 @@ impl SidebarLeft {
                     false => theme.muted_foreground,
                 },
                 theme.sidebar_accent,
+                self.hover_names(cx),
             )
             .aria_expanded(open)
             .on_click(cx.listener(|this, _, _, cx| this.flip_pins(cx)))
@@ -689,6 +763,7 @@ impl SidebarLeft {
             .when(pin.kind == PinKind::Liked, Card::accent)
             .when(live, Card::stops)
             .when(self.folded(), Card::glance)
+            .tips(self.hover_names(cx))
             .play(
                 playing,
                 cx.listener(move |this, _, _, cx| match &started {
@@ -779,7 +854,7 @@ impl SidebarLeft {
             false => theme.muted_foreground,
         };
         let row = match self.folded() {
-            true => nav_icon(index, key, icon, tint, accent),
+            true => nav_icon(index, key, icon, tint, accent, self.hover_names(cx)),
             false => nav_row(index, key, tint, accent).icon(icon),
         };
 
@@ -876,6 +951,7 @@ impl Render for SidebarLeft {
 
         let mut rows = self.navigation(cx);
         rows.extend(self.pins(window, cx));
+        let settings_foot = self.settings_footer(window, cx);
 
         let overlaid = self.overlays();
         let rail = self.folded();
@@ -922,8 +998,15 @@ impl Render for SidebarLeft {
                 }
                 cx.notify();
             }))
-            .when(!self.is_open() && !self.lingering, |this| this.hidden())
-            .bg(sidebar_bg)
+            .when(!self.is_open() && !self.strip && !self.lingering, |this| {
+                this.hidden()
+            })
+            // A see-through sidebar keeps no fill of its own, showing what stands behind
+            // it; a frosted one wears the liquid glass like every other chrome surface.
+            .map(|panel| match self.settings.read(cx).sidebar_transparent() {
+                true => panel.bg(gpui::transparent_black()),
+                false => ui::liquid(panel, cx, sidebar_bg),
+            })
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
             .border_color(match overlaid {
@@ -938,52 +1021,63 @@ impl Render for SidebarLeft {
             .child(
                 div()
                     .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .when(closing, |this| this.hidden())
                     .child(
-                        Scroller::new("sidebar-left-rows", &self.scrollbar)
-                            .bottom_inset(super::Chrome::bottom(cx))
-                            // The rows start right under the title bar, so they fade out there
-                            // as they scroll away instead of being cut off at its edge.
-                            .fade_scrolled(theme.metrics.inset)
-                            // Above an opaque player bar they end at its edge, so they fade out
-                            // there too. A translucent one lets them pass under it instead.
-                            .fade_remaining(match super::Chrome::bottom(cx) > Pixels::ZERO {
-                                true => Pixels::ZERO,
-                                false => theme.metrics.inset,
-                            })
-                            // Under a floating island the page fades out at its foot, and the
-                            // rows beside it fade there the way they do at the top.
-                            .when(super::PlayerBar::floating(window, cx), |this| {
-                                this.fade_bottom(theme.metrics.inset)
-                            })
-                            .size_full()
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
                             .child(
-                                div()
-                                    .id("sidebar-navigation")
-                                    .role(Role::Navigation)
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .w_full()
-                                    // The first row keeps a little clear of the title bar.
-                                    .pt(theme.metrics.pad)
-                                    .pb_3()
-                                    .map(|column| match rail {
-                                        true => column.px(window.rem_size() * RAIL_INSET),
-                                        false => column.px_3(),
+                                Scroller::new("sidebar-left-rows", &self.scrollbar)
+                                    .bottom_inset(super::Chrome::bottom(cx))
+                                    // The rows start right under the title bar, so they fade out there
+                                    // as they scroll away instead of being cut off at its edge.
+                                    .fade_scrolled(theme.metrics.inset)
+                                    // Above an opaque player bar they end at its edge, so they fade out
+                                    // there too. A translucent one lets them pass under it instead.
+                                    .fade_remaining(
+                                        match super::Chrome::bottom(cx) > Pixels::ZERO {
+                                            true => Pixels::ZERO,
+                                            false => theme.metrics.inset,
+                                        },
+                                    )
+                                    // Under a floating island the page fades out at its foot, and the
+                                    // rows beside it fade there the way they do at the top.
+                                    .when(super::PlayerBar::floating(window, cx), |this| {
+                                        this.fade_bottom(theme.metrics.inset)
                                     })
-                                    // Leave the last row somewhere to go, clear of the
-                                    // button that floats over the bottom.
-                                    .pb(ui::perch_room(cx))
-                                    .children(rows),
+                                    .size_full()
+                                    .child(
+                                        div()
+                                            .id("sidebar-navigation")
+                                            .role(Role::Navigation)
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .w_full()
+                                            // The first row keeps a little clear of the title bar.
+                                            .pt(theme.metrics.pad)
+                                            .pb_3()
+                                            .map(|column| match rail {
+                                                true => column.px(window.rem_size() * RAIL_INSET),
+                                                false => column.px_3(),
+                                            })
+                                            // Leave the last row somewhere to go, clear of the
+                                            // button that floats over the bottom.
+                                            .pb(ui::perch_room(cx))
+                                            .children(rows),
+                                    ),
+                            )
+                            .children(
+                                ui::return_top("sidebar-return-top", &self.scrollbar, cx)
+                                    .map(|perch| super::Chrome::sidebar_perch(perch, cx)),
                             ),
                     )
-                    .children(
-                        ui::return_top("sidebar-return-top", &self.scrollbar, cx)
-                            .map(|perch| super::Chrome::sidebar_perch(perch, cx)),
-                    ),
+                    .when_some(settings_foot, |this, foot| this.child(foot)),
             )
             .children(self.menu(cx));
 

@@ -34,7 +34,9 @@ pub(crate) use theme_invite::ThemeInvite;
 pub(crate) use timeline::Timeline;
 #[cfg(target_os = "macos")]
 pub use title_bar::traffic_lights;
-pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
+pub(crate) use title_bar::{
+    Busy, TitleBar, TitleBarEvent, TitleBarOptions, traffic_light, window_controls,
+};
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
 
@@ -214,6 +216,17 @@ impl Chrome {
             bottom: edge(below),
         };
         (corners, edges)
+    }
+
+    /// How far a page's scroller runs up under the title bar: the bar's height while Liquid
+    /// Glass floats the bar over the page, so a hero wash can bleed past it, and nothing
+    /// otherwise. A page that runs up adds the same to its top padding, so its content stays
+    /// where it was.
+    pub fn under_bar(window: &Window, cx: &App) -> Pixels {
+        match ui::liquid_glass(cx) {
+            true => ui::snapped(cx.theme().metrics.title_bar, window),
+            false => Pixels::ZERO,
+        }
     }
 
     /// The extra scroll space needed to bring a page's last item above the player bar.

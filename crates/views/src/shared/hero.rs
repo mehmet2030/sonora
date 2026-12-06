@@ -4,7 +4,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Rems, SharedString, Stateful, Window, div, px, relative, rems,
+    MouseDownEvent, Pixels, Rems, SharedString, Stateful, Window, div, linear_color_stop,
+    linear_gradient, px, relative, rems,
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
@@ -19,6 +20,34 @@ use crate::shared::tracks::{self, TrackSource};
 /// How wide the skeleton bars of a pending hero reach, for the title, the meta line and the
 /// row of actions.
 const TITLE_SKELETON: Pixels = px(240.);
+/// Under Liquid Glass the hero's artwork stands this many times the cover size, and a wash of
+/// the cover's colour bleeds this far past the hero on every side, fading out below it, the way
+/// Apple Music tints the top of an album page. The page's own clip trims the bleed.
+const HERO_GROW: f32 = 1.35;
+const HERO_BLEED: Pixels = px(480.);
+const HERO_FADE: Pixels = px(160.);
+/// How strong the cover's colour is at the top of the wash.
+const HERO_WASH: f32 = 0.5;
+/// Where down the wash, from its top far above the hero to its foot below it, the colour
+/// starts to fade.
+const HERO_WASH_HOLD: f32 = 0.4;
+/// The fill, rim and vertical padding of a hero fact's pill under Liquid Glass.
+const CHIP_FILL: f32 = 0.08;
+const CHIP_RIM: f32 = 0.08;
+const CHIP_PAD_Y: f32 = 2.;
+/// Under Liquid Glass an artist hero stands this many times the grown artwork's height. Its
+/// picture reaches `ARTIST_RISE` above the hero, past the page's top, and `ARTIST_BLEED` past
+/// either side, stays solid down this much of the hero and dissolves over `ARTIST_FADE` below
+/// it in this many bands.
+const ARTIST_TALL: f32 = 1.6;
+const ARTIST_RISE: Pixels = px(160.);
+const ARTIST_BLEED: Pixels = px(160.);
+const ARTIST_SOLID: f32 = 0.45;
+const ARTIST_FADE: Pixels = px(140.);
+const ARTIST_BANDS: usize = 24;
+/// The scrim under an artist's name: where down the hero it starts, and how dark it ends.
+const ARTIST_SCRIM_FROM: f32 = 0.3;
+const ARTIST_SCRIM: f32 = 0.55;
 const META_SKELETON: Pixels = px(180.);
 const ACTION_SKELETON: Pixels = px(96.);
 /// The space between the cover and the text beside it.
@@ -118,6 +147,34 @@ impl RenderOnce for HeroMetaStrip {
             .gap_1()
             .text_size(theme.text(Text::Small))
             .text_color(theme.muted_foreground);
+
+        // Under Liquid Glass each fact stands on its own small pill, the way Apple Music chips
+        // an album's genre, year and length, rather than running in a bulleted line.
+        if ui::liquid_glass(cx) {
+            let chip = theme.foreground.opacity(CHIP_FILL);
+            let rim = theme.foreground.opacity(CHIP_RIM);
+            return strip
+                .gap_2()
+                .children(self.items.into_iter().enumerate().map(|(index, item)| {
+                    let item = match item {
+                        MetaItem::Text(text) => spoken(("hero-meta", index), text)
+                            .flex_none()
+                            .into_any_element(),
+                        MetaItem::Element(item) => item,
+                    };
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .px(theme.metrics.pad)
+                        .py(px(CHIP_PAD_Y))
+                        .rounded_full()
+                        .bg(chip)
+                        .border_1()
+                        .border_color(rim)
+                        .child(item)
+                }));
+        }
 
         for (index, item) in self.items.into_iter().enumerate() {
             let item = match item {
@@ -491,7 +548,7 @@ impl PageHero {
 }
 
 impl RenderOnce for PageHero {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
 
         let art = theme.metrics.cover;
@@ -544,15 +601,28 @@ impl RenderOnce for PageHero {
                 );
         }
 
-        div()
-            .id(self.id.clone())
-            .when_some(self.pin, |hero, pin| hero.pin(pin))
-            .flex()
-            .flex_none()
-            .items_end()
-            .gap(COVER_GAP)
-            .pb_6()
-            .child({
+        // The wash takes the cover's lead colour once the artwork cache has read it.
+        let liquid = ui::liquid_glass(cx);
+        let wash = self
+            .cover
+            .as_deref()
+            .filter(|_| liquid)
+            .and_then(|cover| ui::cover_palette(cover, cx))
+            .and_then(|palette| palette.primary.or(palette.secondary));
+        let art = match liquid {
+            true => art * HERO_GROW,
+            false => art,
+        };
+        // Under Liquid Glass an artist's picture fills the top of the page edge to edge and
+        // dissolves into it, as Apple Music's artist pages do, instead of sitting in a circle.
+        let bleed = liquid && self.circle && self.cover.is_some();
+        let tall = art * ARTIST_TALL;
+        let backdrop = bleed.then(|| artist_backdrop(self.cover.clone(), tall, window, cx));
+
+        // A bleeding hero has no cover to draw: the backdrop stands in for it.
+        let cover_element = match bleed {
+            true => None,
+            false => Some({
                 let preview = self.cover_preview;
                 let artwork = |url| {
                     Artwork::new(url)
@@ -606,14 +676,47 @@ impl RenderOnce for PageHero {
                         .into_any_element(),
                     None => cover.child(artwork).into_any_element(),
                 }
+            }),
+        };
+
+        div()
+            .id(self.id.clone())
+            .relative()
+            // The wash stays under a bleeding picture, so the strip under the title bar keeps
+            // the cover's tint where the picture's own rise cannot promise to reach.
+            .when_some(wash, |hero, wash| {
+                hero.child(
+                    div()
+                        .absolute()
+                        .top(-HERO_BLEED)
+                        .left(-HERO_BLEED)
+                        .right(-HERO_BLEED)
+                        .bottom(-HERO_FADE)
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(wash.opacity(HERO_WASH), HERO_WASH_HOLD),
+                            linear_color_stop(wash.opacity(0.), 1.),
+                        )),
+                )
             })
+            .when(bleed, |hero| hero.min_h(tall))
+            .children(backdrop)
+            .when_some(self.pin, |hero, pin| hero.pin(pin))
+            .flex()
+            .flex_none()
+            .items_end()
+            .gap(COVER_GAP)
+            .pb_6()
+            .when_some(cover_element, |hero, cover| hero.child(cover))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .h(art)
+                    // A bleeding hero is tall on its own, so the text column takes only the
+                    // room its lines need.
+                    .when(!bleed, |this| this.h(art))
                     .justify_end()
                     .gap_2()
                     .line_height(relative(LEADING))
@@ -661,6 +764,69 @@ impl RenderOnce for PageHero {
                     .children(self.actions.map(|actions| div().pt_1().child(actions))),
             )
     }
+}
+
+/// The full-bleed artist picture behind a Liquid Glass artist hero `tall` high: the picture,
+/// blown up to the window's width and reaching above the page's top, solid down the upper part
+/// of the hero and dissolving below it in bands of falling opacity, since a picture cannot be
+/// masked by a gradient. A scrim under the text keeps the name legible over a bright picture.
+fn artist_backdrop(cover: Option<String>, tall: Pixels, window: &Window, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let edge = window.viewport_size().width + ARTIST_BLEED * 2.;
+    let height = ARTIST_RISE + tall + ARTIST_FADE;
+    let solid = ARTIST_RISE + tall * ARTIST_SOLID;
+    let picture = (height - edge) / 2.;
+    let band = (height - solid) / ARTIST_BANDS as f32;
+    let slice = |top: Pixels, high: Pixels, opacity: f32| {
+        div()
+            .absolute()
+            .top(top)
+            .left_0()
+            .right_0()
+            .h(high)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .items_center()
+            .opacity(opacity)
+            .child(
+                div()
+                    .flex_none()
+                    .mt(picture - top)
+                    .child(Artwork::new(cover.clone()).size(edge)),
+            )
+    };
+
+    div()
+        .absolute()
+        .top(-ARTIST_RISE)
+        .left(-ARTIST_BLEED)
+        .right(-ARTIST_BLEED)
+        .h(height)
+        .child(slice(Pixels::ZERO, ui::snapped(solid, window), 1.))
+        // Each band's edges land on whole device pixels, so neighbours neither overlap nor
+        // leave a hairline between them.
+        .children((0..ARTIST_BANDS).map(|index| {
+            let through = (index as f32 + 0.5) / ARTIST_BANDS as f32;
+            let fade = through * through * (3. - 2. * through);
+            let top = ui::snapped(solid + band * index as f32, window);
+            let foot = ui::snapped(solid + band * (index + 1) as f32, window);
+            slice(top, foot - top, 1. - fade)
+        }))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(ARTIST_RISE)
+                .h(tall)
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(theme.background.opacity(0.), ARTIST_SCRIM_FROM),
+                    linear_color_stop(theme.background.opacity(ARTIST_SCRIM), 1.),
+                )),
+        )
+        .into_any_element()
 }
 
 /// The kind of page above the hero title, which screen readers reach as a label.

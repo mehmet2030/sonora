@@ -7,7 +7,7 @@ use gpui::prelude::*;
 use gpui::{
     Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, EntityId,
     GlobalElementId, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Position, SharedString,
-    Style, TextLayout, Window, anchored, canvas, div, point, px,
+    Style, TextAlign, TextLayout, Window, anchored, canvas, div, point, px,
 };
 
 use crate::metrics::Text;
@@ -90,6 +90,12 @@ impl Render for Tooltip {
         }
         let theme = *cx.theme();
         let follow = self.perch == Perch::Follow;
+        // A wrapped line of a right-to-left tooltip sits on the right, as its reader expects,
+        // instead of on the left where the layout leaves it by default.
+        let align = match i18n::language().is_rtl() {
+            true => TextAlign::Right,
+            false => TextAlign::Left,
+        };
         let bubble = div()
             .max_w(MAX_WIDTH)
             .px_2()
@@ -100,6 +106,7 @@ impl Render for Tooltip {
             .bg(theme.popover)
             .text_size(theme.text(Text::Small))
             .text_color(theme.popover_foreground)
+            .text_align(align)
             .child(match self.raw {
                 true => self.text.clone(),
                 false => i18n::lookup(&self.text, None),
