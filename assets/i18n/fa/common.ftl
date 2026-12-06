@@ -73,7 +73,6 @@ nav-back = بازگشت
 nav-forward = جلو
 nav-trail = تاریخچهٔ ناوبری
 nav-sidebar = نمایش یا پنهان کردن نوار کناری
-sidebar-expand = باز کردن نوار کناری
 nav-sidebar-right = نمایش یا پنهان کردن متن ترانه و صف پخش
 nav-pinned = سنجاق‌شده
 nav-unpin = برداشتن سنجاق
