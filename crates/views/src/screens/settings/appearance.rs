@@ -857,9 +857,8 @@ impl SettingsView {
             Switch::new("sidebar-transparent", on)
                 .name(t!("settings-sidebar-transparent"))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings.update(cx, |settings, cx| {
-                        settings.set_sidebar_transparent(!on, cx)
-                    });
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_sidebar_transparent(!on, cx));
                 }))
                 .into_any_element(),
         )

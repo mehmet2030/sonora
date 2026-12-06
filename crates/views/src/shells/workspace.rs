@@ -3,8 +3,8 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Context, Corners, Div, Entity, FocusHandle, Pixels, Render, SharedString,
-    Size, SpringConfig, StyleRefinement, px, size,
+    AnyView, App, Context, Corners, Div, Entity, FocusHandle, Pixels, Render, SharedString, Size,
+    SpringConfig, StyleRefinement, px, size,
 };
 use gpui::{Window, deferred, div, linear_color_stop, linear_gradient};
 use i18n::t;
@@ -12,8 +12,8 @@ use input::{ToggleMiniPlayer, WORKSPACE_CONTEXT};
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{
     Activate, ActiveTheme as _, Artwork, Button, Deselect, Entrance, PageDown, PageUp, Remove,
-    SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, VeilEdge,
-    VeilRamp, entering, shown_listing, veil, veiled,
+    SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, VeilEdge, VeilRamp,
+    entering, shown_listing, veil, veiled,
 };
 
 use crate::chrome::{
@@ -763,6 +763,7 @@ impl Render for Workspace {
             // Deferred so the cards sit above the sidebars' resize grips. The root draws the
             // dialogs after the shell, so those still cover them.
             .child(deferred(self.notice.clone()))
+            .into_any_element()
     }
 }
 

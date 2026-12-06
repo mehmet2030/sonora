@@ -11,8 +11,8 @@ use crate::{
     CycleRepeat, DecreaseFontSize, IncreaseFontSize, NavigateBack, NavigateForward, OpenFilter,
     OpenSearch, OpenSettings, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack,
     SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, ToggleMiniPlayer,
-    TogglePlayback, TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleWindowFullscreen,
-    VolumeDown, VolumeUp, WORKSPACE_CONTEXT,
+    TogglePlayback, TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleWindowFullscreen, VolumeDown,
+    VolumeUp, WORKSPACE_CONTEXT,
 };
 
 /// The modifiers that make a keystroke a command rather than typing. A key pressed without any

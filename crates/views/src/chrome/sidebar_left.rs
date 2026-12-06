@@ -1039,10 +1039,12 @@ impl Render for SidebarLeft {
                                     .fade_scrolled(theme.metrics.inset)
                                     // Above an opaque player bar they end at its edge, so they fade out
                                     // there too. A translucent one lets them pass under it instead.
-                                    .fade_remaining(match super::Chrome::bottom(cx) > Pixels::ZERO {
-                                        true => Pixels::ZERO,
-                                        false => theme.metrics.inset,
-                                    })
+                                    .fade_remaining(
+                                        match super::Chrome::bottom(cx) > Pixels::ZERO {
+                                            true => Pixels::ZERO,
+                                            false => theme.metrics.inset,
+                                        },
+                                    )
                                     // Under a floating island the page fades out at its foot, and the
                                     // rows beside it fade there the way they do at the top.
                                     .when(super::PlayerBar::floating(window, cx), |this| {
@@ -1071,9 +1073,8 @@ impl Render for SidebarLeft {
                                     ),
                             )
                             .children(
-                                ui::return_top("sidebar-return-top", &self.scrollbar, cx).map(
-                                    |perch| super::Chrome::sidebar_perch(perch, cx),
-                                ),
+                                ui::return_top("sidebar-return-top", &self.scrollbar, cx)
+                                    .map(|perch| super::Chrome::sidebar_perch(perch, cx)),
                             ),
                     )
                     .when_some(settings_foot, |this, foot| this.child(foot)),

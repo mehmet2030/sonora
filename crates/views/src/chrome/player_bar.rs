@@ -382,7 +382,7 @@ impl PlayerBar {
     }
 
     /// The button that shrinks the window to the mini player.
-    fn mini_player_button(&self, cx: &gpui::App) -> AnyElement {
+    fn mini_player_button(&self, _cx: &gpui::App) -> AnyElement {
         Button::new("toggle-mini-player")
             .ghost()
             .small()
