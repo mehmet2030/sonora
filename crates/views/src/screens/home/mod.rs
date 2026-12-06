@@ -233,7 +233,7 @@ impl Render for HomeView {
             .playback
             .read(cx)
             .shown_track(cx)
-            .and_then(|track| track.cover.clone());
+            .and_then(|track| track.cover);
         let shelves = self
             .shelves
             .update(cx, |shelves, cx| match sections.is_empty() && feeding {
@@ -262,7 +262,7 @@ impl Render for HomeView {
                                 .left(-pad)
                                 .right(-pad)
                                 .h(WASH_HEIGHT)
-                                .child(wash_behind(cover, available + pad * 2., theme)),
+                                .child(wash_behind(cover, available + pad * 2., &theme)),
                         )
                     })
                     .child(match bento {
@@ -284,7 +284,7 @@ impl Render for HomeView {
 
 /// The playing cover washed behind the top of the home page, blurred to its colours and
 /// dimmed so the sections over it stay readable, fading out down the page.
-fn wash_behind(cover: String, width: Pixels, theme: ui::Theme) -> impl IntoElement {
+fn wash_behind(cover: String, width: Pixels, theme: &ui::Theme) -> impl IntoElement {
     // Every copy reaches past the box by twice the blur, so no blur pulls in the
     // transparent edge, and the picture is centred in the box.
     let spread = WASH_BLUR * 2.;
