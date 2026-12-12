@@ -685,7 +685,7 @@ impl SettingsView {
     pub(super) fn bento_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).bento();
 
-        self.row(
+        Row::new(
             t!("settings-bento"),
             Switch::new("bento", on)
                 .name(t!("settings-bento"))
@@ -695,6 +695,7 @@ impl SettingsView {
                 }))
                 .into_any_element(),
         )
+        .into_any_element()
     }
 }
 

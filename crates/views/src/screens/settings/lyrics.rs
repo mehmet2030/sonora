@@ -511,12 +511,13 @@ impl SettingsView {
                     }),
             );
 
-        self.row(
+        Row::new(
             t!("settings-translation-language"),
             picker
                 .name(t!("settings-translation-language"))
                 .into_any_element(),
         )
+        .into_any_element()
     }
 
     pub(super) fn translation_provider_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -584,23 +585,25 @@ impl SettingsView {
     }
 
     pub(super) fn translation_base_url_row(&self) -> AnyElement {
-        self.row(
+        Row::new(
             t!("settings-translation-base-url"),
             div()
                 .w(Picker::WIDE)
                 .child(self.translation_base_url.clone())
                 .into_any_element(),
         )
+        .into_any_element()
     }
 
     pub(super) fn translation_model_row(&self) -> AnyElement {
-        self.row(
+        Row::new(
             t!("settings-translation-model"),
             div()
                 .w(Picker::WIDE)
                 .child(self.translation_model.clone())
                 .into_any_element(),
         )
+        .into_any_element()
     }
 
     /// The Save button, standing on its own at the row's end. It keeps a typed key, and the

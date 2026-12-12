@@ -1727,7 +1727,10 @@ impl Lyrics {
                         hit.lyrics = lyrics.clone();
                         changed = true;
                     }
-                    if let Some((_, found)) = this.recent.iter_mut().find(|(held, _)| held.to_string() == id)
+                    if let Some((_, found)) = this
+                        .recent
+                        .iter_mut()
+                        .find(|(held, _)| held.to_string() == id)
                         && let Some(hit) =
                             found.hits.iter_mut().find(|hit| same(hit, &untranslated))
                         && !translated(&hit.lyrics)
