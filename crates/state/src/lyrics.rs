@@ -1538,7 +1538,7 @@ impl Lyrics {
         if self
             .following
             .as_ref()
-            .is_none_or(|following| following.to_string() != id)
+            .is_none_or(|following| *following != *id)
         {
             return Some("track-changed");
         }
@@ -1710,7 +1710,7 @@ impl Lyrics {
                 if this
                     .following
                     .as_ref()
-                    .is_none_or(|following| following.to_string() != id)
+                    .is_none_or(|following| *following != *id)
                 {
                     return;
                 }
