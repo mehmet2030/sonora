@@ -16,7 +16,8 @@ use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora, Variant,
+    AppSettings, Item, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora,
+    Variant,
 };
 
 use crate::chrome::panels;
@@ -55,6 +56,8 @@ pub(crate) struct SidebarLeft {
     open: bool,
     /// Whether the listener folded the sidebar down to the rail.
     rail: bool,
+    /// Whether the sidebar stands closed as a strip of icons, rather than hiding altogether.
+    strip: bool,
     /// Whether the bars are being arranged, which opens the sidebar so items can go into it.
     arranging: bool,
     rail_width: Pixels,
@@ -133,6 +136,7 @@ impl SidebarLeft {
             width,
             open,
             rail,
+            strip: false,
             arranging: panels::arranging(cx),
             rail_width: Pixels::ZERO,
             narrow: false,
@@ -187,9 +191,10 @@ impl SidebarLeft {
         self.narrow && !self.cramped
     }
 
-    /// Whether the sidebar is drawn as the rail, by choice or because the window is narrow.
+    /// Whether the sidebar is drawn as the rail, by choice, because the window is narrow, or
+    /// because it stands closed as a strip of icons.
     fn folded(&self) -> bool {
-        self.rail || self.squeezed()
+        self.rail || self.squeezed() || self.strip
     }
 
     /// Keeps a closed sidebar drawn while it slides away beside the page.
@@ -229,7 +234,7 @@ impl SidebarLeft {
     }
 
     pub fn occupied_width(&self) -> Pixels {
-        match self.is_open() && !self.overlays() {
+        match self.is_open() && !self.overlays() || self.strip {
             true => self.breadth(),
             false => Pixels::ZERO,
         }
@@ -269,14 +274,22 @@ impl SidebarLeft {
         let room = window.viewport_size().width - right;
         let narrow = room - self.width < SNUG;
         let cramped = room - self.rail_width < SNUG;
-        if narrow == self.narrow && cramped == self.cramped {
+        let changed = narrow != self.narrow || cramped != self.cramped;
+        if changed {
+            if cramped != self.cramped {
+                self.forced = None;
+            }
+            self.narrow = narrow;
+            self.cramped = cramped;
+        }
+        // The strip shows while the sidebar is closed and the listener keeps icons for it,
+        // and never while the window is too cramped for even the rail.
+        let strip =
+            !self.is_open() && self.settings.read(cx).sidebar_collapsed_icons() && !self.cramped;
+        if !changed && strip == self.strip {
             return;
         }
-        if cramped != self.cramped {
-            self.forced = None;
-        }
-        self.narrow = narrow;
-        self.cramped = cramped;
+        self.strip = strip;
         cx.notify();
         cx.refresh_windows();
     }
@@ -286,6 +299,10 @@ impl SidebarLeft {
     /// Otherwise it folds to the rail below halfway between the rail and `MIN_WIDTH` and
     /// unfolds above it, except while the window holds the sidebar on the rail.
     fn resize(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        // The strip is not dragged: it opens with the title bar's toggle.
+        if self.strip {
+            return;
+        }
         self.grabbed.get_or_insert((self.width, self.rail));
         self.closing = width < self.rail_width / 2.;
         if !self.closing && !self.squeezed() {
@@ -357,9 +374,11 @@ impl SidebarLeft {
             rows.push(self.gap(cx));
             return rows;
         }
+        // Settings is not among them: it sits at the foot of the sidebar, apart from the rest.
         let draw = |slot: Slot, cx: &App| {
             let drawn = panels::items(slot, cx)
                 .into_iter()
+                .filter(|item| *item != Item::Settings)
                 .map(|item| (item, panels::control(item, slot, variant, window, cx)))
                 .collect();
             panels::lay_out(slot, drawn, cx)
@@ -379,6 +398,65 @@ impl SidebarLeft {
             rows.push(self.gap(cx));
         }
         rows
+    }
+
+    /// Settings at the foot of the sidebar, apart from the other entries, behind a rule the
+    /// way a section heading parts the groups above it. It shows only while the listener
+    /// keeps Settings in one of the sidebar's slots, in the open sidebar and on the strip
+    /// alike, and the sidebar opens again from the title bar's toggle. While the bars are
+    /// arranged it stays a tile in its slot, so it can be dragged like everything else.
+    fn settings_footer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if panels::tiled(cx) {
+            return None;
+        }
+        let placed = self
+            .settings
+            .read(cx)
+            .panels()
+            .find(Item::Settings)
+            .map(|(slot, _)| slot);
+        if !matches!(placed, Some(Slot::Sidebar | Slot::Library)) {
+            return None;
+        }
+        let variant = match self.folded() {
+            true => Variant::Compact,
+            false => Variant::Full,
+        };
+        let row = panels::control(Item::Settings, Slot::Sidebar, variant, window, cx)?;
+        let theme = *cx.theme();
+        let rail = self.folded();
+
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .w_full()
+                .child(
+                    div()
+                        .h(BORDER)
+                        .bg(theme.sidebar_border)
+                        .map(|rule| match rail {
+                            true => rule.mx(window.rem_size() * RAIL_INSET),
+                            false => rule.mx_3(),
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .w_full()
+                        .pt(theme.metrics.pad)
+                        .pb_3()
+                        .map(|column| match rail {
+                            true => column.px(window.rem_size() * RAIL_INSET),
+                            false => column.px_3(),
+                        })
+                        .child(row),
+                )
+                .into_any_element(),
+        )
     }
 
     /// A heading over a group of entries, set like a settings group's heading. It starts where
@@ -860,6 +938,7 @@ impl Render for SidebarLeft {
             false => rows.extend(pins),
         }
 
+        let settings_foot = self.settings_footer(window, cx);
         let overlaid = self.overlays();
         let rail = self.folded();
         // The rail is too narrow to give the bar a strip of its own, so there it only marks
@@ -905,7 +984,9 @@ impl Render for SidebarLeft {
                 }
                 cx.notify();
             }))
-            .when(!self.is_open() && !self.lingering, |this| this.hidden())
+            .when(!self.is_open() && !self.strip && !self.lingering, |this| {
+                this.hidden()
+            })
             .bg(sidebar_bg)
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
@@ -968,6 +1049,7 @@ impl Render for SidebarLeft {
                             .map(|perch| super::Chrome::sidebar_perch(perch, cx)),
                     ),
             )
+            .when_some(settings_foot, |this, foot| this.child(foot))
             .children(self.menu(cx));
 
         match overlaid {

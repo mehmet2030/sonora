@@ -192,6 +192,7 @@ enum Slot {
     Motion,
     Pace,
     Bento,
+    SidebarCollapsed,
     AdaptiveMenu,
     Version,
     Updates,
@@ -1218,6 +1219,10 @@ impl SettingsView {
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
             Slot::Bento => (t!("settings-bento"), t!("settings-bento-detail")),
+            Slot::SidebarCollapsed => (
+                t!("settings-sidebar-collapsed"),
+                t!("settings-sidebar-collapsed-detail"),
+            ),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => (
                 t!("settings-server-side-decorations"),
@@ -1493,6 +1498,7 @@ impl SettingsView {
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),
             Slot::Bento => self.bento_row(cx),
+            Slot::SidebarCollapsed => self.collapsed_sidebar_row(cx),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => self.server_side_decorations_row(cx),
             #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]

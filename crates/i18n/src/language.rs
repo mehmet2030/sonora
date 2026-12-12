@@ -105,6 +105,12 @@ impl Language {
         }
     }
 
+    /// Whether text in this language reads right to left. Persian is the only such language
+    /// shipped, so a layout that has to pick a side asks this rather than naming it.
+    pub fn is_rtl(self) -> bool {
+        matches!(self, Self::Persian)
+    }
+
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|language| language.id() == id)
     }
