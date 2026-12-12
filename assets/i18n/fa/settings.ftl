@@ -151,7 +151,6 @@ settings-bento-detail = هر بخش صفحهٔ خانه را در کارت گر�
 settings-saver = کم‌مصرف کردن پنجرهٔ غیرفعال
 settings-saver-detail = تغییرات پس از راه‌اندازی دوبارهٔ Sonora اعمال می‌شوند.
 settings-saver-lower = پایین آوردن سقف فریم
-settings-saver-higher = بالا بردن سقف فریم
 settings-corners = گوشه‌ها
 settings-corners-detail = گردیِ سطح‌ها و کنترل‌ها چقدر باشد
 settings-page-width = عرض صفحه
@@ -176,9 +175,6 @@ settings-provider = سرویس‌دهنده
 settings-provider-detail = سرویس‌دهنده‌ای که Sonora هنگام راه‌اندازی باز می‌کند
 settings-provider-last-used = آخرین استفاده‌شده
 settings-provider-account = { $provider } · { $account }
-settings-entries = ورودی‌های نوار کناری
-settings-entries-detail = بخش‌هایی که در نوار کناری فهرست می‌شوند
-settings-entries-pick = انتخاب ورودی‌ها
 settings-row-size = ارتفاع ردیف
 settings-row-size-detail = ردیف‌های فهرست آهنگ‌ها چقدر بلند باشند
 settings-language = زبان
@@ -231,10 +227,15 @@ settings-discord-name-album-artist = هنرمند آلبوم
 settings-discord-name-artist-title = هنرمند - عنوان
 settings-discord-show-paused = نمایش هنگام مکث
 settings-discord-show-paused-detail = وقتی آهنگ متوقف است، وضعیت را در پروفایل Discord خود نگه دارید
-settings-discord-badge = نمایش نشان سرویس‌دهنده
-settings-discord-badge-detail = وضعیت را با آیکون کوچک سرویسی که آهنگ از آن آمده است، مشخص کنید
+settings-discord-badge = نشان
+settings-discord-badge-detail = تصویر کوچک روی کاور: سرویسی که آهنگ از آن آمده، هنرمند یا Sonora
+settings-discord-badge-provider = سرویس‌دهنده
+settings-discord-badge-artist = تصویر هنرمند
+settings-discord-badge-off = هیچ‌کدام
 settings-discord-anonymous = پنهان کردن جزئیات
 settings-discord-anonymous-detail = فقط بگویید موسیقی در حال پخش است، بدون عنوان، هنرمند یا تصویر
+settings-discord-show-album = نمایش آلبوم
+settings-discord-show-album-detail = نام آلبوم را در خط زیر هنرمند بیاورید
 settings-discord-hide-on-connect = پنهان کردن در زمان Spotify Connect
 settings-discord-hide-on-connect-detail = وقتی Sonora به‌عنوان دستگاه Spotify پخش می‌کند یا دستگاه دیگری پخش می‌کند، وضعیت را به Spotify بسپارید
 settings-discord-buttons = دکمه‌ها
@@ -559,6 +560,7 @@ settings-team-others = { $count ->
     [one] و { $count } مشارکت‌کننده دیگر
    *[other] و { $count } مشارکت‌کننده دیگر
 }
+# Under the team, a link to the page about how the project uses AI tools.
 settings-ai = بیشتر بدانید که در توسعه چگونه از هوش مصنوعی استفاده می‌کنیم
 settings-notice = حق نشر © ۲۰۲۶ مشارکت‌کنندگان Sonora. Sonora هیچ ضمانتی ندارد. این نرم‌افزار آزاد است و می‌توانید آن را تحت شرایط مجوز عمومی گنو نسخه ۳ یا جدیدتر بازنشر کنید. Sonora یک کلاینت غیررسمی است.
 
@@ -588,7 +590,6 @@ motion-never = هرگز
 pace-slow = کند
 pace-base = استاندارد
 pace-quick = سریع
-saver-off = خاموش
 
 update-available = نسخه { $version } Sonora منتشر شد
 update-detail = شما روی نسخه { $running } هستید. تغییرات را بخوانید یا همین حالا به‌روزرسانی کنید.

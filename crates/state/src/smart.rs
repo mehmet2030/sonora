@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::App;
-use music::{Playlist, Track, TrackId};
+use music::{ItemId, Playlist, Track, TrackId};
 use rusqlite::Connection;
 
 use crate::{History, Library, Shelf, Sonora};
@@ -33,7 +33,7 @@ pub fn smart_playlist(id: &str, cx: &App) -> Option<Playlist> {
     }
     let tracks = smart_tracks(id, cx);
     Some(Playlist {
-        id: id.to_string(),
+        id: ItemId::provider(id),
         name: title(id),
         owner: String::new(),
         owner_id: String::new(),

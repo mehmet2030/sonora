@@ -127,9 +127,9 @@ artist-filter-singles = تک‌آهنگ‌ها
 artist-filter-eps = ئی‌پی‌ها
 artist-appears-on = حضور در
 album-also-like = شاید این‌ها را هم بپسندید
-album-more-by = بیشتر از { $artist }
+album-more-by = بیشتر از ⁨{ $artist }⁩
 album-similar-artists = هنرمندان مشابه
-album-label = ℗ { $label }
+album-label = ℗ ⁨{ $label }⁩
 album-disc = دیسک { $number }
 
 # user profile page
@@ -236,6 +236,8 @@ tags-composer = آهنگساز
 tags-publisher = ناشر
 tags-isrc = ISRC
 tags-comment = نظر
+
+# New releases
 releases-eyebrow = از هنرمندانی که دنبال می‌کنید
 releases-checking = در حال بررسی { $done } از { $total } هنرمند
 releases-filters = نوع انتشار

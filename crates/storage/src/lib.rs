@@ -144,7 +144,7 @@ impl Database {
 
     pub fn at(path: PathBuf) -> Self {
         Self {
-            file: Arc::new(File::new(path, SCHEMA, "app state")),
+            file: Arc::new(File::new(path, SCHEMA, None, "app state")),
         }
     }
 
@@ -162,6 +162,7 @@ impl Database {
 pub(crate) struct File {
     path: PathBuf,
     schema: &'static str,
+    migrate: Option<fn(&Connection) -> Result<()>>,
     /// Names the database in the errors a caller sees.
     what: &'static str,
     /// `None` until a connection prepared the file, then whether it runs in write-ahead mode.
@@ -171,10 +172,16 @@ pub(crate) struct File {
 }
 
 impl File {
-    pub(crate) fn new(path: PathBuf, schema: &'static str, what: &'static str) -> Self {
+    pub(crate) fn new(
+        path: PathBuf,
+        schema: &'static str,
+        migrate: Option<fn(&Connection) -> Result<()>>,
+        what: &'static str,
+    ) -> Self {
         Self {
             path,
             schema,
+            migrate,
             what,
             prepared: Mutex::new(None),
             idle: Mutex::new(Vec::new()),
@@ -214,6 +221,9 @@ impl File {
         connection
             .execute_batch(self.schema)
             .with_context(|| format!("cannot prepare {}", self.what))?;
+        if let Some(migrate) = self.migrate {
+            migrate(&connection).with_context(|| format!("cannot migrate {}", self.what))?;
+        }
         configure(&connection, ahead, self.what)?;
         *prepared = Some(ahead);
         Ok(connection)
