@@ -9,8 +9,7 @@ use gpui::{
     Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, ElementTooltip,
     EntityId, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
     LayoutId, MouseMoveEvent, Pixels, Position, SharedString, Style, StyledText, TextAlign,
-    TooltipId, Window,
-    anchored, canvas, div, point, px,
+    TooltipId, Window, anchored, canvas, div, point, px,
 };
 
 use crate::metrics::Text;

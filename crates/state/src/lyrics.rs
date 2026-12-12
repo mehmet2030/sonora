@@ -991,7 +991,7 @@ impl Lyrics {
                 // exact words in the language now chosen, before the sheet is painted, so a
                 // restart never shows the untranslated sheet or spends a request.
                 for hit in found.iter_mut().filter(|hit| !translated(&hit.lyrics)) {
-                    let key = translation_key(&id, &hit.lyrics, &target);
+                    let key = translation_key(&id.to_string(), &hit.lyrics, &target);
                     let source = hit.source;
                     let store = store.clone();
                     let stored = cx
@@ -1252,6 +1252,7 @@ impl Lyrics {
         let Some(id) = self.following.clone() else {
             return;
         };
+        let id = id.to_string();
         if self.state == LyricsState::Instrumental {
             return;
         }
@@ -1534,7 +1535,11 @@ impl Lyrics {
         if self.translate_generation != generation {
             return Some("superseded");
         }
-        if self.following.as_deref() != Some(id) {
+        if self
+            .following
+            .as_ref()
+            .is_none_or(|following| following.to_string() != id)
+        {
             return Some("track-changed");
         }
         let Some(current) = self.current() else {
@@ -1621,7 +1626,9 @@ impl Lyrics {
             hit.lyrics = translated.clone();
             changed = true;
         }
-        if let Some((_, found)) = self.recent.iter_mut().find(|(held, _)| *held == id)
+        if let Some((_, found)) = self.recent
+            .iter_mut()
+            .find(|(held, _)| held.to_string() == id)
             && let Some(hit) = found.hits.iter_mut().find(|hit| same(hit, &untranslated))
         {
             hit.lyrics = translated;
@@ -1664,6 +1671,7 @@ impl Lyrics {
         let Some(id) = self.following.clone() else {
             return;
         };
+        let id = id.to_string();
         let target = self.settings.read(cx).translation_target();
         let wanted: Vec<LyricsHit> = self
             .hits
@@ -1698,7 +1706,11 @@ impl Lyrics {
                 return;
             }
             this.update(cx, |this, cx| {
-                if this.following.as_deref() != Some(id.as_str()) {
+                if this
+                    .following
+                    .as_ref()
+                    .is_none_or(|following| following.to_string() != id)
+                {
                     return;
                 }
                 // The language may have moved while the database was read: only a

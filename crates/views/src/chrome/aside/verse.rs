@@ -272,9 +272,7 @@ pub(super) fn plain_lyrics(
         text.lines()
             .map(|line| {
                 has_right_to_left(line)
-                    .then(|| {
-                        lyrics_wrap_rows(&lyrics_parts(line, None), sung.lane, width, window)
-                    })
+                    .then(|| lyrics_wrap_rows(&lyrics_parts(line, None), sung.lane, width, window))
                     .flatten()
                     .filter(|plan| !plan.text.is_empty())
                     .map(|plan| plan.text)

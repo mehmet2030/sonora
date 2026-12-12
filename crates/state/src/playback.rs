@@ -2318,7 +2318,6 @@ impl Playback {
         cx.notify();
     }
 
-
     /// Whether a next press has a track to go to. Another device that has playback decides for
     /// itself, and repeat-all wraps a queue that has played anything back to its start.
     pub fn can_next(&self, cx: &App) -> bool {

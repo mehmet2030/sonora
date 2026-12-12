@@ -683,7 +683,7 @@ impl Detail {
         }
 
         self.clear();
-        self.id = Some(ItemId::provider(id));
+        self.id = Some(id.clone());
         self.kind = Some(kind);
         self.header = known;
         // a kept or cached copy holds the order from before moves still on their way

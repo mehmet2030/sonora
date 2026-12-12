@@ -11,8 +11,8 @@ use music::{GenreItem, GenreSection, SectionLink};
 use router::{Destination, Link as _};
 use state::Playback;
 use ui::{
-    ActiveTheme as _, BENTO_PAD, Button, Card, Deck, Hold, Label, Mode, RailScroll, Skeleton,
-    Text, snapped,
+    ActiveTheme as _, BENTO_PAD, Button, Card, Deck, Hold, Label, Mode, RailScroll, Skeleton, Text,
+    snapped,
 };
 
 use crate::shared::album_grid::CardGrid;

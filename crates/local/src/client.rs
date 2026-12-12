@@ -13,8 +13,7 @@ use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Genre, GenreDetail,
     GenreItem, GenreSection, HomeFeed, ImportedPlaylist, ItemId, LOCAL_GENRE_PREFIX, MediaKind,
     MusicApi, Playlist, PlaylistDetail, ReleaseType, SavedArtist, ScanReport, Track, TrackId,
-    TrackTags,
-    UserProfile, distinct_covers,
+    TrackTags, UserProfile, distinct_covers,
 };
 use storage::Database;
 use tokio::sync::watch;
@@ -278,7 +277,6 @@ impl LocalClient {
     fn current_album_id(&self, id: &str) -> String {
         self.local_album(id)
             .map_or_else(|| id.to_owned(), |album| album.id.to_string())
-            .map_or_else(|| id.to_owned(), |album| album.id.to_string())
     }
 
     /// Saves or unsaves the tracks `track_ids` in one write. Unsaving also clears the old ids a
@@ -324,9 +322,9 @@ impl LocalClient {
                     to == id
                         && match album {
                             true => !scanned
-                            .albums
-                            .iter()
-                            .any(|album| album.id.as_str() == from.as_str()),
+                                .albums
+                                .iter()
+                                .any(|album| album.id.as_str() == from.as_str()),
                             false => !scanned.tracks.iter().any(|track| {
                                 track.id.as_ref().is_some_and(|held| held == from.as_str())
                             }),
@@ -441,7 +439,7 @@ impl LocalClient {
     fn read_opened(&self, path: &Path) -> Option<wire::Tagged> {
         let mut tagged = wire::track_from_file(path, None, None, &self.cache_dir)?;
         if tagged.track.cover.is_none() {
-            tagged.track.cover = wire::art_beside(path);
+            tagged.track.cover = wire::art_beside(path).map(Into::into);
         }
         Some(tagged)
     }
@@ -481,8 +479,8 @@ impl LocalClient {
                     album.track_count += 1;
                     album.added_at = album.added_at.max(track.added_at);
                     if album.cover.is_none() {
-                        album.cover = track.cover.clone();
-                        album.cover_large = track.cover.clone();
+                        album.cover = track.cover.as_deref().map(str::to_owned);
+                        album.cover_large = track.cover.as_deref().map(str::to_owned);
                     }
                 }
                 None => {
@@ -491,16 +489,16 @@ impl LocalClient {
                     } else {
                         album_artists
                     };
-                    let year = year
-                        .or_else(|| {
-                            track
-                                .id
-                                .as_ref()
-                                .and_then(|id| id.local())
-                                .and_then(Path::parent)
-                                .and_then(|dir| scan::dated(&scan::folder_name(dir)).1)
-                        })
-                        .unwrap_or(0);
+                    let year = match year {
+                        0 => track
+                            .id
+                            .as_ref()
+                            .and_then(|id| id.local())
+                            .and_then(Path::parent)
+                            .and_then(|dir| scan::dated(&scan::folder_name(dir)).1)
+                            .unwrap_or(0),
+                        year => year,
+                    };
                     let release = release.unwrap_or(ReleaseType::Album);
                     scanned.albums.push(wire::album_from_tracks(
                         album_id,
@@ -514,7 +512,7 @@ impl LocalClient {
                 }
             }
         }
-        for artist_ref in &track.artist_refs {
+        for artist_ref in track.artist_refs.iter() {
             let artist_id = artist_ref
                 .id
                 .clone()
@@ -530,7 +528,7 @@ impl LocalClient {
                 None => scanned.artists.push(SavedArtist {
                     id: artist_id,
                     name: artist_ref.name.clone(),
-                    cover: track.cover.clone(),
+                    cover: track.cover.as_deref().map(str::to_owned),
                     added_at: track.added_at,
                 }),
             }

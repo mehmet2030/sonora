@@ -38,7 +38,9 @@ pub fn smart_playlist(id: &str, cx: &App) -> Option<Playlist> {
         owner: String::new(),
         owner_id: String::new(),
         owned: false,
-        cover: tracks.first().and_then(|track| track.cover.clone()),
+        cover: tracks
+            .first()
+            .and_then(|track| track.cover.as_deref().map(str::to_owned)),
         track_count: tracks.len() as u32,
         modified_at: None,
         ..Default::default()

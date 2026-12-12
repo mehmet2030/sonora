@@ -161,6 +161,7 @@ impl MusicProvider for LocalProvider {
         if !path.is_dir() {
             return None;
         }
+        let formats = self.formats.read().unwrap().clone();
         let listing = match std::fs::read_dir(path) {
             Ok(listing) => listing,
             Err(error) => {
@@ -174,7 +175,7 @@ impl MusicProvider for LocalProvider {
                 let path = entry.path();
                 match scan::is_folder(&entry, &path) {
                     true => None,
-                    false if scan::is_audio_file(&path) => Some(path),
+                    false if scan::is_audio_file(&path, formats.as_deref()) => Some(path),
                     false => None,
                 }
             })
