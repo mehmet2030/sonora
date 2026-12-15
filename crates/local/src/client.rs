@@ -505,7 +505,7 @@ impl LocalClient {
                         &track.album,
                         &album_artists,
                         std::slice::from_ref(&track),
-                        year,
+                        music::ReleaseDate::from_parts(year, 0, 0),
                         release,
                         label,
                     ));

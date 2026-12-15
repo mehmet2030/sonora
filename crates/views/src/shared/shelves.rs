@@ -12,8 +12,7 @@ use router::{Destination, Link as _};
 use state::Playback;
 use ui::{
     ActiveTheme as _, BENTO_PAD, Button, Card, Deck, Hold, Label, Mode, RailScroll, Skeleton, Text,
-    snapped,
-    tabular,
+    snapped, tabular,
 };
 
 use crate::shared::album_grid::CardGrid;

@@ -45,6 +45,7 @@ pub(super) struct RowLook {
     pub(super) wrap_width: Pixels,
     pub(super) verse_pad: Pixels,
     pub(super) scripts: Option<RomanizationScripts>,
+    pub(super) translation: bool,
 }
 
 /// A settled line of a sheet drawn as a view of its own, which the sheet embeds cached while the
@@ -70,7 +71,7 @@ impl PartialEq for RowLook {
         let (a, b) = (&self.sung, &other.sung);
         let sung = a.karaoke == b.karaoke
             && a.lane == b.lane
-            && a.scripts == b.scripts
+            && a.scripts == b.scripts && a.translation == b.translation
             && a.karaoke_tint == b.karaoke_tint
             && a.rise == b.rise
             && a.rise_steps == b.rise_steps
@@ -104,7 +105,7 @@ impl PartialEq for RowLook {
             && self.line_height == other.line_height
             && self.wrap_width == other.wrap_width
             && self.verse_pad == other.verse_pad
-            && self.scripts == other.scripts
+            && self.scripts == other.scripts && self.translation == other.translation
     }
 }
 

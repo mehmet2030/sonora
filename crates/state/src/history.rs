@@ -57,7 +57,7 @@ impl Store {
                 .execute(
                     "INSERT INTO play_counts (scope, provider, track_id, count, last_played_at) VALUES (?, ?, ?, 1, ?)
                     ON CONFLICT(scope, provider, track_id) DO UPDATE SET count = play_counts.count + 1, last_played_at = excluded.last_played_at",
-                    params![scope, provider, track_id, played_at],
+                    params![scope, provider, track.id.as_ref().map(TrackId::to_string), played_at],
                 )
                 .context("cannot save play count")
         }) {
