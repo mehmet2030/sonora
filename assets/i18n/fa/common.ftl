@@ -63,6 +63,7 @@ nav-search = جست‌وجو
 nav-library = کتابخانه شما
 sidebar-library = کتابخانه
 nav-settings = تنظیمات
+account-view = مشاهدهٔ حساب
 account-manage = مدیریت حساب‌ها
 account-label-numbered = { $label } ({ $number })
 nav-songs = آهنگ‌ها
@@ -90,10 +91,13 @@ toolbar-menu = نوار ابزار
 toolbar-sidebar = نوار کناری
 toolbar-sidebar-right = متن ترانه و صف پخش
 panels-slot-title-start = نوار عنوان، ابتدا
+panels-slot-title-center = نوار عنوان، وسط
 panels-slot-title-end = نوار عنوان، انتها
 panels-slot-sidebar = نوار کناری
 panels-slot-library = کتابخانهٔ نوار کناری
 panels-slot-player = نوار پخش
+
+# customizing the bars
 library-liked-songs = علاقه‌مندی‌ها
 library-no-songs = هنوز آهنگی به علاقه‌مندی‌ها اضافه نشده است
 library-no-albums = هنوز آلبومی ذخیره نشده است

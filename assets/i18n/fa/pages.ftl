@@ -1,6 +1,7 @@
 members-title = اعضا
 members-empty = برای دیدن افرادی که با شما گوش می‌دهند، یک نشست را شروع کنید یا به آن بپیوندید
 members-picked = آهنگ در حال پخش در صف قرار گرفت
+members-listens-on = { $name }، در { $service } گوش می‌دهد
 
 # login
 login-restoring = در حال بررسی جلسه ذخیره‌شده شما…
@@ -9,6 +10,7 @@ login-browser-confirmed = ورود کامل شد. می‌توانید به Sonor
 login-signed-in = وارد شده به‌عنوان { $name }
 login-failed-title = ورود ناموفق بود
 login-window-title = ورود به { $provider }
+challenge-window-title = به { $provider } نشان دهید ربات نیستید
 login-problem-region = Spotify از کشوری که در آن هستید جلسه‌ای باز نمی‌کند. از کشور محل سکونت خود وارد شوید یا کشور حساب Spotify خود را تغییر دهید.
 login-problem-credentials = جلسه ذخیره‌شده شما برای این سرویس دیگر معتبر نیست. برای ادامه دوباره وارد شوید.
 login-problem-password = رمز عبور اشتباه است
@@ -74,6 +76,8 @@ folder-missing = این پوشه دیگر در کتابخانهٔ شما نیس�
 
 # album and playlist pages
 
+# playlist folder page
+
 # artist page
 artist-eyebrow = هنرمند
 artist-monthly-listeners =
@@ -128,6 +132,7 @@ release-countdown-seconds = { $count ->
 artist-filter-all = همه
 artist-filter-singles = تک‌آهنگ‌ها
 artist-filter-eps = ئی‌پی‌ها
+artist-playlists = لیست‌های پخش
 artist-appears-on = حضور در
 album-also-like = شاید این‌ها را هم بپسندید
 album-more-by = بیشتر از ⁨{ $artist }⁩
@@ -191,16 +196,28 @@ search-saved =
 # song page
 song-eyebrow = آهنگ
 song-view-album = مشاهده آلبوم
-song-about = درباره این آهنگ
-song-album = آلبوم
+song-on-album = در آلبوم ⁨{ $album }⁩
+song-similar = آهنگ‌های مشابه
+song-waveform = شکل موج
+song-yours = مال شما
+song-yours-plays = { $count ->
+    [one] { $count } بار پخشش کرده‌اید
+   *[other] { $count } بار پخشش کرده‌اید
+}
+song-yours-liked = در { $date } پسندیده‌اید
+song-yours-playlists = { $count ->
+    [one] در لیست پخش شما
+   *[other] در لیست‌های پخش شما
+}
+song-show-in-folder = نمایش در پوشه
 song-album-artist = هنرمند آلبوم
-song-released = تاریخ انتشار
-song-streams = تعداد پخش
+song-streams-count = { $count ->
+    [one] { $shown } پخش
+   *[other] { $shown } پخش
+}
+song-description = توضیحات
 song-position = جایگاه
 song-label = ناشر
-song-popularity = محبوبیت
-song-disc-track = دیسک { $disc }، قطعه { $track }
-song-track = قطعه { $track }
 song-credits = عوامل
 song-performed-by = اجرا توسط
 song-credits-performance = اجرا‌کنندگان
@@ -234,16 +251,10 @@ song-role-soloist = تک‌نواز
 song-role-choir = گروه کر
 song-role-chorus-master = رهبر گروه کر
 song-role-concertmaster = کنسرت‌مایستر
-song-details = ژانرها و جزئیات
-song-genres = ژانرها
 song-tempo = تمپو
-song-moods = حال‌وهوا
-song-tags = برچسب‌ها
 song-language = زبان
-song-content = محتوا
 song-explicit = صریح
 song-local = فایل محلی
-song-clean = پاک
 artist-about = درباره هنرمند
 artist-about-fallback = آهنگ‌های محبوب و آثار این هنرمند را بشناسید.
 artist-about-open = رفتن به هنرمند
@@ -273,6 +284,7 @@ tags-composer = آهنگساز
 tags-publisher = ناشر
 tags-isrc = ISRC
 tags-comment = نظر
+tags-keep-dates = حفظ تاریخ فایل
 
 # New releases
 releases-eyebrow = از هنرمندانی که دنبال می‌کنید
@@ -308,3 +320,16 @@ releases-unsupported = این سرویس هنوز از انتشارهای تاز
 releases-guest = انتشارهای تازه در حالت مهمان در دسترس نیست. بدون ورود به حساب، سونورا نمی‌داند کدام هنرمندان را دنبال می‌کنید.
 releases-offline = برای کامل شدن بارگذاری انتشارهای تازه، دوباره وصل شوید.
 releases-incomplete = انتشارهای بعضی هنرمندان بارگذاری نشد.
+song-fans = طرفداران
+song-fans-boards = تابلوی طرفداران
+song-fans-top = برترین
+song-fans-first = اولین
+song-fans-top-caption = آن را بیشتر از همه پخش کرده‌اند
+song-fans-first-caption = در { $days ->
+    [1] روز اولش
+   *[other] { $days } روز اولش
+} آن را بیشتر از همه پخش کرده‌اند
+song-fan-plays = { $count ->
+    [one] { $shown } پخش
+   *[other] { $shown } پخش
+}
