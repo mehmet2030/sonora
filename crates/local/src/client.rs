@@ -1601,6 +1601,8 @@ mod tests {
             },
             db,
             index,
+            root.path().to_path_buf(),
+            None,
         );
         let add = async |id: &str, ids: &[&str]| {
             let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();

@@ -1247,7 +1247,7 @@ impl LibraryView {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
         let room = Page::framed_width(window, cx);
-        let layout = CardGrid::layout(room, window);
+        let layout = CardGrid::layout(room, window, cx);
         let playback = self.playback.clone();
         let cards = state::smart_playlists(cx).into_iter().map(|playlist| {
             let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
