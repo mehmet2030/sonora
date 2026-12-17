@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -733,6 +732,7 @@ impl Lyrics {
     /// Reads the answer stored for `id` off the main thread.
     fn stored(&self, id: &TrackId, track: &Track, cx: &App) -> Task<Option<Found>> {
         let key = self.key(id, track, cx);
+        let local = id.is_local();
         let known: Vec<&'static str> = self
             .providers
             .iter()
@@ -740,7 +740,13 @@ impl Lyrics {
             .collect();
         let store = self.store.clone();
         cx.background_executor().spawn(async move {
-            store.get(&key, &known).map(|(hits, answered)| Found {
+            // Records written before the local key became the file path alone carry
+            // a metadata hash after it; find the newest of those rather than lose
+            // lyrics that are already stored.
+            let found = store.get(&key, &known).or_else(|| {
+                local.then(|| store.get_prefix(&format!("{key}:"), &known))?
+            });
+            found.map(|(hits, answered)| Found {
                 hits,
                 answered,
                 stamp: 0,
@@ -752,17 +758,13 @@ impl Lyrics {
     /// One key per track. The stored answer covers every service that has replied, whichever
     /// are enabled now, and the selection is applied when it is shown. Services that replied
     /// empty are asked again while the stored answer holds nothing usable.
-    fn key(&self, id: &TrackId, track: &Track, cx: &App) -> String {
-        let key = match self.session.read(cx).track_slug(id) {
-            Some(slug) => format!("{slug}:{id}:lyrics"),
-            None => format!("{id}:lyrics"),
-        };
-        if !id.is_local() {
-            return key;
-        }
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        (&track.name, &track.artists, &track.album, track.duration).hash(&mut hash);
-        format!("{key}:{:x}", hash.finish())
+    fn key(&self, id: &TrackId, _track: &Track, cx: &App) -> String {
+        // A local track's id already names its file, so the key is the path alone.
+        // Hashing the title, artists, album, and exact duration into it made the
+        // key change whenever the duration was rounded differently after a
+        // restart -- and `DefaultHasher` is seeded per process, so the key never
+        // survived a restart at all and stored lyrics were never found again.
+        lyrics_key(self.session.read(cx).track_slug(id), id)
     }
 
     /// The providers a lookup for `id` may ask. The file's own lyrics are read only for a local
@@ -929,6 +931,11 @@ impl Lyrics {
         let query = self.query(&track, &id, cx);
         let ranking = Arc::new(self.ranking(query.clone()));
         let target = self.settings.read(cx).translation_target();
+        let provider_names: Vec<&'static str> = self
+            .providers
+            .iter()
+            .map(|provider| provider.name())
+            .collect();
         let store = self.store.clone();
         let io = self.io.clone();
         cx.spawn(async move |this, cx| {
@@ -991,17 +998,18 @@ impl Lyrics {
                 // exact words in the language now chosen, before the sheet is painted, so a
                 // restart never shows the untranslated sheet or spends a request.
                 for hit in found.iter_mut().filter(|hit| !translated(&hit.lyrics)) {
-                    let key = translation_key(&id.to_string(), &hit.lyrics, &target);
-                    let source = hit.source;
                     let store = store.clone();
+                    let known = provider_names.clone();
+                    let track_id = id.to_string();
+                    let sheet = hit.lyrics.clone();
+                    let language = target.clone();
                     let stored = cx
                         .background_executor()
-                        .spawn(async move { store.get(&key, &[source]) })
+                        .spawn(async move {
+                            stored_translation(&store, &track_id, &sheet, &language, &known)
+                        })
                         .await;
-                    let Some((stored, _)) = stored else {
-                        continue;
-                    };
-                    let Some(stored) = stored.into_iter().next() else {
+                    let Some(stored) = stored else {
                         continue;
                     };
                     // The language may have moved while the database was read: only a
@@ -1012,8 +1020,8 @@ impl Lyrics {
                     if current.as_deref() != Some(target.as_str()) {
                         continue;
                     }
-                    if translated(&stored.lyrics) {
-                        hit.lyrics = stored.lyrics;
+                    if translated(&stored) {
+                        hit.lyrics = stored;
                     }
                 }
                 // Reshaping a karaoke sheet and romanizing what survives the ranking can take
@@ -1290,7 +1298,11 @@ impl Lyrics {
         // The cache lookup below moves its own copy: the track id still belongs to
         // the run that settles the attempt.
         let cache_id = id.clone();
-        let source = hit.source;
+        let provider_names: Vec<&'static str> = self
+            .providers
+            .iter()
+            .map(|provider| provider.name())
+            .collect();
         let io = self.io.clone();
         let http = self.http.clone();
         let store = self.store.clone();
@@ -1307,12 +1319,14 @@ impl Lyrics {
                 // A translation already kept for these words in this language is
                 // re-attached with no request: switching languages, or replaying a
                 // track, never spends a request twice.
-                let key = translation_key(&cache_id, &first_lyrics, &target);
-                if let Some((stored, _)) = store.get(&key, &[source])
-                    && let Some(stored) = stored.into_iter().next()
-                    && translated(&stored.lyrics)
-                {
-                    return Ok(stored.lyrics);
+                if let Some(stored) = stored_translation(
+                    &store,
+                    &cache_id,
+                    &first_lyrics,
+                    &target,
+                    &provider_names,
+                ) {
+                    return Ok(stored);
                 }
                 let outcome =
                     music::translate::translate_sheet(&first_lyrics, &first_request, &http).await;
@@ -1683,24 +1697,28 @@ impl Lyrics {
         if wanted.is_empty() {
             return;
         }
+        let provider_names: Vec<&'static str> = self
+            .providers
+            .iter()
+            .map(|provider| provider.name())
+            .collect();
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let mut attached: Vec<(LyricsHit, music::Lyrics)> = Vec::new();
             for hit in &wanted {
-                let key = translation_key(&id, &hit.lyrics, &target);
-                let source = hit.source;
                 let store = store.clone();
+                let known = provider_names.clone();
+                let track_id = id.clone();
+                let sheet = hit.lyrics.clone();
+                let language = target.clone();
                 let stored = cx
                     .background_executor()
-                    .spawn(async move { store.get(&key, &[source]) })
+                    .spawn(async move {
+                        stored_translation(&store, &track_id, &sheet, &language, &known)
+                    })
                     .await;
-                let Some((stored, _)) = stored else {
-                    continue;
-                };
-                if let Some(stored) = stored.into_iter().next()
-                    && translated(&stored.lyrics)
-                {
-                    attached.push((hit.clone(), stored.lyrics));
+                if let Some(stored) = stored {
+                    attached.push((hit.clone(), stored));
                 }
             }
             if attached.is_empty() {
@@ -1807,6 +1825,74 @@ fn translated(lyrics: &music::Lyrics) -> bool {
     match lyrics {
         music::Lyrics::Plain { translated, .. } => translated.is_some(),
         music::Lyrics::Synced { lines } => lines.iter().any(|line| line.translated.is_some()),
+    }
+}
+
+/// The cache key for a track's stored answer. A local track's id names its file,
+/// so the key is the path and nothing that can round differently between plays.
+fn lyrics_key(slug: Option<&str>, id: &TrackId) -> String {
+    match slug {
+        Some(slug) => format!("{slug}:{id}:lyrics"),
+        None => format!("{id}:lyrics"),
+    }
+}
+
+/// A translation already stored for this track in `target`, attached to `lyrics`.
+/// The exact words are tried first; when they miss -- the sheet on screen came
+/// from the file's own tags while the translation was made from another source's
+/// sheet -- the newest translation stored for the same track and language is
+/// attached line by line instead, so a restart offline still shows it.
+fn stored_translation(
+    store: &Sheets,
+    id: &str,
+    lyrics: &music::Lyrics,
+    target: &str,
+    known: &[&'static str],
+) -> Option<music::Lyrics> {
+    let key = translation_key(id, lyrics, target);
+    if let Some((stored, _)) = store.get(&key, known)
+        && let Some(stored) = stored.into_iter().next()
+        && translated(&stored.lyrics)
+    {
+        return Some(stored.lyrics);
+    }
+    let prefix = format!("translation:{id}:");
+    let suffix = format!(":{target}");
+    store
+        .matching(&prefix, &suffix, known)
+        .into_iter()
+        .flat_map(|(hits, _)| hits)
+        .find(|hit| translated(&hit.lyrics))
+        .map(|hit| attach_translation(lyrics, &hit.lyrics))
+}
+
+/// `lyrics` carrying the translated lines of `stored`, matched by position. The
+/// two sheets can differ in wording and timing; the translation still belongs
+/// to the same track, and showing it under the lines on screen beats hiding it.
+fn attach_translation(lyrics: &music::Lyrics, stored: &music::Lyrics) -> music::Lyrics {
+    match (lyrics, stored) {
+        (
+            music::Lyrics::Plain {
+                text, romanized, ..
+            },
+            music::Lyrics::Plain { translated, .. },
+        ) => music::Lyrics::Plain {
+            text: text.clone(),
+            romanized: romanized.clone(),
+            translated: translated.clone(),
+        },
+        (music::Lyrics::Synced { lines }, music::Lyrics::Synced { lines: kept }) => {
+            let mut lines = (**lines).clone();
+            for (line, kept) in lines.iter_mut().zip(kept.iter()) {
+                if line.translated.is_none() {
+                    line.translated = kept.translated.clone();
+                }
+            }
+            music::Lyrics::Synced {
+                lines: lines.into(),
+            }
+        }
+        _ => stored.clone(),
     }
 }
 
@@ -2017,7 +2103,8 @@ mod tests {
 
     use music::{Lyrics as Sheet, LyricsHit, LyricsLine, LyricsWord};
 
-    use super::keep_displayed_first;
+    use super::{attach_translation, keep_displayed_first, lyrics_key, translated};
+    use music::TrackId;
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
         LyricsHit {
@@ -2053,5 +2140,48 @@ mod tests {
         keep_displayed_first(&mut final_ranking, Some(&displayed));
 
         assert_eq!(final_ranking.first(), Some(&displayed));
+    }
+
+    #[test]
+    fn a_local_key_is_the_file_path_alone() {
+        // The same file played from the library and from a restored queue can
+        // report durations that differ in the last fraction of a second; the
+        // key must not notice, or stored lyrics are never found after a restart.
+        let id = TrackId::Local("/music/Hot Stuff.mp3".into());
+        assert_eq!(
+            lyrics_key(Some("local"), &id),
+            "local:local:/music/Hot Stuff.mp3:lyrics"
+        );
+    }
+
+    #[test]
+    fn a_translation_attaches_to_a_differing_sheet() {
+        let sheet = |texts: &[&str], translated: &[Option<&str>]| Sheet::Synced {
+            lines: texts
+                .iter()
+                .zip(translated)
+                .map(|(text, translated)| LyricsLine {
+                    text: (*text).to_owned(),
+                    translated: translated.map(str::to_owned),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        };
+        // The file's own sheet and the stored sheet word the same song
+        // differently; the stored translation still attaches by position.
+        let embedded = sheet(&["line one", "line two"], &[None, None]);
+        let stored = sheet(
+            &["Line one!", "Line two!"],
+            &[Some("خط یک"), Some("خط دو")],
+        );
+        let attached = attach_translation(&embedded, &stored);
+        assert!(translated(&attached));
+        let Sheet::Synced { lines } = attached else {
+            panic!("a synced sheet stays synced");
+        };
+        assert_eq!(lines[0].text, "line one");
+        assert_eq!(lines[0].translated.as_deref(), Some("خط یک"));
+        assert_eq!(lines[1].translated.as_deref(), Some("خط دو"));
     }
 }
