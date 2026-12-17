@@ -4780,4 +4780,3 @@ mod tests {
         assert_eq!(frame_interval(5), Some(Duration::from_secs(1) / 15));
     }
 }
-
