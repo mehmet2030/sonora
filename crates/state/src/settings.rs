@@ -1906,7 +1906,11 @@ impl AppSettings {
     /// the key itself is read again when a translation runs.
     pub fn load_translation_keys(&mut self, cx: &mut Context<Self>) {
         self.translation_key_task = Some(cx.spawn(async move |this, cx| {
-            for provider in [Provider::Gemini, Provider::OpenAI, Provider::OpenAiCompatible] {
+            for provider in [
+                Provider::Gemini,
+                Provider::OpenAI,
+                Provider::OpenAiCompatible,
+            ] {
                 let Some(url) = provider.keychain_url() else {
                     continue;
                 };
@@ -2248,7 +2252,6 @@ impl AppSettings {
     pub fn page_width(&self) -> PageWidth {
         PageWidth::from_id(&self.values.appearance.page_width)
     }
-
 
     /// Whether pages lay a banner, a washed cover or a darkened accent behind the hero.
     pub fn backdrops(&self) -> bool {
