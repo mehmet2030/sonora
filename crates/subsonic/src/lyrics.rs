@@ -107,6 +107,7 @@ impl LyricsProvider for SubsonicLyrics {
                 album: query.album.clone(),
                 duration: (!query.duration.is_zero()).then_some(query.duration),
                 writers: Vec::new(),
+                attribution: None,
             })
             .collect())
     }
@@ -154,6 +155,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                             end: None,
                             text: line.value.trim().to_owned(),
                             romanized: None,
+                            translated: None,
                             words: None,
                             secondary: Vec::new(),
                             voice: Voice::Lead,
@@ -170,6 +172,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                             .to_owned(),
                         end: group[0].end.map(|end| shifted(end, offset)),
                         romanized: None,
+                        translated: None,
                         voice: get_agent(
                             agents.map_or(&[], Vec::as_slice),
                             group[0].agent_id.as_deref(),
@@ -192,6 +195,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                         end: None,
                         text: line.value.trim().to_owned(),
                         romanized: None,
+                        translated: None,
                         words: None,
                         secondary: Vec::new(),
                         voice: Voice::Lead,
@@ -272,13 +276,15 @@ fn get_agent<'a>(list: &'a [Agent], id: Option<&str>) -> Option<&'a Agent> {
     list.iter().find(|&agent| agent.id == target)
 }
 
+/// The timed words of a cue line. Each word keeps the spaces the server sent with it, since
+/// Navidrome puts the space between two words at the end of the first.
 fn parse_cues(cues: &[Cue], offset: f64) -> Vec<LyricsWord> {
     cues.iter()
         .filter_map(|m| {
             Some(LyricsWord {
                 start: shifted(m.start?, offset),
                 end: shifted(m.end?, offset),
-                text: m.value.as_deref()?.trim().to_owned(),
+                text: m.value.clone()?,
             })
         })
         .collect()
