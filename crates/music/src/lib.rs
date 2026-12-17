@@ -29,6 +29,7 @@ pub mod tls;
 pub use item_id::ItemId;
 mod track_id;
 pub use track_id::TrackId;
+pub mod translate;
 pub mod trouble;
 pub mod universal;
 pub mod vault;
@@ -335,6 +336,11 @@ pub trait MusicApi: Send + Sync {
             .await)
     }
 
+    /// Keeps files the user opened straight from disk, so they stay in the library instead of
+    /// living only in the queue. It answers how many files were new. A provider with no
+    /// library of its own keeps the default and keeps nothing. Reading tags and writing the
+    /// index row is file work, so callers run it off the render thread.
+ 
     /// Tells the provider's own server whether a track is playing and where it is. It is sent on
     /// every start, pause, seek and stop, and as `Report::Progress` every few seconds while the
     /// track plays, and never counts as a listen. A provider that keeps no
@@ -1539,6 +1545,9 @@ pub trait MusicProvider: Send + Sync {
             .await
     }
 
+    /// Keeps the formats a folder scan reads, or `None` for every audio format. Only a
+    /// provider that scans files reads it; the rest ignore it.
+ 
     async fn sign_in(
         &self,
         method: SignIn,
