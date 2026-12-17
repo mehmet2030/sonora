@@ -1878,7 +1878,7 @@ fn attach_translation(lyrics: &music::Lyrics, stored: &music::Lyrics) -> music::
             translated: translated.clone(),
         },
         (music::Lyrics::Synced { lines }, music::Lyrics::Synced { lines: kept }) => {
-            let mut lines = (**lines).clone();
+            let mut lines = lines.to_vec();
             for (line, kept) in lines.iter_mut().zip(kept.iter()) {
                 if line.translated.is_none() {
                     line.translated = kept.translated.clone();
