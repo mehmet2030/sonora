@@ -4390,13 +4390,6 @@ fn remove_legacy_translation_key(provider: Provider) {
 }
 
 #[cfg(test)]
-    fn save(&self, state: &StateValues) -> Result<()> {
-        self.stage(state)?;
-        self.write_staged()
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::Stub;
