@@ -163,10 +163,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-22.04-arm
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             arch: x64compatible
@@ -191,17 +187,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "$env:DEV_DRIVE/target" | Out-Null
           New-Item -ItemType Junction -Path target -Target "$env:DEV_DRIVE/target" | Out-Null
-
-      - name: system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config cmake \
-            libasound2-dev libfontconfig1-dev libfreetype-dev \
-            libx11-dev libxcb1-dev libxcursor-dev libxi-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libdbus-1-dev
 
       # rust-toolchain.toml pins the toolchain cargo runs, and it only comes with the host's
       # standard library, so a cross-compiled target has to be added to it.
@@ -260,10 +245,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          case "$RUNNER_OS" in
-            Windows) cp "target/$TARGET/release/sonora.exe" "dist/sonora-${GITHUB_SHA:0:7}-$TARGET.exe" ;;
-            *)       cp "target/$TARGET/release/sonora" "dist/sonora-${GITHUB_SHA:0:7}-$TARGET" ;;
-          esac
+          cp "target/$TARGET/release/sonora.exe" "dist/sonora-${GITHUB_SHA:0:7}-$TARGET.exe"
 
       - name: install Inno Setup
         if: runner.os == 'Windows'
