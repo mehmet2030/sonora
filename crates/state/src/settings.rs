@@ -2105,12 +2105,6 @@ impl AppSettings {
     pub fn local_folders(&self) -> &[PathBuf] {
         &self.values.library.folders
     }
-
- 
- 
-    /// that is on with an empty list keeps nothing out either, so a half-typed list
-    /// never scans nothing.
- 
     pub fn startup(&self) -> &str {
         &self.values.general.startup
     }
@@ -2255,8 +2249,7 @@ impl AppSettings {
         PageWidth::from_id(&self.values.appearance.page_width)
     }
 
- 
- 
+
     /// Whether pages lay a banner, a washed cover or a darkened accent behind the hero.
     pub fn backdrops(&self) -> bool {
         self.values.appearance.backdrops
@@ -2469,7 +2462,6 @@ impl AppSettings {
         self.values.library.folders = folders;
         self.schedule_save(cx);
     }
-
 
     /// Persists playback's volume without invalidating views that observe preferences.
     /// Live volume changes are published by `Playback`, not by settings.
@@ -3392,12 +3384,6 @@ impl AppSettings {
         cx.refresh_windows();
         self.schedule_save(cx);
     }
-
-    /// rendering.
- 
-    /// Saves the collapsed sidebar's behaviour and redraws every window, since the sidebar
-    /// reads it while rendering.
- 
     pub fn set_blur(&mut self, blur: bool, cx: &mut Context<Self>) {
         self.values.appearance.blur = blur;
         self.schedule_save(cx);

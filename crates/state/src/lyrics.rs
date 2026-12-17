@@ -273,7 +273,9 @@ impl Lyrics {
         let translation_enabled = settings.read(cx).lyrics_translation_enabled();
         let translation_provider = settings.read(cx).translation_provider();
         let translation_provider_name = translation_provider.name().to_owned();
-        let translation_has_key = settings.read(cx).translation_key_saved(translation_provider);
+        let translation_has_key = settings
+            .read(cx)
+            .translation_key_saved(translation_provider);
         let translation_base_url = settings.read(cx).translation_base_url().to_owned();
         let translation_model = settings.read(cx).translation_model().to_owned();
         let translation_target = settings.read(cx).translation_target();

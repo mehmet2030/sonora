@@ -517,7 +517,9 @@ pub async fn translate_lines(
 /// The lines worth sending, each distinct line once, with the places its repeats
 /// stand: choruses repeat, and every repeat would otherwise spend the provider's
 /// quota on the same words. Answers map back to every repeat by position.
-fn unique_lines(lines: &[String]) -> (Vec<(usize, &str)>, Vec<(usize, usize)>) {
+type UniqueLines<'a> = (Vec<(usize, &'a str)>, Vec<(usize, usize)>);
+
+fn unique_lines(lines: &[String]) -> UniqueLines<'_> {
     let mut wanted: Vec<(usize, &str)> = Vec::new();
     let mut repeats: Vec<(usize, usize)> = Vec::new();
     for (index, line) in lines
@@ -926,7 +928,9 @@ async fn translate_openai(
         }
         _ => OPENAI_MODEL,
     };
-    let key = request.api_key.clone()
+    let key = request
+        .api_key
+        .clone()
         .with_context(|| format!("{name} needs an API key in Settings"))?;
     let base = base.trim_end_matches('/');
     let base = base.strip_suffix("/chat/completions").unwrap_or(base);

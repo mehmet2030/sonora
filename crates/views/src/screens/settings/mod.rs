@@ -538,7 +538,6 @@ impl SettingsView {
         let typed = settings.read(cx).translation_model().to_owned();
         translation_model.update(cx, |input, cx| input.set_text(typed, cx));
 
-
         let cover_server =
             cx.new(|cx| Input::new("settings-discord-cover-server-hint", cx).compact());
         let typed = settings.read(cx).discord_cover_server().to_owned();
