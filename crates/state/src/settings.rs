@@ -1402,53 +1402,6 @@ impl StateStore {
         })
     }
 
-    /// The key an older Sonora kept for `provider` in its keys file, if any. The file
-/// is only read here, to move the key into the OS keychain; nothing writes it.
-fn legacy_translation_key(provider: Provider) -> Option<String> {
-    let slot = match provider {
-        Provider::Google => return None,
-        Provider::Gemini => "gemini",
-        Provider::OpenAI => "openai",
-        Provider::OpenAiCompatible => "openai-compatible",
-    };
-    let body = fs::read(music::credentials::dir("translation").join("keys.json")).ok()?;
-    let keys: BTreeMap<String, String> = serde_json::from_slice(&body).ok()?;
-    keys.get(slot).filter(|key| !key.trim().is_empty()).cloned()
-}
-
-/// Removes `provider`'s key from the old keys file once the keychain holds it,
-/// removing the file itself when no key is left in it.
-fn remove_legacy_translation_key(provider: Provider) {
-    let slot = match provider {
-        Provider::Google => return,
-        Provider::Gemini => "gemini",
-        Provider::OpenAI => "openai",
-        Provider::OpenAiCompatible => "openai-compatible",
-    };
-    let path = music::credentials::dir("translation").join("keys.json");
-    let Ok(body) = fs::read(&path) else {
-        return;
-    };
-    let Ok(mut keys) = serde_json::from_slice::<BTreeMap<String, String>>(&body) else {
-        return;
-    };
-    if keys.remove(slot).is_none() {
-        return;
-    }
-    if keys.is_empty() {
-        music::credentials::remove(&path);
-    } else if let Ok(body) = serde_json::to_vec(&keys) {
-        music::credentials::write(&path, &body).ok();
-    }
-}
-
-#[cfg(test)]
-    fn save(&self, state: &StateValues) -> Result<()> {
-        self.stage(state)?;
-        self.write_staged()
-    }
-}
-
 /// Preferences from `settings.toml` and runtime state from `state.sqlite`, each saved on its own
 /// debounce. `broken` protects a file that does not read from being overwritten with defaults.
 pub struct AppSettings {
@@ -4387,6 +4340,53 @@ fn place_lyrics_provider(
         order[index] = name;
     }
     true
+}
+
+/// The key an older Sonora kept for `provider` in its keys file, if any. The file
+/// is only read here, to move the key into the OS keychain; nothing writes it.
+fn legacy_translation_key(provider: Provider) -> Option<String> {
+    let slot = match provider {
+        Provider::Google => return None,
+        Provider::Gemini => "gemini",
+        Provider::OpenAI => "openai",
+        Provider::OpenAiCompatible => "openai-compatible",
+    };
+    let body = fs::read(music::credentials::dir("translation").join("keys.json")).ok()?;
+    let keys: BTreeMap<String, String> = serde_json::from_slice(&body).ok()?;
+    keys.get(slot).filter(|key| !key.trim().is_empty()).cloned()
+}
+
+/// Removes `provider`'s key from the old keys file once the keychain holds it,
+/// removing the file itself when no key is left in it.
+fn remove_legacy_translation_key(provider: Provider) {
+    let slot = match provider {
+        Provider::Google => return,
+        Provider::Gemini => "gemini",
+        Provider::OpenAI => "openai",
+        Provider::OpenAiCompatible => "openai-compatible",
+    };
+    let path = music::credentials::dir("translation").join("keys.json");
+    let Ok(body) = fs::read(&path) else {
+        return;
+    };
+    let Ok(mut keys) = serde_json::from_slice::<BTreeMap<String, String>>(&body) else {
+        return;
+    };
+    if keys.remove(slot).is_none() {
+        return;
+    }
+    if keys.is_empty() {
+        music::credentials::remove(&path);
+    } else if let Ok(body) = serde_json::to_vec(&keys) {
+        music::credentials::write(&path, &body).ok();
+    }
+}
+
+#[cfg(test)]
+    fn save(&self, state: &StateValues) -> Result<()> {
+        self.stage(state)?;
+        self.write_staged()
+    }
 }
 
 #[cfg(test)]
