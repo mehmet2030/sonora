@@ -1402,6 +1402,13 @@ impl StateStore {
         })
     }
 
+    #[cfg(test)]
+    fn save(&self, state: &StateValues) -> Result<()> {
+        self.stage(state)?;
+        self.write_staged()
+    }
+}
+
 /// Preferences from `settings.toml` and runtime state from `state.sqlite`, each saved on its own
 /// debounce. `broken` protects a file that does not read from being overwritten with defaults.
 pub struct AppSettings {
