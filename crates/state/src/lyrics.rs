@@ -743,9 +743,9 @@ impl Lyrics {
             // Records written before the local key became the file path alone carry
             // a metadata hash after it; find the newest of those rather than lose
             // lyrics that are already stored.
-            let found = store.get(&key, &known).or_else(|| {
-                local.then(|| store.get_prefix(&format!("{key}:"), &known))?
-            });
+            let found = store
+                .get(&key, &known)
+                .or_else(|| local.then(|| store.get_prefix(&format!("{key}:"), &known))?);
             found.map(|(hits, answered)| Found {
                 hits,
                 answered,
@@ -1319,13 +1319,9 @@ impl Lyrics {
                 // A translation already kept for these words in this language is
                 // re-attached with no request: switching languages, or replaying a
                 // track, never spends a request twice.
-                if let Some(stored) = stored_translation(
-                    &store,
-                    &cache_id,
-                    &first_lyrics,
-                    &target,
-                    &provider_names,
-                ) {
+                if let Some(stored) =
+                    stored_translation(&store, &cache_id, &first_lyrics, &target, &provider_names)
+                {
                     return Ok(stored);
                 }
                 let outcome =
@@ -2171,10 +2167,7 @@ mod tests {
         // The file's own sheet and the stored sheet word the same song
         // differently; the stored translation still attaches by position.
         let embedded = sheet(&["line one", "line two"], &[None, None]);
-        let stored = sheet(
-            &["Line one!", "Line two!"],
-            &[Some("خط یک"), Some("خط دو")],
-        );
+        let stored = sheet(&["Line one!", "Line two!"], &[Some("خط یک"), Some("خط دو")]);
         let attached = attach_translation(&embedded, &stored);
         assert!(translated(&attached));
         let Sheet::Synced { lines } = attached else {

@@ -283,11 +283,31 @@ mod tests {
             .keep_lyrics(
                 7,
                 [
-                    ("local:local:/music/a.mp3:lyrics:abc".to_owned(), 10, "old".to_owned()),
-                    ("local:local:/music/a.mp3:lyrics:def".to_owned(), 20, "new".to_owned()),
-                    ("local:local:/music/b.mp3:lyrics:abc".to_owned(), 30, "other".to_owned()),
-                    ("translation:local:/music/a.mp3:xyz:fa".to_owned(), 40, "fa".to_owned()),
-                    ("translation:local:/music/a.mp3:xyz:en".to_owned(), 50, "en".to_owned()),
+                    (
+                        "local:local:/music/a.mp3:lyrics:abc".to_owned(),
+                        10,
+                        "old".to_owned(),
+                    ),
+                    (
+                        "local:local:/music/a.mp3:lyrics:def".to_owned(),
+                        20,
+                        "new".to_owned(),
+                    ),
+                    (
+                        "local:local:/music/b.mp3:lyrics:abc".to_owned(),
+                        30,
+                        "other".to_owned(),
+                    ),
+                    (
+                        "translation:local:/music/a.mp3:xyz:fa".to_owned(),
+                        40,
+                        "fa".to_owned(),
+                    ),
+                    (
+                        "translation:local:/music/a.mp3:xyz:en".to_owned(),
+                        50,
+                        "en".to_owned(),
+                    ),
                 ],
                 500,
             )
@@ -296,7 +316,10 @@ mod tests {
             .lyrics_matching("local:local:/music/a.mp3:lyrics:", "", 7)
             .unwrap();
         assert_eq!(
-            legacy.iter().map(|(_, value)| value.as_str()).collect::<Vec<_>>(),
+            legacy
+                .iter()
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>(),
             ["new", "old"]
         );
         let translated = cache
