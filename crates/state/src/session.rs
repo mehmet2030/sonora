@@ -7,11 +7,12 @@ use std::time::Duration;
 use anyhow::Error;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
+use music::features::{AccountPages, Downloads, Qualities};
 use music::link::Linked;
 use music::{
-    Capabilities, Catalog, Libraries, Library, MusicApi, MusicProvider, PlaybackFactory,
+    Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
     PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
-    SignInProblem, SignInPrompt, Track, UserProfile,
+    SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
@@ -116,6 +117,9 @@ pub struct ProviderInfo {
     pub stored: bool,
     /// Whether what is stored is an anonymous session rather than an account.
     pub guest: bool,
+    /// The accounts or channels the stored sign-in can act as without signing in again, the
+    /// one in use marked. A switch between them is offered once there are two.
+    pub identities: Vec<music::Identity>,
     pub active: bool,
     pub pending: bool,
     pub error: Option<Failure>,
@@ -149,7 +153,7 @@ pub struct Session {
     playback: Option<Arc<dyn PlaybackFactory>>,
     shape: Shape,
     authenticated: bool,
-    capabilities: Capabilities,
+    features: Features,
     io: Io,
     task: Option<Task<()>>,
     prompt_task: Option<Task<()>>,
@@ -164,12 +168,13 @@ pub struct Session {
     /// Retains folder ordering across multiple outstanding removal Undo actions.
     local_order: Vec<PathBuf>,
     local_client: Option<Arc<dyn MusicApi>>,
-    /// The latest local metadata and exact move aliases, applied to already queued songs.
-    local_tracks: HashMap<String, Track>,
+    /// The songs a scan just read, held only until the queue has taken the fresh tags of the
+    /// ones it holds from them, since the library keeps its own copy of every song.
+    local_tracks: HashMap<TrackId, Track>,
     local_report: ScanReport,
     local_catalog: Option<Arc<CatalogSource>>,
     local_playback: Option<Arc<dyn PlaybackFactory>>,
-    local_capabilities: Capabilities,
+    local_features: Features,
     local_task: Option<Task<()>>,
     /// Protects a newer folder selection from a scan that was already finishing when cancelled.
     local_revision: u64,
@@ -201,7 +206,7 @@ impl Session {
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
-        let remembered = settings.read(cx).provider().to_string();
+        let remembered = settings.read(cx).provider().map(str::to_owned);
         let providers: Vec<Arc<dyn MusicProvider>> = providers
             .into_iter()
             .flat_map(|provider| {
@@ -212,19 +217,21 @@ impl Session {
         let local_folders = settings.read(cx).local_folders().to_vec();
         // a further account signed out since leaves its slug behind, and its provider's first
         // account takes over, handing on from there like any account that cannot be opened
-        let active = providers
-            .iter()
-            .position(|provider| provider.slug() == remembered)
-            .or_else(|| {
-                let kind = music::credentials::kind(&remembered);
-                (kind != remembered)
-                    .then(|| {
-                        providers
-                            .iter()
-                            .position(|provider| provider.slug() == kind)
-                    })
-                    .flatten()
-            });
+        let active = remembered.as_deref().and_then(|remembered| {
+            providers
+                .iter()
+                .position(|provider| provider.slug() == remembered)
+                .or_else(|| {
+                    let kind = music::credentials::kind(remembered);
+                    (kind != remembered)
+                        .then(|| {
+                            providers
+                                .iter()
+                                .position(|provider| provider.slug() == kind)
+                        })
+                        .flatten()
+                })
+        });
         let local_playback = local_provider.playback_factory();
         let mut session = Self {
             state: SessionState::SignedOut,
@@ -240,14 +247,14 @@ impl Session {
             playback: None,
             shape: Shape::Saved,
             authenticated: false,
-            capabilities: Capabilities::NONE,
+            features: Features::default(),
             io,
             task: None,
             prompt_task: None,
             input: None,
             window: None,
             window_task: None,
-            local_only: remembered == local_provider.slug(),
+            local_only: remembered.as_deref() == Some(local_provider.slug()),
             local_provider,
             local_order: local_folders.clone(),
             local_folders,
@@ -256,7 +263,7 @@ impl Session {
             local_report: ScanReport::default(),
             local_catalog: None,
             local_playback,
-            local_capabilities: Capabilities::NONE,
+            local_features: Features::default(),
             local_task: None,
             local_revision: 0,
             local_warning: None,
@@ -314,7 +321,7 @@ impl Session {
         self.active = None;
         self.local_only = true;
         self.settings.update(cx, |settings, cx| {
-            settings.set_provider(self.local_slug(), cx);
+            settings.set_provider(Some(self.local_slug()), cx);
         });
         self.state = SessionState::SignedIn(self.local_profile());
         cx.notify();
@@ -346,14 +353,14 @@ impl Session {
     }
 
     /// Updated metadata for an indexed file, following an exact move when its old path is gone.
-    pub(crate) fn refreshed_local_track(&self, id: &str) -> Option<&Track> {
+    pub(crate) fn refreshed_local_track(&self, id: &TrackId) -> Option<&Track> {
         self.local_tracks.get(id).or_else(|| {
             let moved = self
                 .local_report
                 .moved
                 .iter()
-                .find(|(from, _)| from == id)?;
-            self.local_tracks.get(&moved.1)
+                .find(|(from, _)| id == from.as_str())?;
+            self.local_tracks.get(&TrackId::from(moved.1.as_str()))
         })
     }
 
@@ -373,10 +380,10 @@ impl Session {
         }
     }
 
-    pub(crate) fn catalog(&self, id: &str) -> Option<Arc<CatalogSource>> {
-        match music::is_local_id(id) {
-            true => self.local_catalog.clone(),
-            false => self.catalog.clone(),
+    pub(crate) fn catalog(&self, shelf: Shelf) -> Option<Arc<CatalogSource>> {
+        match shelf {
+            Shelf::Local => self.local_catalog.clone(),
+            Shelf::Streaming => self.catalog.clone(),
         }
     }
 
@@ -408,7 +415,7 @@ impl Session {
             .collect();
         let mut kinds: Vec<&'static str> = Vec::new();
         for provider in &self.providers {
-            let kind = music::credentials::kind(provider.slug());
+            let kind = provider.kind();
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
@@ -416,7 +423,7 @@ impl Session {
         let mut shown: Vec<(usize, bool)> = Vec::new();
         for kind in kinds {
             let slots: Vec<usize> = (0..self.providers.len())
-                .filter(|&index| music::credentials::kind(self.providers[index].slug()) == kind)
+                .filter(|&index| self.providers[index].kind() == kind)
                 .collect();
             let accounts = slots.iter().filter(|&&index| stored[index]).count();
             let busy = |index: usize| {
@@ -440,11 +447,11 @@ impl Session {
             }
         }
         shown.sort_by_key(|&(index, _)| {
-            let kind = music::credentials::kind(self.providers[index].slug());
+            let kind = self.providers[index].kind();
             let first = self
                 .providers
                 .iter()
-                .position(|provider| music::credentials::kind(provider.slug()) == kind);
+                .position(|provider| provider.kind() == kind);
             (first, !stored[index], index)
         });
         let labels: Vec<Option<String>> = shown
@@ -460,12 +467,11 @@ impl Session {
         let numbers: Vec<Option<usize>> = (0..shown.len())
             .map(|place| {
                 let label = labels[place].as_ref()?;
-                let kind = music::credentials::kind(self.providers[shown[place].0].slug());
+                let kind = self.providers[shown[place].0].kind();
                 let before = (0..place)
                     .filter(|&earlier| {
                         labels[earlier].as_ref() == Some(label)
-                            && music::credentials::kind(self.providers[shown[earlier].0].slug())
-                                == kind
+                            && self.providers[shown[earlier].0].kind() == kind
                     })
                     .count();
                 (before > 0).then_some(before + 1)
@@ -474,11 +480,13 @@ impl Session {
         shown.into_iter().zip(labels.into_iter().zip(numbers)).map(
             move |((index, several), (label, number))| {
                 let provider = &self.providers[index];
-                let kind = music::credentials::kind(provider.slug());
+                let kind = provider.kind();
                 let spare = !stored[index]
-                    && self.providers.iter().enumerate().any(|(other, sibling)| {
-                        stored[other] && music::credentials::kind(sibling.slug()) == kind
-                    });
+                    && self
+                        .providers
+                        .iter()
+                        .enumerate()
+                        .any(|(other, sibling)| stored[other] && sibling.kind() == kind);
                 ProviderInfo {
                     slug: provider.slug(),
                     kind,
@@ -494,6 +502,10 @@ impl Session {
                     protected: provider.protected(),
                     stored: stored[index],
                     guest: provider.stored_guest(),
+                    identities: match stored[index] {
+                        true => provider.identities(),
+                        false => Vec::new(),
+                    },
                     active: self.active == Some(index),
                     pending: self.awaiting == Some(index),
                     error: match &self.error {
@@ -522,14 +534,14 @@ impl Session {
     fn keep_spares(&mut self) {
         let mut spares = Vec::new();
         for provider in &self.providers {
-            let kind = music::credentials::kind(provider.slug());
+            let kind = provider.kind();
             if !provider.keeps_several() || provider.slug() != kind {
                 continue;
             }
             let free = self
                 .providers
                 .iter()
-                .any(|slot| music::credentials::kind(slot.slug()) == kind && !slot.stored());
+                .any(|slot| slot.kind() == kind && !slot.stored());
             if !free {
                 spares.extend(provider.spare());
             }
@@ -617,6 +629,44 @@ impl Session {
         self.restore(cx);
     }
 
+    /// Makes the stored sign-in of `slug` act as its identity `id`, and opens that account.
+    /// One already in use is rebuilt around the new identity. Fails while another sign-in is
+    /// under way or when the choice cannot be kept, and leaves the session as it was.
+    pub fn switch_identity(
+        &mut self,
+        slug: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        if self.is_pending() {
+            anyhow::bail!("another sign-in is under way");
+        }
+        let Some(provider) = self
+            .providers
+            .iter()
+            .find(|provider| provider.slug() == slug)
+            .cloned()
+        else {
+            anyhow::bail!("no provider goes by {slug}");
+        };
+        let current = provider
+            .identities()
+            .iter()
+            .any(|identity| identity.active && identity.account.id == id);
+        if !current {
+            provider.choose_identity(id)?;
+        }
+        let in_use = self.provider_slug() == Some(slug) && !self.local_only;
+        let signed_in = matches!(self.state, SessionState::SignedIn(_));
+        match (in_use, current) {
+            (true, true) if signed_in => {}
+            (true, true) => self.reload(cx),
+            (true, false) => self.reload(cx),
+            (false, _) => self.switch(slug, cx),
+        }
+        Ok(())
+    }
+
     pub fn provider_name(&self) -> Option<&'static str> {
         let provider = &self.providers[self.active?];
         Some(provider.name())
@@ -683,7 +733,21 @@ impl Session {
         }
     }
 
-    pub fn slug_for(&self, id: &str) -> Option<&'static str> {
+    /// The slug of the provider that owns the album, artist, playlist or genre `id`.
+    pub fn slug_for(&self, id: &ItemId) -> Option<&'static str> {
+        match Shelf::of(id) {
+            Shelf::Local => Some(self.local_provider.slug()),
+            Shelf::Streaming => self.streaming_slug(),
+        }
+    }
+
+    /// The slug of the signed-in streaming provider, or `None` while there is none.
+    pub fn streaming_slug(&self) -> Option<&'static str> {
+        self.active.map(|index| self.providers[index].slug())
+    }
+
+    /// The slug of the provider that owns the track `id`, or `None` for a station.
+    pub fn track_slug(&self, id: &TrackId) -> Option<&'static str> {
         self.provider_for(id).map(|provider| provider.slug())
     }
 
@@ -694,11 +758,13 @@ impl Session {
             .is_some_and(|index| self.providers[index].public_art())
     }
 
-    /// The provider an id belongs to, whichever shelf it sits on.
-    pub fn provider_for(&self, id: &str) -> Option<&dyn MusicProvider> {
-        match music::is_local_id(id) {
-            true => Some(self.local_provider.as_ref()),
-            false => self.active.map(|index| self.providers[index].as_ref()),
+    /// The provider an id belongs to, whichever shelf it sits on. A radio station belongs to
+    /// none, so its address never reaches a service that asks the provider of a track.
+    pub fn provider_for(&self, id: &TrackId) -> Option<&dyn MusicProvider> {
+        match id {
+            TrackId::Local(_) => Some(self.local_provider.as_ref()),
+            TrackId::Provider(_) => self.active.map(|index| self.providers[index].as_ref()),
+            TrackId::Station(_) => None,
         }
     }
 
@@ -711,29 +777,57 @@ impl Session {
         self.client.is_some() && !self.authenticated
     }
 
-    /// What the live streaming provider can do beyond listing and playing. Nothing is offered
-    /// while signed out, which is what the empty set means.
-    /// What the signed-in provider can do. The stream levels are the playback factory's when it
-    /// names any, since a provider with a second engine serves other levels through it.
-    pub fn capabilities(&self) -> Capabilities {
-        let qualities = self
-            .playback
-            .as_ref()
-            .and_then(|playback| playback.qualities())
-            .unwrap_or(self.capabilities.qualities);
-        Capabilities {
-            qualities,
-            ..self.capabilities
+    /// The id of the signed-in account, for telling what it wrote. A guest and an offline run
+    /// have none.
+    pub fn own_id(&self) -> Option<&str> {
+        let SessionState::SignedIn(profile) = &self.state else {
+            return None;
+        };
+        let signed = !self.local_only && !self.guest() && !profile.id.is_empty();
+        signed.then_some(profile.id.as_str())
+    }
+
+    /// The id of the signed-in account's own page, on a provider that keeps a page for every
+    /// account. A guest and an offline run have none.
+    pub fn own_page(&self) -> Option<&str> {
+        let SessionState::SignedIn(profile) = &self.state else {
+            return None;
+        };
+        let kept = self.features.has::<AccountPages>();
+        let shown = !self.local_only && !self.guest() && kept;
+        (shown && !profile.id.is_empty()).then_some(profile.id.as_str())
+    }
+
+    /// What the provider of `shelf` can do beyond listing and playing. Nothing is offered while
+    /// that shelf has no provider, which is what the empty set means.
+    pub fn features_of(&self, shelf: Shelf) -> &Features {
+        match shelf {
+            Shelf::Streaming => &self.features,
+            Shelf::Local => &self.local_features,
         }
     }
 
-    /// The same, for whichever shelf a thing belongs to. Anything that routes by id asks this
-    /// one, since the two shelves can differ: local files keep favorites but seed no station.
-    pub fn capabilities_of(&self, shelf: Shelf) -> Capabilities {
-        match shelf {
-            Shelf::Streaming => self.capabilities(),
-            Shelf::Local => self.local_capabilities,
-        }
+    /// The stream levels the signed-in provider serves. The playback factory's come first when it
+    /// names any, since a provider with a second engine serves other levels through it.
+    pub fn qualities(&self) -> &'static [Offer] {
+        self.playback
+            .as_ref()
+            .and_then(|playback| playback.qualities())
+            .or_else(|| {
+                self.features
+                    .get::<Qualities>()
+                    .map(|qualities| qualities.0)
+            })
+            .unwrap_or(&[])
+    }
+
+    /// Whether the signed-in provider downloads tracks with the engine now in use.
+    pub fn downloads(&self) -> bool {
+        self.features.has::<Downloads>()
+            && self
+                .playback
+                .as_ref()
+                .is_none_or(|playback| playback.downloads())
     }
 
     pub fn is_pending(&self) -> bool {
@@ -838,9 +932,9 @@ impl Session {
         Ok(())
     }
 
-    /// Opens the active provider's stored sign-in. One that cannot be opened hands over to the
-    /// next provider with an account stored and then to a guest session, so the sign-in page
-    /// comes up only when there is nothing at all to carry on with.
+    /// Opens the active provider's stored sign-in. With no provider remembered the sign-in page
+    /// comes up. An account that cannot be opened hands over to the next provider with an
+    /// account stored and then to a guest session.
     pub fn restore(&mut self, cx: &mut Context<Self>) {
         if self.is_pending() {
             return;
@@ -887,10 +981,11 @@ impl Session {
     }
 
     /// Moves past a provider whose stored sign-in did not open, to the next provider with an
-    /// account stored, or failing that to a guest session. The provider keeps its error for the
-    /// settings page, and a toast says it could not sign back in, or that the provider invalidated
-    /// the session when it refused the stored sign-in outright. With nowhere to go the
-    /// session ends the way it always did, on the sign-in page.
+    /// account stored, or failing that to a guest session. A provider with nothing stored only
+    /// hands over to another stored account, since there was no account to lose. The provider
+    /// keeps its error for the settings page, and a toast says it could not sign back in, or that
+    /// the provider invalidated the session when it refused the stored sign-in outright. With
+    /// nowhere to go the session ends on the sign-in page.
     fn fall_back(&mut self, failed: usize, error: Option<&Error>, cx: &mut Context<Self>) {
         let provider = self.providers[failed].clone();
         self.passed.push(failed);
@@ -900,12 +995,14 @@ impl Session {
             .enumerate()
             .find(|(index, provider)| provider.stored() && !self.passed.contains(index))
             .map(|(index, _)| index);
+        let lost_account = error.is_some() || provider.stored();
         let guest = self
             .providers
             .iter()
             .enumerate()
             .find(|(index, provider)| {
-                !self.passed.contains(index)
+                lost_account
+                    && !self.passed.contains(index)
                     && provider
                         .sign_in_options()
                         .iter()
@@ -960,6 +1057,7 @@ impl Session {
         self.client = None;
         self.catalog = None;
         self.playback = None;
+        self.features = Features::default();
         cx.emit(SessionEvent::SignedOut);
 
         if let Some(index) = next {
@@ -1116,6 +1214,9 @@ impl Session {
             title: t!("login-choose-title", provider = provider.name()).to_string(),
             agent: sign_in.agent.map(str::to_owned),
             script: None,
+            style: sign_in.style.map(str::to_owned),
+            shown: true,
+            sign_in: true,
         };
         match webview::Page::open(target) {
             Ok(login) => self.window = Some(login),
@@ -1185,6 +1286,9 @@ impl Session {
             .to_string(),
             agent: None,
             script: None,
+            style: None,
+            shown: true,
+            sign_in: true,
         };
         let opened = match webview::supported() {
             true => webview::Page::open(target),
@@ -1244,7 +1348,7 @@ impl Session {
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         if self.local_only {
             self.settings
-                .update(cx, |settings, cx| settings.set_provider("", cx));
+                .update(cx, |settings, cx| settings.set_provider(None, cx));
             self.release(cx);
             return;
         }
@@ -1260,9 +1364,14 @@ impl Session {
         let remaining = self.providers.iter().enumerate().find(|(index, provider)| {
             Some(*index) != target && Some(*index) != pending && provider.stored()
         });
-        if let Some((index, _)) = remaining {
-            self.active = Some(index);
-            self.restore(cx);
+        match remaining {
+            Some((index, _)) => {
+                self.active = Some(index);
+                self.restore(cx);
+            }
+            None => self
+                .settings
+                .update(cx, |settings, cx| settings.set_provider(None, cx)),
         }
     }
 
@@ -1294,7 +1403,7 @@ impl Session {
         self.catalog = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.carry_on_offline(offline_mode(), cx);
         cx.emit(SessionEvent::WentOffline);
     }
@@ -1324,7 +1433,7 @@ impl Session {
         self.playback = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.local_only = false;
         self.state = SessionState::SignedOut;
         cx.notify();
@@ -1349,14 +1458,14 @@ impl Session {
         let slug = self.providers[index].slug();
         self.keep_spares();
         self.settings.update(cx, |settings, cx| {
-            settings.set_provider(slug, cx);
+            settings.set_provider(Some(slug), cx);
         });
-        self.catalog = Some(Arc::new(CatalogSource::new(session.api.clone())));
+        self.catalog = Some(self.streaming_catalog(session.api.clone(), &session.features));
         self.client = Some(session.api);
         self.playback = Some(session.playback);
         self.shape = session.shape;
         self.authenticated = session.authenticated;
-        self.capabilities = session.capabilities;
+        self.features = session.features;
         self.state = SessionState::SignedIn(session.profile);
         self.attempt = 0;
         self.start_heartbeat(cx);
@@ -1370,7 +1479,7 @@ impl Session {
         self.playback = None;
         self.shape = Shape::Saved;
         self.authenticated = false;
-        self.capabilities = Capabilities::NONE;
+        self.features = Features::default();
         self.watch = None;
         self.reconnect = None;
         self.reconnecting = false;
@@ -1454,14 +1563,23 @@ impl Session {
         true
     }
 
+    /// The catalog of the active streaming provider, which keeps every playlist it reads whole.
+    fn streaming_catalog(&self, api: Arc<dyn MusicApi>, features: &Features) -> Arc<CatalogSource> {
+        let catalog = CatalogSource::new(api, features);
+        Arc::new(match self.provider_slug() {
+            Some(slug) => catalog.keeping_playlists(slug),
+            None => catalog,
+        })
+    }
+
     fn reconnected(&mut self, session: ProviderSession, cx: &mut Context<Self>) {
         self.attempt = 0;
-        self.catalog = Some(Arc::new(CatalogSource::new(session.api.clone())));
+        self.catalog = Some(self.streaming_catalog(session.api.clone(), &session.features));
         self.client = Some(session.api);
         self.playback = Some(session.playback);
         self.shape = session.shape;
         self.authenticated = session.authenticated;
-        self.capabilities = session.capabilities;
+        self.features = session.features;
         log::debug!("session: reconnected");
         cx.notify();
         cx.emit(SessionEvent::Reconnected);
@@ -1506,6 +1624,7 @@ impl Session {
         self.client = None;
         self.catalog = None;
         self.playback = None;
+        self.features = Features::default();
         self.state = SessionState::Failed(failure);
         cx.notify();
         cx.emit(SessionEvent::SignedOut);
@@ -1516,6 +1635,17 @@ impl Session {
             return;
         }
         self.rescan_local(ScanDepth::Quick, cx);
+    }
+
+    /// Whether the local library scans `path`, because it is a configured music folder or sits
+    /// inside one. Only a scanned file reaches the library, so anything else is beyond its
+    /// reach until the folder is added.
+    pub fn scans(&self, path: &Path) -> bool {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.local_folders.iter().any(|folder| {
+            let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
+            path.starts_with(&folder)
+        })
     }
 
     /// Adds a folder to the local library, then rescans every configured folder together so
@@ -1617,6 +1747,12 @@ impl Session {
         self.set_local_folders(self.local_folders.clone(), depth, cx);
     }
 
+    /// Notes that the local library gained a file outside a scan, so views listening for
+    /// local changes read the library again.
+    pub fn note_local_changed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(SessionEvent::LocalChanged);
+    }
+
     /// Points the local library at `folders` and scans them. A scan already under way is
     /// cancelled first: its folders may be the ones just removed, and two scans would only
     /// fight over the same disk. The new scan goes as deep as the deepest one still pending.
@@ -1650,7 +1786,7 @@ impl Session {
             self.local_tracks.clear();
             self.local_report = ScanReport::default();
             self.local_catalog = None;
-            self.local_capabilities = Capabilities::NONE;
+            self.local_features = Features::default();
             self.local_task = None;
             cx.notify();
             cx.emit(SessionEvent::LocalChanged);
@@ -1658,6 +1794,8 @@ impl Session {
         }
 
         let provider = self.local_provider.clone();
+        let formats = self.settings.read(cx).scan_formats_filter();
+        provider.set_scan_formats(formats);
         let io = self.io.clone();
         let depth = self.scan_depth;
         self.scanning = true;
@@ -1665,7 +1803,13 @@ impl Session {
         self.local_task = Some(cx.spawn(async move |this, cx| {
             let signed_in = join(io.spawn(async move {
                 let session = provider.scan(folders, ticket, depth).await?;
-                let tracks = session.api.all_tracks().await?;
+                let tracks: HashMap<TrackId, Track> = session
+                    .api
+                    .all_tracks()
+                    .await?
+                    .into_iter()
+                    .filter_map(|track| Some((track.id.clone()?, track)))
+                    .collect();
                 let report = session.api.scan_report();
                 anyhow::Ok((session, tracks, report))
             }))
@@ -1680,10 +1824,7 @@ impl Session {
                 match signed_in {
                     Ok((session, tracks, report)) => {
                         let songs = tracks.len();
-                        this.local_tracks = tracks
-                            .into_iter()
-                            .filter_map(|track| Some((track.id.clone()?, track)))
-                            .collect();
+                        this.local_tracks = tracks;
                         this.local_report = report;
                         if !this.local_report.issues.is_empty() {
                             for issue in &this.local_report.issues {
@@ -1698,6 +1839,20 @@ impl Session {
                             ));
                         }
                         this.local_signed_in(session, cx);
+                        // the queue reads the fresh tags as it hears `LocalChanged`, which is
+                        // handled before this, so the second copy of the library goes after it
+                        let io = this.io.clone();
+                        let session = cx.weak_entity();
+                        cx.defer(move |cx| {
+                            let tracks = session
+                                .update(cx, |this, _| std::mem::take(&mut this.local_tracks))
+                                .unwrap_or_default();
+                            let trim = io.clone();
+                            drop(io.spawn_blocking(move || {
+                                drop(tracks);
+                                trim.trim_heap_after_burst();
+                            }));
+                        });
                         if asked && this.local_report.issues.is_empty() {
                             Scan::global(cx).update(cx, |scan, cx| scan.finished(songs, cx));
                         }
@@ -1723,12 +1878,15 @@ impl Session {
     }
 
     fn local_signed_in(&mut self, session: ProviderSession, cx: &mut Context<Self>) {
-        self.local_catalog = Some(Arc::new(CatalogSource::new(session.api.clone())));
+        self.local_catalog = Some(Arc::new(CatalogSource::new(
+            session.api.clone(),
+            &session.features,
+        )));
         self.local_client = Some(session.api);
         if self.local_playback.is_none() {
             self.local_playback = Some(session.playback);
         }
-        self.local_capabilities = session.capabilities;
+        self.local_features = session.features;
         cx.notify();
         cx.emit(SessionEvent::LocalChanged);
     }
@@ -1744,7 +1902,9 @@ fn offline_mode() -> Failure {
 }
 
 /// The folder's own name for a toast, or the whole path when it has none, such as `/`.
-fn folder_name(path: &Path) -> String {
+/// What a folder is called in a message about it: its own name, or its whole path when it has
+/// none, as a filesystem root does.
+pub(crate) fn folder_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())

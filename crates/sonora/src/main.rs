@@ -29,15 +29,15 @@ use std::time::Duration;
 use cli::commands::CommandType;
 use gpui::{
     App, AppContext as _, Bounds, Pixels, QuitMode, Size, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    WindowKind, WindowOptions, point, px, size,
 };
-use music::LyricsProvider;
 use music::link::Linked;
+use music::{ItemId, LyricsProvider};
 use router::{Destination, Screen};
-use state::{Opened, Outcome, Sonora, Toasts};
+use state::{Opened, Origin, Outcome, Sonora, Toasts};
 use ui::ActiveTheme as _;
 use ui::ThemeKind;
-use views::Root;
+use views::{MiniPlayer, Root};
 
 const LEAST_SIZE: Size<Pixels> = size(px(480.), px(400.));
 const FIRST_SIZE: Size<Pixels> = size(px(920.), px(640.));
@@ -47,6 +47,18 @@ const FIRST_SIZE: Size<Pixels> = size(px(920.), px(640.));
 /// burst has to stay quiet before it's considered over, so every file lands in one queue
 /// instead of racing the others in.
 const OPEN_COALESCE: Duration = Duration::from_millis(250);
+/// What makes a smaller copy of a cover from each provider's image server. Each answers only for
+/// the urls its own provider hands out, so at most one of them rewrites any url.
+const THUMBNAILS: [fn(&str, u32) -> Option<String>; 8] = [
+    spotify::SpotifyProvider::thumbnail_at,
+    apple::AppleProvider::thumbnail_at,
+    youtube::YouTubeProvider::thumbnail_at,
+    tidal::TidalProvider::thumbnail_at,
+    deezer::DeezerProvider::thumbnail_at,
+    jellyfin::JellyfinProvider::thumbnail_at,
+    plex::PlexProvider::thumbnail_at,
+    subsonic::SubsonicProvider::thumbnail_at,
+];
 
 fn main() -> ExitCode {
     memory::tune();
@@ -136,11 +148,12 @@ fn main() -> ExitCode {
             Arc::new(youtube::YouTubeProvider::new()),
             spotify.clone(),
             Arc::new(apple::AppleProvider::new()),
-            Arc::new(subsonic::SubsonicProvider::new()),
+            Arc::new(tidal::TidalProvider::new()),
+            Arc::new(deezer::DeezerProvider::new()),
             Arc::new(jellyfin::JellyfinProvider::new()),
             Arc::new(plex::PlexProvider::new()),
-            Arc::new(deezer::DeezerProvider::new()),
-            Arc::new(tidal::TidalProvider::new()),
+            Arc::new(subsonic::SubsonicProvider::new()),
+            Arc::new(soundcloud::SoundCloudProvider::new()),
         ];
         let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
             dirs::cache_dir()
@@ -149,7 +162,7 @@ fn main() -> ExitCode {
             database.clone(),
             storage::Cache::standard(),
         ));
-        let lyrics_http = reqwest::Client::new();
+        let lyrics_http = music::tls::client();
         let lyrics: Vec<Arc<dyn LyricsProvider>> = vec![
             Arc::new(local::LocalLyrics),
             Arc::new(subsonic::SubsonicLyrics::new()),
@@ -158,9 +171,7 @@ fn main() -> ExitCode {
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
             Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone())),
-            Arc::new(lyric_sources::musixmatch::Musixmatch::new(
-                lyrics_http.clone(),
-            )),
+            Arc::new(lyric_sources::unison::Unison::new(lyrics_http.clone())),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
             Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
@@ -204,7 +215,7 @@ fn main() -> ExitCode {
                 .update(cx, |settings, cx| settings.set_system_theme(reported, cx));
         }
         ui::Theme::init(look, &overrides, cx);
-        ui::set_artwork_variants(spotify::SpotifyProvider::thumbnail_at, cx);
+        ui::set_artwork_variants(thumbnail_at, cx);
 
         let lingers = tray::install(show_window, toggle_window, cx);
         if lingers {
@@ -215,7 +226,7 @@ fn main() -> ExitCode {
         gestures::install(cx);
         memory::watch(cx);
 
-        open_window(cx);
+        open_window(cx).detach();
         let session = Sonora::global(cx).session.clone();
         session.update(cx, |session, cx| session.restore(cx));
 
@@ -223,9 +234,17 @@ fn main() -> ExitCode {
         // that state exists to open them into. A link waits there for its provider to sign in.
         cx.subscribe(
             &Sonora::global(cx).links.clone(),
-            |_, opened: &Opened, cx| {
-                if let Some(destination) = destination(&opened.0) {
-                    router::navigate(destination, cx);
+            |_, opened: &Opened, cx| match &opened.0 {
+                // A station has no page, so its link plays it.
+                Linked::Station(id) => {
+                    let origin = Origin::station(ItemId::provider(id.as_str()));
+                    let playback = Sonora::global(cx).playback.clone();
+                    playback.update(cx, |playback, cx| playback.play_origin(origin, cx));
+                }
+                linked => {
+                    if let Some(destination) = destination(linked) {
+                        router::navigate(destination, cx);
+                    }
                 }
             },
         )
@@ -307,6 +326,15 @@ fn follow(items: &[String], tail: bool, cx: &mut App) {
     }
 }
 
+/// The smallest copy of `cover` its provider's image server holds that still covers `edge`
+/// physical pixels, so a 48 pixel row never downloads the art a page header shows. `None` keeps
+/// the url as it is.
+fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+    THUMBNAILS
+        .iter()
+        .find_map(|thumbnail| thumbnail(cover, edge))
+}
+
 /// The page a link opens on, for the kinds of link that open a page.
 fn destination(linked: &Linked) -> Option<Destination> {
     match linked {
@@ -315,12 +343,16 @@ fn destination(linked: &Linked) -> Option<Destination> {
         Linked::Artist(id) => Some(Destination::Artist(id.clone().into())),
         Linked::Playlist(id) => Some(Destination::Playlist(id.clone().into())),
         Linked::User(id) => Some(Destination::User(id.clone().into())),
-        Linked::Jam(_) | Linked::Short => None,
+        Linked::Station(_) | Linked::Jam(_) | Linked::Short => None,
     }
 }
 
 fn show_window(cx: &mut App) {
-    match cx.windows().first() {
+    match cx
+        .windows()
+        .into_iter()
+        .find(|window| window.downcast::<Root>().is_some())
+    {
         Some(window) => {
             window
                 .update(cx, |_, window, _| window.activate_window())
@@ -328,10 +360,32 @@ fn show_window(cx: &mut App) {
         }
         None => {
             dock::show(true);
-            open_window(cx);
+            let opening = open_window(cx);
+            // Closing the mini player first would leave no window, which quits Sonora.
+            cx.spawn(async move |cx| {
+                opening.await;
+                cx.update(close_mini_player);
+            })
+            .detach();
+            cx.activate(true);
+            return;
         }
     }
+    // The mini player may still be handling the expand click, so close it after its update.
+    cx.defer(close_mini_player);
     cx.activate(true);
+}
+
+fn close_mini_player(cx: &mut App) {
+    for window in cx
+        .windows()
+        .into_iter()
+        .filter(|window| window.downcast::<MiniPlayer>().is_some())
+    {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+    }
 }
 
 /// What a tray click does to the main window.
@@ -343,9 +397,8 @@ enum WindowAction {
 
 /// Shows the window when it is hidden, minimized or closed, and hides it when it is visible.
 fn toggle_window(cx: &mut App) {
-    let visible = cx
-        .windows()
-        .first()
+    // The mini player is not the main window, so a tray click alone still brings Root back.
+    let visible = main_window(cx)
         .and_then(|window| window.update(cx, |_, window, _| window.is_visible()).ok());
     match window_action(visible) {
         WindowAction::Show => reveal_window(visible, cx),
@@ -370,11 +423,17 @@ fn hide_window(cx: &mut App) {
 
 #[cfg(not(target_os = "linux"))]
 fn hide_window(cx: &mut App) {
-    if let Some(window) = cx.windows().first() {
+    if let Some(window) = main_window(cx) {
         window
             .update(cx, |_, window, _| window.minimize_window())
             .ok();
     }
+}
+
+fn main_window(cx: &App) -> Option<gpui::AnyWindowHandle> {
+    cx.windows()
+        .into_iter()
+        .find(|window| window.downcast::<Root>().is_some())
 }
 
 /// Picks the action from whether the window is visible, `None` when there is no window.
@@ -385,7 +444,133 @@ fn window_action(visible: Option<bool>) -> WindowAction {
     }
 }
 
-fn open_window(cx: &mut App) {
+/// Drops the main view after the mini player opens. Shared playback and navigation stay alive,
+/// using the same window lifecycle as closing to the tray.
+fn dismiss_main_window(cx: &mut App) {
+    for window in cx
+        .windows()
+        .into_iter()
+        .filter(|window| window.downcast::<Root>().is_some())
+    {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+    }
+}
+
+/// Shows the mini player, creating it without another remote-control bridge or changing the
+/// main window's saved placement.
+fn open_mini_player(cx: &mut App) {
+    if let Some(window) = cx
+        .windows()
+        .into_iter()
+        .find(|window| window.downcast::<MiniPlayer>().is_some())
+    {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .ok();
+        cx.defer(dismiss_main_window);
+        return;
+    }
+    let display = cx
+        .active_window()
+        .and_then(|handle| {
+            handle
+                .update(cx, |_, window, cx| window.display(cx))
+                .ok()
+                .flatten()
+        })
+        .or_else(|| cx.primary_display());
+    let theme = *cx.theme();
+    let size = size(theme.metrics.cover * 2.2, theme.metrics.cover * 2.3);
+    let bounds = display.as_ref().map_or_else(
+        || Bounds::centered(None, size, cx),
+        |display| {
+            let area = display.visible_bounds();
+            let size = gpui::size(
+                size.width.min(area.size.width),
+                size.height.min(area.size.height),
+            );
+            let right = (area.right() - size.width - theme.metrics.pad).max(area.origin.x);
+            let top = (area.origin.y + theme.metrics.pad).min(area.bottom() - size.height);
+            Bounds::new(point(right, top), size)
+        },
+    );
+    let least = gpui::size(theme.metrics.cover * 2., theme.metrics.cover * 2.);
+    let (placement, display_id) = state::mini_player_placement(least, cx)
+        .map(|(placement, display)| (placement, Some(display)))
+        .unwrap_or_else(|| {
+            (
+                WindowBounds::Windowed(bounds),
+                display.map(|display| display.id()),
+            )
+        });
+    let result = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(placement),
+            display_id,
+            kind: WindowKind::Floating,
+            titlebar: Some(TitlebarOptions {
+                title: Some(i18n::t!("mini-player-title")),
+                appears_transparent: true,
+                // The mini player's header supplies its own close button.
+                traffic_light_position: Some(point(-theme.metrics.cover * 2., Pixels::ZERO)),
+            }),
+            is_movable: true,
+            is_resizable: true,
+            is_minimizable: false,
+            app_owns_titlebar_drag: true,
+            window_min_size: Some(least),
+            inactive_frame_interval: Sonora::global(cx).settings.read(cx).battery_saver(),
+            app_id: Some(assets::app_id().into()),
+            ..Default::default()
+        },
+        |window, cx| {
+            #[cfg(target_os = "windows")]
+            {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+                };
+                set_corner_preference(
+                    window,
+                    Sonora::global(cx).settings.read(cx).window_rounding(),
+                );
+                if let Some(handle) = platform_handle(window) {
+                    // GPUI's floating kind does not set the Windows topmost style.
+                    let pinned = unsafe {
+                        SetWindowPos(
+                            handle,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        )
+                    };
+                    if pinned == 0 {
+                        log::warn!(
+                            "window: cannot keep mini player on top: {}",
+                            std::io::Error::last_os_error()
+                        );
+                    }
+                }
+            }
+            state::attach_remote(platform_handle(window), cx);
+            state::remember_mini_player(window, cx);
+            cx.new(|cx| MiniPlayer::new(window, cx))
+        },
+    );
+    cx.spawn(async move |cx| match result.await {
+        // The main window is still handling the button click and cannot be updated yet.
+        Ok(_) => cx.update(|cx| cx.defer(dismiss_main_window)),
+        Err(error) => log::error!("window: cannot open mini player: {error:#}"),
+    })
+    .detach();
+}
+
+/// Opens the main window, resolving once it exists.
+fn open_window(cx: &mut App) -> gpui::Task<()> {
     let Sonora {
         session,
         library,
@@ -409,17 +594,24 @@ fn open_window(cx: &mut App) {
         });
 
     let settings = Sonora::global(cx).settings.read(cx);
-    let saver = settings.saver();
+    let battery_saver = settings.battery_saver();
+    let frame_cap = settings.frame_cap();
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     let decorations = settings.window_decorations();
     #[cfg(target_os = "macos")]
-    let traffic_lights = views::traffic_lights(settings, cx.theme().metrics.title_bar);
+    let traffic_lights = {
+        // AppKit places the buttons in screen points before the window takes its zoom.
+        let zoom = settings.interface_scale();
+        views::traffic_lights(settings, cx.theme().metrics.title_bar, zoom).map(|side| side * zoom)
+    };
     #[cfg(not(target_os = "macos"))]
     let traffic_lights = gpui::point(px(9.), px(9.));
     let look = settings.look();
-    let background = ui::backdrop(look.blur_window, look.transparent);
+    // A background image covers the window, so it opens opaque to the desktop.
+    let backed = settings.background_image().is_some();
+    let background = ui::backdrop(look.blur_window, look.transparent && !backed);
 
-    cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(placement),
             display_id,
@@ -429,7 +621,8 @@ fn open_window(cx: &mut App) {
                 appears_transparent: true,
                 traffic_light_position: Some(traffic_lights),
             }),
-            inactive_frame_interval: saver.interval(),
+            frame_interval: frame_cap,
+            inactive_frame_interval: battery_saver,
             // Low Power Mode and power-saver profiles would otherwise cap every frame at 30 fps.
             low_power_frame_interval: None,
             is_movable: true,
@@ -445,6 +638,7 @@ fn open_window(cx: &mut App) {
             #[cfg(target_os = "linux")]
             x11_icon::install(window);
             window.set_rem_size(cx.theme().font_size);
+            window.set_zoom(Sonora::global(cx).settings.read(cx).interface_scale(), cx);
             #[cfg(target_os = "windows")]
             set_corner_preference(
                 window,
@@ -462,8 +656,11 @@ fn open_window(cx: &mut App) {
             state::remember_window(window, cx);
             cx.new(|cx| Root::new(session, library, playback, queue, window, cx))
         },
-    )
-    .expect("failed to open window");
+    );
+    // gpui opens the window on the app's next turn, and Sonora cannot run without it.
+    cx.spawn(async move |_| {
+        opening.await.expect("failed to open window");
+    })
 }
 
 // DWM only offers two rounded presets (no arbitrary radius), so the four `Rounding` choices
