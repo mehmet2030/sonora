@@ -30,6 +30,9 @@ menu-move-to-folder = انتقال به پوشه
 menu-folder-top = بدون پوشه
 menu-view-details = مشاهده جزئیات
 menu-copy-link = کپی کردن پیوند
+menu-copy-link-universal = Sonora
+menu-copy-link-universal-hint = از طریق sono.rs در هر سرویسی باز می‌شود
+menu-copy-local-path = مسیر محلی
 menu-select-all = انتخاب همه
 menu-remove-from-queue = حذف از صف پخش
 menu-export-playlist = خروجی گرفتن از لیست پخش…
@@ -40,6 +43,7 @@ menu-make-playlist-private = خصوصی کردن
 menu-play-artist = پخش هنرمند
 menu-play-album = پخش آلبوم
 menu-play-playlist = پخش لیست پخش
+menu-play-station = پخش ایستگاه
 
 # playlist editor
 menu-copy-link-none = این مورد پیوندی برای اشتراک‌گذاری ندارد

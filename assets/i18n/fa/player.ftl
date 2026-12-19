@@ -189,3 +189,7 @@ likers-more = پسندیده‌شده توسط { $first }، { $second } و { $ot
     [one] یک نفر دیگر که دنبال می‌کنید
    *[other] { $others } نفر دیگر که دنبال می‌کنید
 }
+
+mini-player-title = پخش‌کنندهٔ کوچک Sonora
+mini-player-new = باز کردن پخش‌کنندهٔ کوچک
+mini-player-main = نمایش پنجرهٔ اصلی
