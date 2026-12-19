@@ -98,6 +98,7 @@ panels-slot-title-end = Title bar, end
 panels-slot-sidebar = Sidebar
 panels-slot-library = Sidebar library
 panels-slot-player = Player bar
+panels-slot-player-end = Player bar, end
 library-liked-songs = Favorites
 library-no-songs = No favorites yet
 library-no-albums = No saved albums yet
@@ -215,6 +216,7 @@ kind-album = Album
 kind-playlist = Playlist
 kind-folder = Folder
 kind-station = Radio station
+kind-provider-station = Station
 
 # song languages
 language-ar = Arabic

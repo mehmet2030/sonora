@@ -43,6 +43,7 @@ menu-make-playlist-private = خصوصی کردن
 menu-play-artist = پخش هنرمند
 menu-play-album = پخش آلبوم
 menu-play-playlist = پخش لیست پخش
+menu-play-station = پخش ایستگاه
 
 # playlist editor
 menu-copy-link-none = این مورد پیوندی برای اشتراک‌گذاری ندارد

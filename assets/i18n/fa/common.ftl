@@ -96,6 +96,7 @@ panels-slot-title-end = نوار عنوان، انتها
 panels-slot-sidebar = نوار کناری
 panels-slot-library = کتابخانهٔ نوار کناری
 panels-slot-player = نوار پخش
+panels-slot-player-end = نوار پخش، انتها
 
 # customizing the bars
 library-liked-songs = علاقه‌مندی‌ها
@@ -215,6 +216,7 @@ kind-album = آلبوم
 kind-playlist = لیست پخش
 kind-folder = پوشه
 kind-station = ایستگاه رادیویی
+kind-provider-station = ایستگاه
 
 # song languages
 language-ar = عربی
