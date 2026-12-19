@@ -36,12 +36,11 @@ use super::verse::{
     Drag, Haze as _, LaidRows, RowSlot, Wrapped, active_instrumental, active_lyrics_row,
     active_verse_size, adrift, anchored_lyrics_offset, background_line_singing, elapsed,
     fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
-    karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise,
-    line_has_passed, lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows,
-    own_sung_end, pace_limit, plain_lyrics, primary_karaoke_visible, progress_between, ramp,
-    reads_right_to_left, romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization,
-    selected_translation, stepped, stepped_size, sung_line, translation_lyrics_lane, verse_gap,
-    verse_sizes, wordless,
+    karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed,
+    lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, own_sung_end, pace_limit,
+    plain_lyrics, primary_karaoke_visible, progress_between, ramp, reads_right_to_left,
+    romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization, selected_translation,
+    stepped, stepped_size, sung_line, translation_lyrics_lane, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
