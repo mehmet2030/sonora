@@ -2,13 +2,13 @@
 //! only the sheets something asks for are ever read into memory.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use music::{Lyrics as Sheet, LyricsHit};
+use music::{Lyrics as Sheet, LyricsAttribution, LyricsHit};
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 7;
 const PASSING: bool = cfg!(debug_assertions);
 const CAPACITY: usize = 500;
 
@@ -42,6 +42,8 @@ struct Held {
     duration: Option<Duration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     writers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attribution: Option<LyricsAttribution>,
 }
 
 /// One track's answer on its way to the database.
@@ -77,20 +79,40 @@ impl Sheets {
             .lyrics(key, VERSION)
             .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error:#}"))
             .ok()??;
-        let kept: Kept = serde_json::from_str(&value)
-            .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error}"))
-            .ok()?;
-        let answered = kept
-            .answered
-            .iter()
-            .filter_map(|source| known.iter().copied().find(|name| name == source))
-            .collect();
-        let hits = kept
-            .hits
-            .into_iter()
-            .filter_map(|held| held.hit(known))
-            .collect();
-        Some((hits, answered))
+        parse(&value, known)
+    }
+
+    /// The newest answer stored under a key starting with `prefix`. This is how a
+    /// record written under an older key shape for the same track is found again.
+    pub(crate) fn get_prefix(
+        &self,
+        prefix: &str,
+        known: &[&'static str],
+    ) -> Option<(Vec<LyricsHit>, Vec<&'static str>)> {
+        self.matching(prefix, "", known).into_iter().next()
+    }
+
+    /// Every answer stored under a key starting with `prefix` and ending with
+    /// `suffix`, newest first.
+    pub(crate) fn matching(
+        &self,
+        prefix: &str,
+        suffix: &str,
+        known: &[&'static str],
+    ) -> Vec<(Vec<LyricsHit>, Vec<&'static str>)> {
+        if PASSING {
+            return Vec::new();
+        }
+        let rows = match self.cache.lyrics_matching(prefix, suffix, VERSION) {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("lyrics: cannot read the cached sheet: {error:#}");
+                return Vec::new();
+            }
+        };
+        rows.iter()
+            .filter_map(|(_, value)| parse(value, known))
+            .collect()
     }
 
     /// An answer to store under `key`, stamped with the time it was found.
@@ -115,17 +137,17 @@ impl Sheets {
         }
     }
 
-    /// Deletes the old `lyrics.json`. Its sheets were filed by which services were enabled, so
-    /// none of them can be read as one track's answer.
+    /// Deletes the token file of a lyrics source Sonora no longer asks, in every build. Release
+    /// builds also delete the old `lyrics.json` and every sheet stored by an older format, since
+    /// sheets from before version 6 can hold lyrics from that source.
     pub(crate) fn migrate(&self) {
+        remove(&dropped_token_path());
         if PASSING {
             return;
         }
-        let path = legacy_path();
-        match fs::remove_file(&path) {
-            Ok(()) => log::info!("lyrics: removed the old cached sheets"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => log::warn!("lyrics: cannot remove {}: {error}", path.display()),
+        remove(&legacy_path());
+        if let Err(error) = self.cache.drop_lyrics_except(VERSION) {
+            log::warn!("lyrics: cannot drop outdated cached sheets: {error:#}");
         }
     }
 
@@ -140,6 +162,23 @@ impl Sheets {
     }
 }
 
+fn parse(value: &str, known: &[&'static str]) -> Option<(Vec<LyricsHit>, Vec<&'static str>)> {
+    let kept: Kept = serde_json::from_str(value)
+        .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error}"))
+        .ok()?;
+    let answered = kept
+        .answered
+        .iter()
+        .filter_map(|source| known.iter().copied().find(|name| name == source))
+        .collect();
+    let hits = kept
+        .hits
+        .into_iter()
+        .filter_map(|held| held.hit(known))
+        .collect();
+    Some((hits, answered))
+}
+
 impl Held {
     fn of(hit: &LyricsHit) -> Self {
         Self {
@@ -152,6 +191,7 @@ impl Held {
             album: hit.album.clone(),
             duration: hit.duration,
             writers: hit.writers.clone(),
+            attribution: hit.attribution.clone(),
         }
     }
 
@@ -167,6 +207,7 @@ impl Held {
             album: self.album,
             duration: self.duration,
             writers: self.writers,
+            attribution: self.attribution,
         })
     }
 }
@@ -176,6 +217,23 @@ fn legacy_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("sonora")
         .join("lyrics.json")
+}
+
+/// The user token a removed lyrics source kept next to the cache.
+fn dropped_token_path() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("sonora")
+        .join("musixmatch.json")
+}
+
+/// Deletes `path`, logging anything but its absence.
+fn remove(path: &Path) {
+    match fs::remove_file(path) {
+        Ok(()) => log::info!("lyrics: removed {}", path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log::warn!("lyrics: cannot remove {}: {error}", path.display()),
+    }
 }
 
 fn now() -> u64 {

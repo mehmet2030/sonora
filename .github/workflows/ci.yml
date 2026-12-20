@@ -62,10 +62,10 @@ jobs:
 
       # Restores the packages' files instead of installing them with apt.
       - name: system dependencies
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
         with:
           packages: >-
-            build-essential pkg-config cmake mold
+            build-essential pkg-config cmake
             libasound2-dev libfontconfig1-dev libfreetype-dev
             libx11-dev libxcb1-dev libxcursor-dev libxi-dev
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
@@ -95,7 +95,7 @@ jobs:
 
       # nextest runs the tests of every binary in parallel instead of one binary after another,
       # and skips the rustdoc pass for doctests the workspace does not have.
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         if: matrix.task == 'test'
         with:
           tool: cargo-nextest
@@ -112,10 +112,10 @@ jobs:
           --config 'profile.dev.package.engine.opt-level=0'
           --config 'profile.dev.package.sound.opt-level=0'
 
-  # The check job only ever sees the Linux side of a cfg. The next jobs lint the other two
-  # platforms' code without paying for codegen, linking or an installer, which is the whole
-  # cost of a release build. A tag still builds every target for real through release.yml.
-  # A push to main runs them too, only to save the cache every pull request starts from.
+  # The check job only ever sees the Linux side of a cfg. The next job lints the Windows side
+  # without paying for codegen, linking or an installer, which is the whole cost of a release
+  # build. A tag still builds every target for real through release.yml.
+  # A push to main runs it too, only to save the cache every pull request starts from.
   windows:
     name: clippy on x86_64-pc-windows-msvc
     if: >-
@@ -147,55 +147,6 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
 
-  # GitHub's macOS arm64 runners are often short of machines: a job waits five or ten minutes for
-  # one, or is cancelled after fifteen without running a step. Only the code that compiles for
-  # macOS alone needs a Mac to lint, so a pull request asks for one only when touches-macos.py
-  # finds the change reaches that code. A push to main always lints macOS, which catches what
-  # the guess lets through.
-  touches-macos:
-    name: touches macos
-    if: >-
-      !startsWith(github.head_ref, 'release/') &&
-      !contains(github.event.head_commit.message, 'from sonorahq/release/')
-    runs-on: ubuntu-latest
-    outputs:
-      macos: ${{ steps.decide.outputs.macos }}
-    steps:
-      # A pull request checks out its merge into the base branch, whose first parent is the base.
-      - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
-        with:
-          fetch-depth: 2
-
-      - name: decide
-        id: decide
-        run: |
-          macos=true
-          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-            macos=$(python3 .github/ci/touches-macos.py HEAD^1 HEAD)
-          fi
-          echo "macos=$macos" >> "$GITHUB_OUTPUT"
-
-  macos:
-    name: clippy on aarch64-apple-darwin
-    needs: touches-macos
-    if: needs.touches-macos.outputs.macos == 'true'
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: rust toolchain
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: lint-aarch64-apple-darwin
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: clippy
-        run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
-
   build:
     name: ${{ matrix.target }}
     if: >-
@@ -212,15 +163,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-22.04-arm
-          - target: aarch64-apple-darwin
-            os: macos-15
-          # Apple silicon cross-compiles for Intel faster than GitHub's Intel runners build natively.
-          - target: x86_64-apple-darwin
-            os: macos-15
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             arch: x64compatible
@@ -245,17 +187,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "$env:DEV_DRIVE/target" | Out-Null
           New-Item -ItemType Junction -Path target -Target "$env:DEV_DRIVE/target" | Out-Null
-
-      - name: system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config cmake mold \
-            libasound2-dev libfontconfig1-dev libfreetype-dev \
-            libx11-dev libxcb1-dev libxcursor-dev libxi-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libdbus-1-dev
 
       # rust-toolchain.toml pins the toolchain cargo runs, and it only comes with the host's
       # standard library, so a cross-compiled target has to be added to it.
@@ -314,15 +245,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          case "$RUNNER_OS" in
-            Windows) cp "target/$TARGET/release/sonora.exe" "dist/sonora-${GITHUB_SHA:0:7}-$TARGET.exe" ;;
-            *)       cp "target/$TARGET/release/sonora" "dist/sonora-${GITHUB_SHA:0:7}-$TARGET" ;;
-          esac
+          cp "target/$TARGET/release/sonora.exe" "dist/sonora-${GITHUB_SHA:0:7}-$TARGET.exe"
 
       - name: install Inno Setup
         if: runner.os == 'Windows'
         shell: pwsh
         run: choco install innosetup --yes --no-progress
+
+      - name: stage the licences
+        if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/install-licenses.sh target/licenses
 
       - name: build the Windows installer
         if: runner.os == 'Windows'
@@ -335,6 +268,7 @@ jobs:
           $env:SONORA_VERSION = "0.0.0"
           $env:SONORA_EXE = (Resolve-Path "target/$env:TARGET/release/sonora.exe").Path
           $env:SONORA_DIST = (Resolve-Path "dist").Path
+          $env:SONORA_LICENSES = (Resolve-Path "target/licenses").Path
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/windows/sonora.iss"
 
       # A convenience binary, not a release artefact: GitHub's artifact service times out often

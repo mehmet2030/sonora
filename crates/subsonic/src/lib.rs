@@ -11,12 +11,16 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    ArtistBios, CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistArrival,
+    PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio, RadioStations, ServerShares,
+    SmartPlaylists, Transcodes,
+};
 use music::{
-    Capabilities, Catalog, Libraries, Library, MusicApi as _, MusicProvider, PlaybackFactory,
-    ProviderSession, RadioSeed, Shape, SignIn, credentials,
+    Arrival, Catalog, Connection, Features, Libraries, Library, MusicApi as _, MusicProvider,
+    PlaybackFactory, ProviderSession, RadioSeed, Shape, SignIn, credentials,
 };
 
-use crate::playback::Factory;
 pub use client::SubsonicClient;
 pub use lyrics::SubsonicLyrics;
 
@@ -41,25 +45,52 @@ impl SubsonicProvider {
         Self { slug: SLUG }
     }
 
+    /// A smaller copy of a Subsonic cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url no Subsonic server handed out through this client.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        client::thumbnail_at(cover, edge)
+    }
+
     /// The account kept under `slug`, one of the provider's further accounts.
     fn slot(slug: &'static str) -> Self {
         Self { slug }
     }
 
+    /// Signs in to `server` and keeps the sign-in under `slug`. An empty password reuses the one
+    /// kept for `slug`, which is how an edit changes the address or the name alone. While the
+    /// server and username stay the same the kept libraries and cover signature stay too, so
+    /// covers keep their urls.
     async fn connect(
         slug: &'static str,
         server: String,
         username: String,
         password: String,
+        name: Option<String>,
     ) -> Result<ProviderSession> {
         let server = auth::normalize_server(&server)?;
-        let signature = auth::sign(&username, &password);
+        let kept = auth::load(slug);
+        let password = match (password.is_empty(), &kept) {
+            (true, Some(kept)) => kept.password.clone(),
+            (true, None) => anyhow::bail!("the subsonic password is empty"),
+            (false, _) => password,
+        };
+        let same = kept.filter(|kept| {
+            kept.server == server && kept.username == username && kept.password == password
+        });
+        let signature = same
+            .as_ref()
+            .and_then(|kept| kept.signature.clone())
+            .unwrap_or_else(|| auth::sign(&username, &password));
+        let libraries = same.map_or_else(Vec::new, |kept| kept.libraries);
+        let name = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
         let client = SubsonicClient::new(
             server.clone(),
             username.clone(),
             password.clone(),
             &signature,
-            Vec::new(),
+            libraries.iter().map(|library| library.id).collect(),
         )?;
         let profile = client
             .profile()
@@ -67,33 +98,27 @@ impl SubsonicProvider {
             .context("cannot reach the subsonic server")?;
         let covers = client.takes_playlist_covers().await;
         let smart = client.takes_smart_playlists().await;
+        let shares = client.takes_shares().await;
         auth::store(
             slug,
             &auth::Credentials {
                 server,
                 username,
                 password,
+                name,
                 signature: Some(signature),
-                // a fresh sign-in starts on the whole server; libraries are chosen afterwards
                 library: None,
-                libraries: Vec::new(),
+                libraries,
             },
         )?;
+        let api = Arc::new(client.clone());
         Ok(ProviderSession {
             profile,
-            api: Arc::new(client.clone()),
-            playback: Arc::new(Factory::new(client)),
+            features: features(&api, covers, smart, shares),
+            api,
+            playback: playback::factory(client),
             shape: Shape::Catalog(Catalog::Fixed),
             authenticated: true,
-            capabilities: Capabilities {
-                collection_radio: RADIO_SEEDS,
-                transcode: true,
-                playlist_covers: covers,
-                smart_playlists: smart,
-                playlist_order: true,
-                plain_downloads: true,
-                ..Capabilities::ALL
-            },
         })
     }
 
@@ -120,22 +145,20 @@ impl SubsonicProvider {
                 .collect(),
         )?;
         match client.profile().await {
-            Ok(profile) => Ok(Some(ProviderSession {
-                capabilities: Capabilities {
-                    collection_radio: RADIO_SEEDS,
-                    transcode: true,
-                    playlist_covers: client.takes_playlist_covers().await,
-                    smart_playlists: client.takes_smart_playlists().await,
-                    playlist_order: true,
-                    plain_downloads: true,
-                    ..Capabilities::ALL
-                },
-                profile,
-                api: Arc::new(client.clone()),
-                playback: Arc::new(Factory::new(client)),
-                shape: Shape::Catalog(Catalog::Fixed),
-                authenticated: true,
-            })),
+            Ok(profile) => {
+                let covers = client.takes_playlist_covers().await;
+                let smart = client.takes_smart_playlists().await;
+                let shares = client.takes_shares().await;
+                let api = Arc::new(client.clone());
+                Ok(Some(ProviderSession {
+                    profile,
+                    features: features(&api, covers, smart, shares),
+                    api,
+                    playback: playback::factory(client),
+                    shape: Shape::Catalog(Catalog::Fixed),
+                    authenticated: true,
+                }))
+            }
             Err(error) if music::trouble::offline(&format!("{error:#}")) => Err(error),
             Err(error) => {
                 log::warn!("subsonic: the stored session is no longer usable: {error:#}");
@@ -143,6 +166,29 @@ impl SubsonicProvider {
             }
         }
     }
+}
+
+/// What a Subsonic account offers. Playlist covers, smart playlists and share links depend on
+/// the server, so the sign-in asks it first and passes the answers in. A playlist entry carries
+/// only the date its song reached the library, and an added song goes to the end, so playlists
+/// sort by Date added through their order.
+fn features(client: &Arc<SubsonicClient>, covers: bool, smart: bool, shares: bool) -> Features {
+    Features::default()
+        .fact(ArtistBios)
+        .with::<dyn Radio>(client.clone())
+        .with::<dyn CollectionRadio>(client.clone())
+        .with::<dyn PlaylistOrder>(client.clone())
+        .with::<dyn PlaylistVisibility>(client.clone())
+        .fact(PlaylistArrival(Arrival::OldestFirst))
+        .with::<dyn RadioStations>(client.clone())
+        .with_if::<dyn PlaylistCovers>(covers, || client.clone())
+        .with_if::<dyn SmartPlaylists>(smart, || client.clone())
+        .with_if::<dyn ServerShares>(shares, || client.clone())
+        .fact(Playcounts)
+        .fact(Transcodes)
+        .fact(Keeps)
+        .fact(Downloads)
+        .fact(PlainDownloads)
 }
 
 /// The libraries the stored account reads, empty when it reads the whole server. The picker
@@ -195,6 +241,10 @@ impl MusicProvider for SubsonicProvider {
         self.slug
     }
 
+    fn kind(&self) -> &'static str {
+        SLUG
+    }
+
     fn keeps_several(&self) -> bool {
         true
     }
@@ -234,6 +284,7 @@ impl MusicProvider for SubsonicProvider {
             server: String::new(),
             username: String::new(),
             password: String::new(),
+            name: None,
         }]
     }
 
@@ -245,9 +296,18 @@ impl MusicProvider for SubsonicProvider {
         auth::load(self.slug).map(|credentials| credentials.server)
     }
 
-    /// The username, since a Subsonic server has no name of its own to show.
+    fn connection(&self) -> Option<Connection> {
+        auth::load(self.slug).map(|credentials| Connection {
+            server: credentials.server,
+            username: credentials.username,
+            name: credentials.name,
+        })
+    }
+
+    /// The name the user gave the connection, or else the username, since a Subsonic server has
+    /// no name of its own to show.
     fn account_name(&self) -> Option<String> {
-        auth::load(self.slug).map(|credentials| credentials.username)
+        auth::load(self.slug).map(|credentials| credentials.name.unwrap_or(credentials.username))
     }
 
     /// The configured server's host, since a self-hosted library has no address in common with
@@ -280,7 +340,7 @@ impl MusicProvider for SubsonicProvider {
         )
         .inspect_err(|error| log::warn!("subsonic: cannot build an offline client: {error:#}"))
         .ok()?;
-        Some(Arc::new(Factory::new(client)))
+        Some(playback::factory(client))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {
@@ -297,6 +357,7 @@ impl MusicProvider for SubsonicProvider {
             server,
             username,
             password,
+            name,
         } = method
         else {
             anyhow::bail!("subsonic signs in with a server address, username and password")
@@ -304,10 +365,7 @@ impl MusicProvider for SubsonicProvider {
         if username.trim().is_empty() {
             anyhow::bail!("the subsonic username is empty");
         }
-        if password.is_empty() {
-            anyhow::bail!("the subsonic password is empty");
-        }
-        Self::connect(self.slug, server, username, password).await
+        Self::connect(self.slug, server, username, password, name).await
     }
 
     fn sign_out(&self) {

@@ -6,7 +6,7 @@ name: rerun
 # qualify. It only reads the repository's own main, never the code of the run it looks at.
 on:
   workflow_run:
-    workflows: [ci, nix, nightly, release]
+    workflows: [ci, nightly, release]
     types: [completed]
 
 permissions:

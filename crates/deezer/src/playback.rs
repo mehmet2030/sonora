@@ -16,14 +16,14 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality};
+use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use reqwest::header::HeaderMap;
 use rodio::Source as _;
 use serde::{Deserialize, Serialize};
-use sound::decode::{Decoded, Media};
+use sound::decode::{self, Decoded, Media};
 use sound::ranged::{self, Address, Reach};
 
-use crate::client::{DeezerClient, Opened};
+use crate::client::{self, DeezerClient, Opened};
 use crate::decrypt::BLOCK;
 use crate::{Stream, Striped};
 
@@ -36,38 +36,22 @@ pub struct Loaded {
     leap: Option<Arc<ranged::File<Striped>>>,
     duration: Option<Duration>,
     loudness: Option<Loudness>,
+    encoding: Option<Encoding>,
 }
 
-pub struct Factory {
-    client: DeezerClient,
-}
-
-impl Factory {
-    pub fn new(client: DeezerClient) -> Self {
-        Self { client }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            Deezer {
-                client: self.client.clone(),
-                media: ranged::media("deezer", || self.client.http().clone()),
-                quality: config.quality,
-                shelf: config.vault.as_ref().map(|vault| vault.shelf("deezer")),
-            },
-            config,
-        )
-    }
+/// Starts the playback engine for a session, signed in or offline.
+pub fn factory(client: DeezerClient) -> Arc<dyn PlaybackFactory> {
+    engine::factory(move |config| Deezer {
+        client: client.clone(),
+        media: ranged::media("deezer", || client.http().clone()),
+        shelf: config.vault.as_ref().map(|vault| vault.shelf("deezer")),
+    })
 }
 
 struct Deezer {
     client: DeezerClient,
     /// The client downloads a seek starts go through.
     media: reqwest::Client,
-    /// The level every track is asked for at.
-    quality: Quality,
     /// Where played tracks are kept, still striped the way the CDN sent them.
     shelf: Option<Shelf>,
 }
@@ -79,6 +63,9 @@ struct Facts {
     effective_id: String,
     duration_s: Option<u64>,
     lufs: Option<f32>,
+    /// The `get_url` format the kept stream was served in. Missing from what an older Sonora
+    /// kept.
+    format: Option<String>,
 }
 
 /// What a download asks Deezer for a fresh url of the stream it is fetching with.
@@ -111,6 +98,10 @@ impl Deezer {
             .ok()?;
         log::debug!("playback: {id} started from the vault");
         Some(Loaded {
+            encoding: facts
+                .format
+                .as_deref()
+                .and_then(|format| encoding(format, &stream)),
             stream,
             leap: None,
             duration: facts.duration_s.map(Duration::from_secs),
@@ -161,12 +152,13 @@ impl Fetch for Deezer {
     /// Resolves the stream url and its key together, since one answer carries both, at the
     /// chosen level or the best below it the license covers. The download starts decrypting as
     /// it arrives.
-    async fn load(&self, id: &str) -> Result<Loaded> {
-        let served = self.client.served(self.quality).await;
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
+        let served = self.client.served(ask.quality).await;
         if let Some(loaded) = self.recall(id, served).await {
             return Ok(loaded);
         }
-        let opened = self.client.open_stream(id, self.quality).await?;
+        let opened = self.client.open_stream(id, ask.quality).await?;
         let total = opened.response.content_length();
         let reach = self.reach(id, &opened);
         let body = match &self.shelf {
@@ -175,6 +167,7 @@ impl Fetch for Deezer {
                     effective_id: opened.effective_id.clone(),
                     duration_s: opened.duration.map(|duration| duration.as_secs()),
                     lufs: opened.loudness.map(|loudness| loudness.lufs),
+                    format: Some(opened.format.to_owned()),
                 };
                 shelf.keep(
                     id,
@@ -190,6 +183,7 @@ impl Fetch for Deezer {
             .await?;
         Ok(Loaded {
             leap: ranged::File::detect(&stream, reach),
+            encoding: encoding(opened.format, &stream),
             stream,
             duration: opened.duration,
             loudness: opened.loudness,
@@ -202,6 +196,10 @@ impl Fetch for Deezer {
 
     fn loudness(&self, loaded: &Loaded) -> Option<Loudness> {
         loaded.loudness
+    }
+
+    fn encoding(&self, loaded: &Loaded) -> Option<Encoding> {
+        loaded.encoding
     }
 
     async fn downloaded(&self, loaded: &Loaded) {
@@ -219,8 +217,8 @@ impl Fetch for Deezer {
         true
     }
 
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
-        self.open_near(id, loaded, at).map(|(source, _)| source)
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        self.open_near(track, loaded, at).map(|(source, _)| source)
     }
 
     /// Builds a decoder placed at `at`. A file still arriving whose format allows it is entered
@@ -228,7 +226,13 @@ impl Fetch for Deezer {
     /// there. An MP3 entered that way starts where its bitrate places it rather than at `at`.
     /// Otherwise, or when entering fails, the decoder opens seekable over the whole stream and is
     /// moved, which waits for the bytes at `at`. One that cannot be moved plays from the start.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let entered = loaded
             .leap
             .as_ref()
@@ -241,7 +245,7 @@ impl Fetch for Deezer {
         let (mut decoder, start, seek) = match entered {
             Some((decoder, start)) => (decoder, start, false),
             None => {
-                let mut builder = rodio::Decoder::builder()
+                let mut builder = decode::builder()
                     .with_data(Media::new(loaded.stream.reader()))
                     .with_seekable(true);
                 if let Some(total) = loaded.stream.total() {
@@ -267,5 +271,19 @@ impl Fetch for Deezer {
             return Some((Decoded::new(decoder), Duration::ZERO));
         }
         Some((Decoded::new(decoder), start))
+    }
+}
+
+/// How a stream served as `format` is encoded. A FLAC file's bit depth and rate are read from
+/// its own header, since a hi-res one comes at any rate up to its level's.
+fn encoding(format: &str, stream: &Stream) -> Option<Encoding> {
+    match client::encoding(format)? {
+        Encoding::Flac { .. } => {
+            let (depth, rate) = stream
+                .with(|_, spool| ranged::flac_format(spool))
+                .flatten()?;
+            Some(Encoding::Flac { depth, rate })
+        }
+        lossy => Some(lossy),
     }
 }
