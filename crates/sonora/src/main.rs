@@ -174,7 +174,8 @@ fn main() -> ExitCode {
             Arc::new(lyric_sources::unison::Unison::new(lyrics_http.clone())),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
-            Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
+            Arc::new(lyric_sources::netease::NetEase::new(lyrics_http.clone())),
+            Arc::new(lyric_sources::genius::Genius::new(lyrics_http)),
         ];
         state::init(cx, io, database, providers, local_provider, lyrics);
         #[cfg(target_os = "windows")]
@@ -509,6 +510,7 @@ fn open_mini_player(cx: &mut App) {
         WindowOptions {
             window_bounds: Some(placement),
             display_id,
+            window_background: ui::backdrop(theme.blur_window, theme.transparent),
             kind: WindowKind::Floating,
             titlebar: Some(TitlebarOptions {
                 title: Some(i18n::t!("mini-player-title")),
@@ -556,6 +558,8 @@ fn open_mini_player(cx: &mut App) {
                     }
                 }
             }
+            #[cfg(target_os = "macos")]
+            keep_over_other_apps(window);
             state::attach_remote(platform_handle(window), cx);
             state::remember_mini_player(window, cx);
             cx.new(|cx| MiniPlayer::new(window, cx))
@@ -738,6 +742,33 @@ fn set_toolbar_style(window: &gpui::Window, rounding: ui::Rounding) {
             native.setToolbarStyle(style);
         }
     }
+}
+
+/// Keeps a floating window in sight while another app is active. GPUI makes it an `NSPanel`,
+/// which AppKit hides on deactivation and leaves on one Space, so a pinned mini player would
+/// vanish on the first click into another app.
+#[cfg(target_os = "macos")]
+fn keep_over_other_apps(window: &gpui::Window) {
+    use objc2_app_kit::{NSView, NSWindowCollectionBehavior};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(RawWindowHandle::AppKit(handle)) =
+        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    else {
+        return;
+    };
+    // SAFETY: GPUI hands out its live `NSView` for the window, and window creation runs on the
+    // main thread.
+    let view: &NSView = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+    let Some(native) = view.window() else {
+        return;
+    };
+    native.setHidesOnDeactivate(false);
+    native.setCollectionBehavior(
+        native.collectionBehavior()
+            | NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+    );
 }
 
 #[cfg(target_os = "windows")]

@@ -18,6 +18,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Playlist cards sit in a tidy grid, and the smart playlists above the lists line up with the lists below.
 - Songs opened straight from disk now join the library at once instead of waiting for the next scan, and stay there after restarts.
 
+## [0.55.1] - 2026-12-20
+
+### Added
+
+- Turn on a limiter in the advanced equalizer to boost without clipping.
+- Find lyrics from Genius, the crowd-annotated lyrics catalogue.
+- Radio stations show the logo uploaded for them on Navidrome.
+- Volume mixers on Linux show the song Sonora is playing.
+- Edit a Subsonic server's address or sign-in, and give it a name.
+
+### Fixed
+
+- On macOS the mini player stays on top when you switch apps.
+- In Now playing the view picker glides smoothly.
+- The mini player button is gone from the player bar unless you add it back.
+- A see-through mini player shows the desktop instead of a white or black fill.
+- On wide windows the folded page header stays within the song list.
+
 ## [0.55.0] - 2026-12-18
 
 ### Added
@@ -3307,7 +3325,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.54.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.1...HEAD
+[0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
+[0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/sonorahq/sonora/compare/v0.51.1...v0.52.0

@@ -8,6 +8,7 @@ common-not-available = در دسترس نیست
 common-unavailable = { $name } (در دسترس نیست)
 common-cancel = لغو
 common-save = ذخیره
+common-required = الزامی
 common-delete = حذف
 common-play = پخش
 common-more = بیشتر

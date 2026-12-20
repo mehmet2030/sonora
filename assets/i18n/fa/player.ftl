@@ -192,3 +192,5 @@ likers-more = پسندیده‌شده توسط { $first }، { $second } و { $ot
     [one] یک نفر دیگر که دنبال می‌کنید
    *[other] { $others } نفر دیگر که دنبال می‌کنید
 }
+output-stream-track = Sonora · { $title } - { $artists }
+output-stream-title = Sonora · { $title }
