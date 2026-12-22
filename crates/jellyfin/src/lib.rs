@@ -14,14 +14,16 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    ArtistBios, CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistCovers,
+    PlaylistOrder, PlaylistVisibility, Radio, Transcodes,
+};
 use music::{
-    Capabilities, Catalog, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
-    ProviderSession, RadioSeed, Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt,
-    credentials,
+    Catalog, Connection, Features, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
+    ProviderSession, Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt, credentials,
 };
 use reqwest::header::AUTHORIZATION;
 
-use crate::playback::Factory;
 pub use client::JellyfinClient;
 pub use lyrics::JellyfinLyrics;
 
@@ -31,15 +33,6 @@ pub(crate) const NAME: &str = "Jellyfin";
 /// The slug of the provider and of its first account.
 pub(crate) const SLUG: &str = "jellyfin";
 
-/// Everything a streaming service offers, with the server converting on request and keeping
-/// playlist pictures of its own, downloads as plain files and an instant mix of any collection.
-const CAPABILITIES: Capabilities = Capabilities {
-    collection_radio: &[RadioSeed::Album, RadioSeed::Playlist, RadioSeed::Artist],
-    transcode: true,
-    playlist_covers: true,
-    plain_downloads: true,
-    ..Capabilities::ALL
-};
 /// How often a Quick Connect sign-in asks whether the code was approved, and for how long.
 const QUICK_CONNECT_POLL: Duration = Duration::from_secs(3);
 const QUICK_CONNECT_PATIENCE: Duration = Duration::from_secs(5 * 60);
@@ -57,36 +50,71 @@ impl JellyfinProvider {
         Self { slug: SLUG }
     }
 
+    /// A smaller copy of a Jellyfin cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url no Jellyfin server handed out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
+    }
+
     /// The account kept under `slug`, one of the provider's further accounts.
     fn slot(slug: &'static str) -> Self {
         Self { slug }
     }
 
+    /// Signs in to `server` and keeps the sign-in under `slug`. An empty password for the
+    /// username already kept there moves the kept token to the new address instead of asking
+    /// the server for another, and falls back to an empty password when the server refuses it.
+    /// Nothing is stored unless the server accepts the sign-in.
     async fn connect(
         slug: &'static str,
         server: String,
         username: String,
         password: String,
+        name: Option<String>,
         prompt: PromptSink,
     ) -> Result<ProviderSession> {
         let server = auth::normalize_server(&server)?;
+        let username = username.trim();
+        let kept = auth::load(slug);
         let device = auth::device_name();
-        let device_id = auth::device_id();
-        let credentials = match username.trim().is_empty() && password.is_empty() {
-            true => quick_connect(&server, &device, &device_id, prompt).await?,
-            false => {
-                client::authenticate(&server, username.trim(), &password, &device, &device_id)
-                    .await?
+        let device_id = kept
+            .as_ref()
+            .map_or_else(auth::device_id, |kept| kept.device_id.clone());
+        let same_user =
+            kept.filter(|kept| password.is_empty() && kept.username.eq_ignore_ascii_case(username));
+        let moved = match same_user {
+            Some(kept) => {
+                let credentials = auth::Credentials {
+                    server: server.clone(),
+                    ..kept
+                };
+                match JellyfinClient::new(&credentials).profile().await {
+                    Ok(_) => Some(credentials),
+                    Err(error) if error.downcast_ref::<SignInFailure>().is_some() => None,
+                    Err(error) => return Err(error),
+                }
             }
+            None => None,
+        };
+        let credentials = match moved {
+            Some(credentials) => credentials,
+            None if username.is_empty() && password.is_empty() => {
+                quick_connect(&server, &device, &device_id, prompt).await?
+            }
+            None => client::authenticate(&server, username, &password, &device, &device_id).await?,
         };
         let client = JellyfinClient::new(&credentials);
         let (profile, server_name) =
             tokio::join!(client.profile(), client::server_name(&credentials.server));
         let profile = profile?;
+        let name = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
         auth::store(
             slug,
             &auth::Credentials {
                 server_name,
+                name,
                 ..credentials
             },
         )?;
@@ -143,6 +171,10 @@ impl MusicProvider for JellyfinProvider {
         self.slug
     }
 
+    fn kind(&self) -> &'static str {
+        SLUG
+    }
+
     fn keeps_several(&self) -> bool {
         true
     }
@@ -166,6 +198,7 @@ impl MusicProvider for JellyfinProvider {
             server: String::new(),
             username: String::new(),
             password: String::new(),
+            name: None,
         }]
     }
 
@@ -177,10 +210,23 @@ impl MusicProvider for JellyfinProvider {
         auth::load(self.slug).map(|credentials| credentials.server)
     }
 
-    /// The server's own name, or the username while that is not known yet.
+    fn connection(&self) -> Option<Connection> {
+        auth::load(self.slug).map(|credentials| Connection {
+            server: credentials.server,
+            username: credentials.username,
+            name: credentials.name,
+        })
+    }
+
+    /// The name the user gave the connection, else the server's own name, or the username while
+    /// that is not known yet.
     fn account_name(&self) -> Option<String> {
-        auth::load(self.slug)
-            .map(|credentials| credentials.server_name.unwrap_or(credentials.username))
+        auth::load(self.slug).map(|credentials| {
+            credentials
+                .name
+                .or(credentials.server_name)
+                .unwrap_or(credentials.username)
+        })
     }
 
     /// The configured server's host, since a self-hosted library has no address in common with
@@ -197,7 +243,7 @@ impl MusicProvider for JellyfinProvider {
     /// Kept tracks are plain files, so they play from the stored sign-in alone.
     fn offline_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
         let credentials = auth::load(self.slug)?;
-        Some(Arc::new(Factory::new(JellyfinClient::new(&credentials))))
+        Some(playback::factory(JellyfinClient::new(&credentials)))
     }
 
     async fn restore(&self) -> Result<Option<ProviderSession>> {
@@ -216,6 +262,7 @@ impl MusicProvider for JellyfinProvider {
             server,
             username,
             password,
+            name,
         } = method
         else {
             anyhow::bail!("jellyfin signs in with a server address, username and password")
@@ -223,7 +270,7 @@ impl MusicProvider for JellyfinProvider {
         if username.trim().is_empty() && !password.is_empty() {
             anyhow::bail!("the jellyfin username is empty");
         }
-        Self::connect(self.slug, server, username, password, prompt).await
+        Self::connect(self.slug, server, username, password, name, prompt).await
     }
 
     /// Forgets the sign-in and, on a thread of its own, tells the server to revoke the token, so
@@ -273,16 +320,29 @@ fn log_out(credentials: auth::Credentials) {
 }
 
 /// A signed-in session. Its client carries the remote control, whose worker lives as long as the
-/// session's client does.
+/// session's client does. The server converts on request, keeps playlist pictures of its own,
+/// keeps downloads as plain files and makes an instant mix of any collection.
 fn session(client: JellyfinClient, profile: music::UserProfile) -> ProviderSession {
     let client = client.clone().with_remote(remote::start(client));
+    let api = Arc::new(client.clone());
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
-        playback: Arc::new(Factory::new(client)),
+        features: Features::default()
+            .fact(ArtistBios)
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn CollectionRadio>(api.clone())
+            .with::<dyn PlaylistCovers>(api.clone())
+            .with::<dyn PlaylistOrder>(api.clone())
+            .with::<dyn PlaylistVisibility>(api.clone())
+            .fact(Playcounts)
+            .fact(Transcodes)
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(PlainDownloads),
+        api,
+        playback: playback::factory(client),
         shape: Shape::Catalog(Catalog::Fixed),
         authenticated: true,
-        capabilities: CAPABILITIES,
     }
 }
 

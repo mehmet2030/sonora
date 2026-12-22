@@ -1,12 +1,18 @@
 //! Links handed to the app from outside, by the system or on the command line, opened on the
 //! provider they belong to. Sonora's own `sonora:` links offer a theme to install, or name nothing
-//! and only bring the window forward.
+//! and only bring the window forward. Links going out are here too, when the provider's server
+//! has to make one before it can be copied.
 
-use gpui::{App, Context, Entity, EventEmitter, Task};
+use std::collections::HashMap;
+
+use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
+use music::features::ServerShares;
 use music::link::{self, Linked};
+use music::universal::{self, Lookup};
+use music::{MediaKind, SongRef};
 
 use crate::settings::{is_own_link, read_theme_link};
-use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, ThemeOffer, Toasts};
+use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, Shelf, ThemeOffer, Toasts};
 
 /// A page a link asked for, for the app to navigate to. It never carries a Jam or a short link.
 pub struct Opened(pub Linked);
@@ -30,8 +36,28 @@ pub struct Links {
     settings: Entity<AppSettings>,
     waiting: Option<Waiting>,
     following: Option<Task<()>>,
+    /// The share link the provider's server is making, copied once it arrives.
+    sharing: Option<Task<()>>,
+    /// The sono.rs links asked for so far, keyed by what found them, so a menu that fetches one
+    /// as it opens has it ready by the click.
+    universal: HashMap<String, Universal>,
+    /// The universal link a click is waiting for, copied once it arrives.
+    copying: Option<String>,
     theme: Option<ThemeOffer>,
 }
+
+/// A sono.rs link asked for.
+enum Universal {
+    /// Holds the lookup, which stops when it is dropped.
+    Pending {
+        _lookup: Task<()>,
+    },
+    Found(String),
+    Missing,
+}
+
+/// How many sono.rs links are kept before the oldest asks start over.
+const UNIVERSAL_KEPT: usize = 256;
 
 impl EventEmitter<Opened> for Links {}
 
@@ -50,6 +76,9 @@ impl Links {
             settings,
             waiting: None,
             following: None,
+            sharing: None,
+            universal: HashMap::new(),
+            copying: None,
             theme: None,
         }
     }
@@ -107,6 +136,131 @@ impl Links {
             linked => self.arrive(slug, linked, cx),
         }
         true
+    }
+
+    /// Asks the signed-in provider's server for a public link to `id` and copies it. A newer
+    /// request replaces one still running, and a failure shows as a toast.
+    pub fn share(&mut self, kind: MediaKind, id: String, cx: &mut Context<Self>) {
+        self.copying = None;
+        let shares = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .get::<dyn ServerShares>();
+        let Some(shares) = shares else {
+            return Toasts::show(Outcome::Failed, "toast-share-failed", cx);
+        };
+        let work = async move { shares.server_share(kind, &id).await };
+        self.sharing = Some(Io::global(cx).load(
+            work,
+            |this: &mut Self, made, cx| {
+                this.sharing = None;
+                match made {
+                    Ok(url) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(url));
+                        Toasts::show(Outcome::Done, "toast-link-copied", cx);
+                    }
+                    Err(error) => {
+                        log::warn!("links: cannot make a share link: {error:#}");
+                        Toasts::show(Outcome::Failed, "toast-share-failed", cx);
+                    }
+                }
+            },
+            cx,
+        ));
+    }
+
+    /// Drops the universal link a click is waiting for, so a copy made since wins and the late
+    /// answer only fills the cache.
+    pub fn supersede_copy(&mut self) {
+        self.copying = None;
+    }
+
+    /// Starts looking up the sono.rs link of `lookup` unless it is known or on its way, by its
+    /// provider link `address` when there is one and by name otherwise. A song whose ISRC is
+    /// known and that has no address needs no lookup.
+    pub fn prefetch_universal(
+        &mut self,
+        lookup: Lookup,
+        address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if instant(&lookup, address.as_deref()).is_some() {
+            return;
+        }
+        let key = universal_key(&lookup, address.as_deref());
+        if self.universal.contains_key(&key) {
+            return;
+        }
+        self.ask_universal(key, lookup, address, cx);
+    }
+
+    /// Copies the sono.rs link of `lookup`. A link already found is copied at once, and one
+    /// still on its way is copied when it arrives. A miss shows as a toast.
+    pub fn share_universal(
+        &mut self,
+        lookup: Lookup,
+        address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(url) = instant(&lookup, address.as_deref()) {
+            self.copying = None;
+            return copy_link(url, cx);
+        }
+        let key = universal_key(&lookup, address.as_deref());
+        match self.universal.get(&key) {
+            Some(Universal::Found(url)) => {
+                self.copying = None;
+                copy_link(url.clone(), cx);
+            }
+            Some(Universal::Pending { .. }) => self.copying = Some(key),
+            Some(Universal::Missing) | None => {
+                self.copying = Some(key.clone());
+                self.ask_universal(key, lookup, address, cx);
+            }
+        }
+    }
+
+    fn ask_universal(
+        &mut self,
+        key: String,
+        lookup: Lookup,
+        address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.universal.len() >= UNIVERSAL_KEPT {
+            self.universal
+                .retain(|_, asked| matches!(asked, Universal::Pending { .. }));
+        }
+        let asked = key.clone();
+        let task = Io::global(cx).load(
+            universal::resolve(lookup, address),
+            move |this: &mut Self, found, cx| {
+                let wanted = this.copying.as_ref() == Some(&asked);
+                if wanted {
+                    this.copying = None;
+                }
+                let answer = match found {
+                    Ok(url) => {
+                        if wanted {
+                            copy_link(url.clone(), cx);
+                        }
+                        Universal::Found(url)
+                    }
+                    Err(error) => {
+                        log::warn!("links: sono.rs cannot find it: {error:#}");
+                        if wanted {
+                            Toasts::show(Outcome::Failed, "toast-universal-link-failed", cx);
+                        }
+                        Universal::Missing
+                    }
+                };
+                this.universal.insert(asked, answer);
+            },
+            cx,
+        );
+        self.universal
+            .insert(key, Universal::Pending { _lookup: task });
     }
 
     /// Fetches a short link and opens what its address or its page leads to on `slug`.
@@ -252,6 +406,34 @@ fn is_bare_own_link(text: &str) -> bool {
                 && link::query(&address, "url").is_none()
         }
     }
+}
+
+/// The universal link of a song whose ISRC is known and that has no `address` on a public
+/// service, which needs no lookup. A song with an address is asked for, since its service may
+/// list a hidden copy under an ISRC sono.rs cannot find.
+fn instant(lookup: &Lookup, address: Option<&str>) -> Option<String> {
+    match (lookup, address) {
+        (
+            Lookup::Song(SongRef {
+                isrc: Some(isrc), ..
+            }),
+            None,
+        ) => Some(universal::song_link(isrc)),
+        _ => None,
+    }
+}
+
+/// What a sono.rs lookup is remembered by: the provider link when there is one, else the name.
+fn universal_key(lookup: &Lookup, address: Option<&str>) -> String {
+    match address {
+        Some(address) => address.to_owned(),
+        None => format!("{lookup:?}"),
+    }
+}
+
+fn copy_link(url: String, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(url));
+    Toasts::show(Outcome::Done, "toast-link-copied", cx);
 }
 
 #[cfg(test)]

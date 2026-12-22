@@ -4,16 +4,16 @@
 //! and rodio decodes them. The threads, the queue, the preload and the gapless join are the
 //! engine's.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{PlaybackConfig, PlaybackEvents, PlaybackFactory, Player};
+use music::{Ask, PlaybackFactory, TrackId};
 use serde::{Deserialize, Serialize};
-use sound::aac::Aac;
-use sound::decode::{Decoded, Media};
+use sound::decode::{self, Decoded, Media};
 use sound::stream::{Plain, Stream};
 
 use crate::client::{Details, PlexClient};
@@ -25,29 +25,15 @@ pub struct Loaded {
     details: Details,
 }
 
-pub struct Factory {
-    client: PlexClient,
-}
-
-impl Factory {
-    pub fn new(client: PlexClient) -> Self {
-        Self { client }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            Plex {
-                client: self.client.clone(),
-                shelf: config
-                    .vault
-                    .as_ref()
-                    .map(|vault| vault.shelf("plex").within(self.client.identity()).plain()),
-            },
-            config,
-        )
-    }
+/// Starts the playback engine for a session, signed in or offline.
+pub fn factory(client: PlexClient) -> Arc<dyn PlaybackFactory> {
+    engine::factory(move |config| Plex {
+        client: client.clone(),
+        shelf: config
+            .vault
+            .as_ref()
+            .map(|vault| vault.shelf("plex").within(client.identity()).plain()),
+    })
 }
 
 struct Plex {
@@ -116,7 +102,8 @@ impl Fetch for Plex {
 
     /// Asks the server where the file is and how loud it is, then opens it. A kept track asks
     /// the server nothing.
-    async fn load(&self, id: &str) -> Result<Loaded> {
+    async fn load(&self, track: &TrackId, _ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
         if let Some(loaded) = self.recall(id).await {
             return Ok(loaded);
         }
@@ -139,7 +126,8 @@ impl Fetch for Plex {
         Ok(Loaded { stream, details })
     }
 
-    async fn label(&self, id: &str) -> Option<String> {
+    async fn label(&self, track: &TrackId) -> Option<String> {
+        let id = track.provider()?;
         self.client.details(id).await.ok()?.label
     }
 
@@ -162,10 +150,10 @@ impl Fetch for Plex {
 
     /// Builds a decoder over a stream and places it at `at`. The bytes past the preroll are
     /// still arriving, so this only reads the header.
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        let id = track.provider()?;
         let total = loaded.stream.total();
-        let mut builder = rodio::Decoder::builder()
-            .with_symphonia_decoder::<Aac>()
+        let mut builder = decode::builder()
             .with_data(Media::new(loaded.stream.reader()))
             .with_seekable(total.is_some());
         if let Some(total) = total {

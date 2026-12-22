@@ -169,7 +169,7 @@ toast-downloads-cancelled = { $count ->
     [one] 已取消下载 { $count } 首歌曲
    *[other] 已取消下载 { $count } 首歌曲
 }
-toast-settings-broken = 请修正 settings.json 的第 { $name } 行以保存更改
+toast-settings-broken = 请修正 settings.toml 的第 { $name } 行以保存更改
 toast-tray-unavailable = 没有可放置图标的系统托盘
 toast-link-copied = 链接已复制
 toast-lyrics-copied = 歌词已复制
@@ -181,7 +181,7 @@ toast-theme-install-failed = 无法安装 { $name }
 toast-theme-delete-failed = 无法删除 { $name }
 toast-code-copied = 代码已复制
 toast-settings-save-failed = 设置无法保存
-toast-settings-overwritten = settings.json 已在磁盘上被修改，因此你的上一次更改未保存
+toast-settings-overwritten = settings.toml 已在磁盘上被修改，因此你的上一次更改未保存
 toast-widevine-download-failed = Widevine 无法下载
 toast-widevine-install-failed = Widevine 无法安装
 toast-widevine-remove-failed = Widevine 无法移除
@@ -224,4 +224,3 @@ toast-sample-save-failed-detail = 服务器返回了 503 Service Unavailable
 toast-sample-lasting = 此通知会一直保留，直到你关闭它
 toast-sample-burst = 第 { $name } 条通知
 toast-scrobble-key-refused = { $name } 拒绝了你的 API 密钥
-toast-scrobble-key-refused-note = 自 2026 年 12 月 1 日起，Last.fm 仅接受 Last.fm Pro 账户。

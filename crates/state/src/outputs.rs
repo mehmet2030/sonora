@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{App, Context, Entity, Subscription, Task};
+use i18n::t;
 use music::output::{self, DeviceInfo, DeviceOption, Failure, Opened, OutputId, Sink};
 
 use crate::{AppSettings, Io, Outcome, Playback, Toasts, join};
@@ -54,6 +55,9 @@ pub struct Outputs {
     rate_failure: Option<String>,
     /// Lets the device go when the app quits, so it is not left at a track's rate.
     _quit: Subscription,
+    /// What the stream was last called, so a playback change that keeps the song renames nothing.
+    stream_name: Option<String>,
+    _playing: Subscription,
 }
 
 impl Outputs {
@@ -74,7 +78,7 @@ impl Outputs {
         let watch = cx.spawn(async move |this, cx| {
             while changes.changed().await.is_ok() {
                 let updated = this.update(cx, |this, cx| {
-                    this.read_device();
+                    this.read_device(cx);
                     this.failure = output::latest_device_failure();
                     this.read_direct(cx);
                     this.failing = output::failing();
@@ -91,6 +95,8 @@ impl Outputs {
             output::release_hold();
             std::future::ready(())
         });
+
+        let playing = cx.observe(&playback, |this, _, cx| this.name_stream(cx));
 
         let mut outputs = Self {
             settings,
@@ -111,9 +117,34 @@ impl Outputs {
             rate_failure: output::rate_failure(),
             _quit: quit,
             _watch: watch,
+            stream_name: None,
+            _playing: playing,
         };
         outputs.refresh(cx);
+        outputs.name_stream(cx);
         outputs
+    }
+
+    /// Names the stream after the playing song, which volume mixers show under Sonora. Once
+    /// nothing plays it keeps the last song's name until the next one starts.
+    fn name_stream(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.playback.read(cx).track() else {
+            return;
+        };
+        let name = match track.artists.is_empty() {
+            true => t!("output-stream-title", title = track.name.as_str()),
+            false => t!(
+                "output-stream-track",
+                title = track.name.as_str(),
+                artists = &*track.artists
+            ),
+        }
+        .to_string();
+        if self.stream_name.as_ref() == Some(&name) {
+            return;
+        }
+        output::name_stream(name.clone());
+        self.stream_name = Some(name);
     }
 
     pub fn devices(&self) -> &[DeviceOption] {
@@ -165,11 +196,29 @@ impl Outputs {
         Some((&device.id, &device.name, device.sink.as_ref()))
     }
 
-    /// Reads the device Sonora plays on again.
-    fn read_device(&mut self) {
+    /// Reads the device Sonora plays on again. When its stream reopened on another device without
+    /// a pick, playback is told the default moved, or that the chosen device came or went when
+    /// another program plays on it too.
+    fn read_device(&mut self, cx: &mut Context<Self>) {
         self.active = output::active_device_info();
-        if self.active.is_some() {
-            self.known.clone_from(&self.active);
+        let Some(active) = &self.active else {
+            return;
+        };
+        let moved = self
+            .known
+            .as_ref()
+            .is_some_and(|known| known.id != active.id);
+        self.known.clone_from(&self.active);
+        let picking = self.trying.is_some() || self.handover.is_some();
+        if !moved || picking {
+            return;
+        }
+        if self.selected.is_none() {
+            self.playback
+                .update(cx, |playback, cx| playback.follow_default_output(cx));
+        } else if self.shared().is_some() {
+            self.playback
+                .update(cx, |playback, cx| playback.follow_chosen_output(cx));
         }
     }
 
@@ -215,6 +264,20 @@ impl Outputs {
     /// switched.
     pub fn direct_chosen(&self) -> bool {
         self.chosen().is_some_and(output::is_direct)
+    }
+
+    /// Whether a program that plays on its own, such as Soloist, plays on the saved device too. It
+    /// does on the system's default and on any device it can share, never on a direct one.
+    pub fn others_follow(&self) -> bool {
+        self.selected.is_none() || self.shared().is_some()
+    }
+
+    /// The saved device when a program that plays on its own can share it, or `None` when it
+    /// plays on the system's default.
+    pub fn shared(&self) -> Option<&str> {
+        self.selected
+            .as_deref()
+            .filter(|id| output::route(id).is_some())
     }
 
     /// Whether the rate follows each track right now: it is turned on, and the stream open is on
@@ -366,7 +429,9 @@ impl Outputs {
         let Some(failure) = self.failure.as_ref().filter(|failure| failure.saved) else {
             return;
         };
-        if self.settings.read(cx).output_device() != Some(failure.id.as_str()) {
+        // a failure names the device itself, and a saved direct copy carries a marker before it
+        let saved = self.settings.read(cx).output_device().map(output::plain);
+        if saved != Some(failure.id.as_str()) {
             return;
         }
         log::warn!(

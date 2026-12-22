@@ -185,7 +185,7 @@ toast-downloads-cancelled = { $count ->
     [one] Téléchargement de { $count } titre annulé
    *[other] Téléchargement de { $count } titres annulé
 }
-toast-settings-broken = Corrigez la ligne { $name } de settings.json pour enregistrer les modifications
+toast-settings-broken = Corrigez la ligne { $name } de settings.toml pour enregistrer les modifications
 toast-tray-unavailable = Il n'y a pas de zone de notification où placer l'icône
 toast-link-copied = Lien copié
 toast-lyrics-copied = Paroles copiées
@@ -197,7 +197,7 @@ toast-theme-install-failed = Impossible d'installer { $name }
 toast-theme-delete-failed = Impossible de supprimer { $name }
 toast-code-copied = Code copié
 toast-settings-save-failed = Les paramètres n'ont pas pu être enregistrés
-toast-settings-overwritten = settings.json a changé sur le disque, votre dernière modification n'a donc pas été enregistrée
+toast-settings-overwritten = settings.toml a changé sur le disque, votre dernière modification n'a donc pas été enregistrée
 toast-widevine-download-failed = Widevine n'a pas pu être téléchargé
 toast-widevine-install-failed = Widevine n'a pas pu être installé
 toast-widevine-remove-failed = Widevine n'a pas pu être supprimé
@@ -241,4 +241,3 @@ toast-sample-save-failed-detail = Le serveur a répondu 503 Service Unavailable
 toast-sample-lasting = Celui-ci reste affiché jusqu'à ce que vous le fermiez
 toast-sample-burst = Toast numéro { $name }
 toast-scrobble-key-refused = { $name } a refusé votre clé API
-toast-scrobble-key-refused-note = Depuis le 1er décembre 2026, Last.fm n'accepte que les comptes Last.fm Pro.

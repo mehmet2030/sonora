@@ -5,6 +5,9 @@ use scrobble::{Link, Secret};
 use state::ScrobbleState;
 use ui::{ActiveTheme as _, Button, Form, Modal, Room, Switch};
 
+use crate::shared::marks::ScrobblerMark;
+
+use super::Row;
 use super::accounts::{Offer, Press, ProviderCard};
 use super::{Group, SettingsView, Slot};
 
@@ -58,16 +61,14 @@ impl SettingsView {
         let on = self.settings.read(cx).scrobbles(slug);
         let label = t!("settings-scrobble-provider", provider = name);
 
-        self.row(
-            label.clone(),
-            Switch::new("scrobble-provider", on)
-                .name(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_scrobbles(slug, !on, cx));
-                }))
-                .into_any_element(),
+        Row::switch(
+            label,
+            Switch::new("scrobble-provider", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_scrobbles(slug, !on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     /// A service's name and where its link stands, which the row shows and a search reads.
@@ -112,7 +113,8 @@ impl SettingsView {
     }
 
     /// A service's card at `place`, its index and the length of the list, drawn as a streaming
-    /// provider's is. Not linked, the card is a dashed outline and its click starts the link.
+    /// provider's is. Not linked, the card is a dashed outline and its click starts the link, with
+    /// a button beside it for a service that can also link another way.
     /// Linking, it offers to stop. Linked, it carries the switch that turns scrobbling to it on
     /// and the button that disconnects it, and it is edged in the accent while it scrobbles. A
     /// link that failed or was turned down says so in red.
@@ -122,6 +124,7 @@ impl SettingsView {
         let row = &self.scrobbling.read(cx).rows()[place.0];
         let service = row.id();
         let link = row.link();
+        let alternative = row.alternative();
         let linked = row.linked();
         let linking = row.linking();
         let enabled = row.enabled();
@@ -183,7 +186,13 @@ impl SettingsView {
                 None,
             ),
             (false, false) => (
-                Offer::SignIn(t!("settings-scrobble-connect")),
+                Offer::SignIn {
+                    tools: alternative
+                        .map(|link| self.scrobble_key_button(service, link, cx))
+                        .into_iter()
+                        .collect(),
+                    hint: t!("settings-scrobble-connect"),
+                },
                 Some(Box::new(cx.listener(move |this, _, _, cx| {
                     this.open_scrobble(service, link, cx)
                 }))),
@@ -192,8 +201,8 @@ impl SettingsView {
 
         ProviderCard {
             id: SharedString::from(format!("scrobble-{service}")),
-            logo: Some(crate::shared::scrobbler_logo(service)),
-            brand: crate::shared::scrobbler_brand(service, cx),
+            logo: Some(ScrobblerMark::of(service).logo()),
+            brand: ScrobblerMark::of(service).brand(cx),
             active: linked && enabled,
             stored: linked || linking,
             name: title,
@@ -205,6 +214,26 @@ impl SettingsView {
             place,
         }
         .into_any_element()
+    }
+
+    /// The button on a service's card that links it with an API key of the listener's own.
+    fn scrobble_key_button(
+        &self,
+        service: &'static str,
+        link: Link,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = *cx.theme();
+
+        Button::new(SharedString::from(format!("scrobble-key-{service}")))
+            .ghost()
+            .icon("icons/key.svg")
+            .tooltip("settings-scrobble-own-key")
+            .tint(theme.muted_foreground)
+            .size(theme.metrics.control_small)
+            .px_0()
+            .on_click(cx.listener(move |this, _, _, cx| this.open_scrobble(service, link, cx)))
+            .into_any_element()
     }
 
     /// Starts a link. A service with nothing to type goes straight to the browser; the rest put
@@ -284,7 +313,7 @@ impl SettingsView {
                 input.set_text(second.value, cx);
             });
         }
-        self.scrobble_prompt = Some(service);
+        self.scrobble_prompt = Some((service, link));
         cx.notify();
     }
 
@@ -324,16 +353,16 @@ impl SettingsView {
     pub(super) fn scrobble_modal(
         &self,
         service: &'static str,
+        link: Link,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let row = self
+        let signup = self
             .scrobbling
             .read(cx)
             .rows()
             .iter()
-            .find(|row| row.id() == service);
-        let link = row.map(|row| row.link()).unwrap_or(Link::Token);
-        let signup = row.and_then(|row| row.signup());
+            .find(|row| row.id() == service)
+            .and_then(|row| row.signup());
         let title = i18n::lookup(&format!("settings-{service}"), None);
         let request = match link {
             Link::Token => "settings-scrobble-token-request",

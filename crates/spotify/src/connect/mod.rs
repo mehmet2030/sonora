@@ -36,7 +36,8 @@ use tokio::time::Instant;
 
 use music::connect::{
     Collection, Command, Connect, Device, DeviceKind, Elsewhere, Event, Mode, Naming, QueuedTrack,
-    Repeat, Request as Input, Roster, Snapshot, Start,
+    RECENT_QUEUE_LIMIT as PREVIOUS, Repeat, Request as Input, Roster, Snapshot, Start,
+    UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 
 const DEVICE_NAME: &str = "Sonora";
@@ -57,9 +58,10 @@ const ENHANCEMENT: &str = "context_enhancement";
 const RECOMMENDATION: &str = "RECOMMENDATION";
 /// Smart shuffle is offered on playlists alone.
 const PLAYLIST_PREFIX: &str = "spotify:playlist:";
+/// The context a list of songs plays under on Soloist. Soloist 2.0 stops at once on a list with
+/// an empty context uri, which older builds and the official apps take.
+const SOLOIST_LIST: &str = "spotify:internal:queue";
 const DERIVED_UID: usize = 20;
-const CARRIED: usize = 80;
-const PREVIOUS: usize = 10;
 
 // Give playback time to apply a remote command before publishing its resulting state.
 const ACK_DELAY: Duration = Duration::from_millis(600);
@@ -90,10 +92,9 @@ struct Worker {
     dealer: Option<Dealer>,
     registration_retry: Option<Instant>,
     mode: Mode,
+    /// The paired Soloist daemon's device, which plays for this app and so is never listed or
+    /// followed as another device outside a Jam.
     soloist_device: Option<String>,
-    soloist_ready: bool,
-    local_control: Option<(Instant, Command)>,
-    paused_soloist: Option<Elsewhere>,
     seen_connection: bool,
     clock_offset_ms: i64,
     /// Jam invite waiting for Dealer to connect.
@@ -138,12 +139,18 @@ struct Worker {
 /// into when it plays through smart shuffle.
 type PlayRead = BoxFuture<'static, (Option<Start>, Option<String>)>;
 
-/// Playback from the latest cluster, with the last remote snapshot available for transfers.
+/// The latest cluster, with the last remote snapshot available for transfers.
 #[derive(Default)]
 struct ClusterPlayback {
-    device: String,
-    player: Option<PlayerState>,
+    cluster: Cluster,
     queue: Option<TransferQueue>,
+}
+
+impl ClusterPlayback {
+    /// The device that has the account's playback, empty while none does.
+    fn device(&self) -> &str {
+        &self.cluster.active_device_id
+    }
 }
 
 /// A published remote queue and its age for matching incoming transfers.
@@ -163,9 +170,6 @@ impl Worker {
             registration_retry: None,
             mode: Mode::Off,
             soloist_device: None,
-            soloist_ready: false,
-            local_control: None,
-            paused_soloist: None,
             seen_connection: false,
             clock_offset_ms: 0,
             held: None,
@@ -254,14 +258,6 @@ impl Worker {
                     }
                 }
             }
-            if self.soloist_ready
-                && let Some((at, command)) = self.local_control.take()
-                && (matches!(&command, Command::Start(start) if !start.state.playing)
-                    || at.elapsed() < Duration::from_secs(30))
-                && let Some(device) = self.soloist_device.as_deref()
-            {
-                control(&self.session, device, command).await;
-            }
         }
         self.disconnected();
     }
@@ -282,17 +278,7 @@ impl Worker {
             Input::Start => self.start_jam().await,
             Input::Leave => self.leave().await,
             Input::Kick(member) => self.kick(&member).await,
-            Input::Control(device, command)
-                if self.mode == Mode::Observe
-                    && self.soloist_device.as_deref() == Some(&device) =>
-            {
-                self.control_soloist(command).await;
-            }
             Input::Control(device, command) => control(&self.session, &device, command).await,
-            Input::ControlLocal(command) if self.mode == Mode::Observe => {
-                self.control_soloist(command).await;
-            }
-            Input::ControlLocal(_) => {}
             Input::Jump {
                 device,
                 track,
@@ -301,46 +287,18 @@ impl Worker {
         }
     }
 
-    /// Keeps the user's transport intent while Soloist is absent from the device list.
-    async fn control_soloist(&mut self, command: Command) {
-        if matches!(command, Command::Start(_)) {
-            self.paused_soloist = None;
-        }
-        if let Some(device) = self
-            .soloist_device
-            .as_deref()
-            .filter(|_| self.soloist_ready)
-        {
-            control(&self.session, device, command).await;
-            return;
-        }
-        match command {
-            Command::Start(_) => self.local_control = Some((Instant::now(), command)),
-            Command::Play | Command::Pause => {
-                if let Some((at, Command::Start(start))) = &mut self.local_control {
-                    *at = Instant::now();
-                    Arc::make_mut(&mut start.state).playing = matches!(command, Command::Play);
-                } else {
-                    self.local_control =
-                        matches!(command, Command::Play).then(|| (Instant::now(), Command::Play));
-                }
-            }
-            Command::Seek(position) => {
-                if let Some((_, Command::Start(start))) = &mut self.local_control {
-                    Arc::make_mut(&mut start.state).position = position;
-                }
-            }
-            _ => {}
-        }
-    }
-
     /// Moves playback between Sonora and another Connect device.
     async fn transfer(&mut self, to: String) {
-        if self.playback.device == to {
+        if self.playback.device() == to {
             return;
         }
         let mine = self.session.device_id().to_owned();
-        if self.mode != Mode::Publish && (to == mine || self.playback.device.is_empty()) {
+        // a Jam owns its queue, so it moves to Soloist as it stands
+        let to = match self.mode == Mode::Observe && to == mine && self.session.in_jam() {
+            true => self.soloist().await.unwrap_or(to),
+            false => to,
+        };
+        if self.mode != Mode::Publish && (to == mine || self.playback.device().is_empty()) {
             return;
         }
         let active_here = self.active_since.is_some();
@@ -350,10 +308,10 @@ impl Worker {
         }
         let from = if inbound || active_here {
             mine.clone()
-        } else if self.playback.device.is_empty() {
+        } else if self.playback.device().is_empty() {
             to.clone()
         } else {
-            self.playback.device.clone()
+            self.playback.device().to_owned()
         };
         // The target starts from the last published state.
         let blocked = self
@@ -366,13 +324,17 @@ impl Worker {
                     .confirmed_transfer_state
                     .is_none_or(|sent| sent.elapsed() > TRANSFER_STATE_AGE))
         {
-            if !blocked {
-                self.put(PutStateReason::PlayerStateChanged).await;
-            }
+            let cluster = match blocked {
+                true => None,
+                false => self.put(PutStateReason::PlayerStateChanged).await,
+            };
             if blocked || self.confirmed_transfer_state.is_none() {
-                log::warn!(
-                    "connect: cannot move playback without confirmation of the current state"
-                );
+                match (cluster, self.now.clone()) {
+                    (Some(_), Some(now)) => self.hand_over(&to, &now).await,
+                    _ => log::warn!(
+                        "connect: cannot move playback without confirmation of the current state"
+                    ),
+                }
                 return;
             }
         }
@@ -396,6 +358,29 @@ impl Worker {
         }
     }
 
+    /// Starts this app's queue on another device with a play command. Spotify stops naming a
+    /// device that sat paused for long as the active one and refuses a paused one its claim, so
+    /// a transfer from it is never confirmed. The device starts paused when this app is paused.
+    async fn hand_over(&mut self, to: &str, now: &Snapshot) {
+        let start = Start {
+            state: Arc::new(now.handed_over()),
+            preserve_queue: true,
+            restart: true,
+        };
+        let connection = self.session.connection_id();
+        let device = self
+            .session
+            .api()
+            .connect_device(self.session.device_id(), to, &connection);
+        match play_from(&device, &start, self.session.username(), "")
+            .await
+            .map_err(sign_in_error)
+        {
+            Ok(()) => self.claimed_at = None,
+            Err(error) => log::warn!("connect: cannot start playback on {to}: {error}"),
+        }
+    }
+
     /// Switches between a playable device and a hidden Dealer subscription.
     async fn set_mode(&mut self, mode: Mode) {
         if self.mode == mode {
@@ -412,8 +397,6 @@ impl Worker {
         }
         self.rename_at = None;
         self.soloist_device = None;
-        self.local_control = None;
-        self.paused_soloist = None;
         // Changing roles requires a fresh Dealer connection after unregistering.
         self.disconnected();
         self.dealer = (mode != Mode::Off).then(|| Dealer::start(self.session.api().clone()));
@@ -453,11 +436,11 @@ impl Worker {
             self.report_cluster(cluster).await;
         } else {
             self.emit_roster(cluster);
-            self.begin_jam_read();
-            if self.now.is_some() && self.active_since.is_none() {
-                self.read_uids();
-                self.sync(None).await;
-            }
+        }
+        self.begin_jam_read();
+        if !observer && self.now.is_some() && self.active_since.is_none() {
+            self.read_uids();
+            self.sync(None).await;
         }
     }
 
@@ -479,7 +462,7 @@ impl Worker {
             for event in collection_changes(message.decode_protobuf()?) {
                 self.out.send(event).ok();
             }
-        } else if self.mode == Mode::Publish && dealer::topic(uri, JAM_TOPIC) {
+        } else if self.mode != Mode::Off && dealer::topic(uri, JAM_TOPIC) {
             self.jam_update(message);
         } else if dealer::topic(uri, PLAYLIST_TOPIC) {
             if !message.has_protobuf() {
@@ -524,17 +507,13 @@ impl Worker {
         self.pending = None;
         self.transient_put_retries = 0;
         let was_ready = self.dealer_ready();
+        // Soloist plays a Jam on without this connection, so the app keeps showing it
+        let jamming = self.session.in_jam() && self.is_soloist(self.playback.device());
         self.session.set_connection_id("");
         self.playback = ClusterPlayback::default();
-        self.soloist_ready = false;
         self.reset_jam();
-        if was_ready {
-            self.out
-                .send(Event::Roster(Roster {
-                    elsewhere: self.paused_soloist.clone(),
-                    ..Default::default()
-                }))
-                .ok();
+        if was_ready && !jamming {
+            self.out.send(Event::Roster(Roster::default())).ok();
         }
         if self.held.take().is_some() {
             self.out.send(Event::Invite(None)).ok();
@@ -561,6 +540,7 @@ impl Worker {
         self.cancel_play();
         self.active_since = None;
         self.reset_jam();
+        self.session.set_in_jam(false);
         if !self.dealer_ready() {
             return;
         }
@@ -919,11 +899,8 @@ impl Worker {
         if self.mode == Mode::Off {
             return;
         }
-        if self.mode == Mode::Observe && self.soloist_device.is_none() {
-            self.soloist_device = tokio::task::spawn_blocking(soloist::device_id)
-                .await
-                .ok()
-                .flatten();
+        if self.mode == Mode::Observe {
+            self.soloist().await;
         }
         self.observe_clock(&cluster);
         let mine = self.session.device_id();
@@ -938,58 +915,49 @@ impl Worker {
         self.emit_roster(cluster);
     }
 
+    /// The paired Soloist daemon's device, read from its data folder the first time.
+    async fn soloist(&mut self) -> Option<String> {
+        if self.soloist_device.is_none() {
+            self.soloist_device = tokio::task::spawn_blocking(soloist::device_id)
+                .await
+                .ok()
+                .flatten();
+        }
+        self.soloist_device.clone()
+    }
+
+    fn is_soloist(&self, device: &str) -> bool {
+        self.soloist_device.as_deref() == Some(device)
+    }
+
     fn emit_roster(&mut self, cluster: Cluster) {
-        let mut roster = self.roster(&cluster);
-        self.soloist_ready = roster.local.is_some();
-        self.playback.player = cluster.player_state.filter(|_| roster.elsewhere.is_some());
+        let roster = self.roster(&cluster);
         if cluster.active_device_id != self.session.device_id() {
             self.playback.queue = roster
                 .elsewhere
                 .as_ref()
-                .filter(|_| self.playback.player.is_some())
+                .filter(|_| cluster.player_state.is_some())
                 .map(|remote| TransferQueue {
                     snapshot: remote.state.clone(),
                     received: Instant::now(),
                 });
         }
-        if self.mode == Mode::Observe {
-            self.keep_paused_soloist(&mut roster, &cluster.active_device_id);
-        }
-        self.playback.device = cluster.active_device_id;
+        self.playback.cluster = cluster;
         self.out.send(Event::Roster(roster)).ok();
-    }
-
-    /// Spotify can clear its active device during a pause. Keep the last paused queue visible.
-    fn keep_paused_soloist(&mut self, roster: &mut Roster, active: &str) {
-        let local = self.soloist_device.as_deref();
-        if !active.is_empty() && local != Some(active) {
-            self.paused_soloist = None;
-            if matches!(self.local_control, Some((_, Command::Play))) {
-                self.local_control = None;
-            }
-        } else if let Some(remote) = roster.elsewhere.as_ref()
-            && remote.state.track.is_some()
-        {
-            self.paused_soloist = (!remote.state.playing).then(|| remote.clone());
-        } else if self.paused_soloist.is_some() {
-            roster.elsewhere.clone_from(&self.paused_soloist);
-        }
     }
 
     /// Jumps to an occurrence in the current device's queue with one player command.
     async fn jump(&mut self, device: &str, track: &QueuedTrack, forward: bool) {
         let Some(player) = self
             .playback
-            .player
+            .cluster
+            .player_state
             .as_ref()
-            .filter(|_| self.playback.device == device)
+            .filter(|_| self.playback.device() == device)
         else {
             return;
         };
-        let soloist = self.soloist_device.as_deref() == Some(device);
-        let Some((_, target)) =
-            queue_target(player, Occurrence::from_queue(track), forward, soloist)
-        else {
+        let Some((_, target)) = queue_target(player, Occurrence::from_queue(track), forward) else {
             return;
         };
         let connection = self.session.connection_id();
@@ -998,7 +966,7 @@ impl Worker {
                 .api()
                 .connect_device(self.session.device_id(), device, &connection);
         let result = if forward {
-            device.skip_to(target).await
+            device.skip_to(target, true).await
         } else if target.is_queued() {
             return;
         } else {
@@ -1044,7 +1012,6 @@ impl Worker {
 
     fn roster(&self, cluster: &Cluster) -> Roster {
         let mine = self.session.device_id();
-        let is_soloist = |id: &str| self.soloist_device.as_deref() == Some(id);
         let known = |id: &str, info: &DeviceInfo| Device {
             id: id.to_owned(),
             name: info.name.clone(),
@@ -1057,7 +1024,7 @@ impl Worker {
             .iter()
             .filter(|(id, info)| {
                 id.as_str() != mine
-                    && !is_soloist(id)
+                    && !self.is_soloist(id)
                     && info.can_play
                     && !info.capabilities.as_ref().is_some_and(|caps| caps.hidden)
             })
@@ -1065,19 +1032,14 @@ impl Worker {
             .collect::<Vec<_>>();
         devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
 
-        let local = self.soloist_device.as_deref().and_then(|id| {
-            cluster
-                .device
-                .get(id)
-                .filter(|info| info.can_play)
-                .map(|info| known(id, info))
-        });
+        // Soloist plays what this app hands it, so its playback is this app's own, except in a Jam,
+        // whose queue is everyone's and only Spotify knows
         let active = cluster.active_device_id.as_str();
-        let soloist = is_soloist(active);
+        let ours = self.is_soloist(active);
         let elsewhere = cluster
             .device
             .get(&cluster.active_device_id)
-            .filter(|_| active != mine)
+            .filter(|_| active != mine && (!ours || self.session.in_jam()))
             .map(|info| {
                 let empty = PlayerState::default();
                 let state = cluster.player_state.as_ref().unwrap_or(&empty);
@@ -1085,11 +1047,9 @@ impl Worker {
                 let millis = |value: i64| Duration::from_millis(value.max(0) as u64);
                 Elsewhere {
                     device: known(&cluster.active_device_id, info),
+                    ours,
                     state: Arc::new(Snapshot {
-                        track: state
-                            .track
-                            .as_ref()
-                            .and_then(|track| listed_track(track, soloist)),
+                        track: state.track.as_ref().and_then(listed_track),
                         playing: state.is_playing && !state.is_paused,
                         position: millis(state.position_at_timestamp_ms),
                         stamp: Some(
@@ -1109,16 +1069,12 @@ impl Worker {
                             .as_ref()
                             .filter(|index| index.page == 0)
                             .map(|index| index.track as usize),
-                        previous: listed(&state.prev_tracks, state.prev_tracks.len(), soloist),
-                        upcoming: listed(&state.next_tracks, CARRIED, soloist),
+                        previous: listed(&state.prev_tracks, state.prev_tracks.len()),
+                        upcoming: listed(&state.next_tracks, UPCOMING),
                     }),
                 }
             });
-        Roster {
-            devices,
-            elsewhere,
-            local,
-        }
+        Roster { devices, elsewhere }
     }
 
     fn volume(&self, command: &SetVolumeCommand) {
@@ -1231,7 +1187,7 @@ impl Worker {
         let now = self.now.as_ref()?;
         let current = now.track.as_ref()?;
         let (context, standalone) = self.playback_context(now, current);
-        let target = Occurrence::from_wire(target, false);
+        let target = Occurrence::from_wire(target);
         let matches = |track: &QueuedTrack, index| {
             target.matches_id(Some(track.id.as_bytes()))
                 && target
@@ -1315,7 +1271,7 @@ impl Worker {
                 next_tracks: tracks,
             } => {
                 // Keep the entire edited queue, including entries beyond the published window.
-                let mut upcoming = listed(&tracks, tracks.len(), false);
+                let mut upcoming = listed(&tracks, tracks.len());
                 if let Some(now) = self.now.as_deref().filter(|now| shared(now).is_none())
                     && let Some(current) = &now.track
                 {
@@ -1476,6 +1432,47 @@ async fn move_playback(session: &Session, from: &str, to: &str) -> anyhow::Resul
         .map_err(sign_in_error)
 }
 
+/// Sends a queue or playback command to the paired Soloist device.
+pub(crate) async fn write_soloist(
+    session: &Session,
+    device: &str,
+    write: soloist::Write,
+) -> anyhow::Result<()> {
+    let connection = session.connection_id();
+    let remote = session
+        .api()
+        .connect_device(session.device_id(), device, &connection);
+    match write {
+        soloist::Write::Start(start) => {
+            play_from(&remote, &start, session.username(), SOLOIST_LIST).await
+        }
+        soloist::Write::Jump { entry, forward } => {
+            remote.skip_to(&soloist_entry(entry), forward).await
+        }
+        soloist::Write::Queue { previous, next } => {
+            let previous: Vec<_> = previous.into_iter().map(soloist_entry).collect();
+            let next: Vec<_> = next.into_iter().map(soloist_entry).collect();
+            remote.set_queue(&previous, &next).await
+        }
+    }
+    .map_err(sign_in_error)
+}
+
+/// Keeps Soloist's occurrence UID and manual-queue provenance in a Connect command.
+fn soloist_entry(entry: soloist::Queued) -> ProvidedTrack {
+    let by_hand = entry.by_hand();
+    let mut track = ProvidedTrack {
+        uri: entry.uri,
+        uid: entry.uid.unwrap_or_default(),
+        provider: if by_hand { "queue" } else { "context" }.into(),
+        ..Default::default()
+    };
+    if by_hand {
+        track.metadata.insert("is_queued".into(), "true".into());
+    }
+    track
+}
+
 /// Sends a control to the remote device without changing the local queue.
 async fn control(session: &Session, device: &str, command: Command) {
     let connection = session.connection_id();
@@ -1495,7 +1492,7 @@ async fn control(session: &Session, device: &str, command: Command) {
                 .await
         }
         Command::Enqueue { id, .. } => remote.enqueue(&track_uri(&id)).await,
-        Command::Start(start) => play_from(&remote, &start, session.username()).await,
+        Command::Start(start) => play_from(&remote, &start, session.username(), "").await,
         Command::Volume(level) => remote.volume(volume_word(level)).await,
         _ => return,
     };
@@ -1585,14 +1582,28 @@ fn device_info(session: &Session, name: &str, observer: bool) -> DeviceInfo {
     info
 }
 
-/// Starts playback on another device from Sonora’s selected context.
+/// Starts playback on another device from Sonora’s selected context. A queue in Sonora's own
+/// order goes as a list of songs under the context uri `list`.
 async fn play_from(
     device: &ConnectDevice<'_>,
     start: &Start,
     username: &str,
+    list: &str,
 ) -> anyhow::Result<()> {
+    let preserve = start.preserve_queue;
     let start = &start.state;
     let track = start.track.as_ref().map(|track| track_uri(&track.id));
+    // a queue in the app's own order goes along as the context's songs, so the device plays and
+    // shows that order rather than reading the collection's
+    let tracks: Vec<String> = match preserve && !start.upcoming.is_empty() {
+        true => start
+            .track
+            .iter()
+            .chain(&start.upcoming)
+            .map(|track| track_uri(&track.id))
+            .collect(),
+        false => Vec::new(),
+    };
     let Some(context) = start
         .context
         .as_ref()
@@ -1601,19 +1612,29 @@ async fn play_from(
     else {
         anyhow::bail!("Spotify play command has no context or track");
     };
+    // a named collection is read by Spotify in its own order, so a list of songs goes alone
+    let (context, url) = match tracks.is_empty() {
+        true => (context.clone(), format!("context://{context}")),
+        false => (list.to_owned(), String::new()),
+    };
     device
         .play(Play {
             context_uri: &context,
-            context_url: &format!("context://{context}"),
+            context_url: &url,
             target: track
                 .as_deref()
                 .zip(start.track.as_ref().map(|track| track.uid.as_str())),
             position: start.position,
             paused: !start.playing,
-            shuffle: start.shuffle,
+            // a list of songs is already in the app's order, which the device must not shuffle
+            shuffle: match tracks.is_empty() {
+                true => start.shuffle,
+                false => Some(false),
+            },
             repeat_context: start.repeat.map(|repeat| repeat == Repeat::All),
             repeat_track: start.repeat.map(|repeat| repeat == Repeat::One),
             origin: ("sonora", SEMVER),
+            tracks: &tracks,
         })
         .await
 }
@@ -1654,6 +1675,7 @@ async fn play_history(
             repeat_context: options.map(|options| options.repeating_context),
             repeat_track: options.map(|options| options.repeating_track),
             origin: ("sonora", SEMVER),
+            tracks: &[],
         })
         .await
 }
@@ -1679,7 +1701,7 @@ fn shared(now: &Snapshot) -> Option<&Collection> {
 }
 
 /// Builds the Spotify URI for a playback context.
-fn collection_uri(collection: &Collection, username: &str) -> String {
+pub(crate) fn collection_uri(collection: &Collection, username: &str) -> String {
     match collection {
         Collection::Album(id) => format!("spotify:album:{id}"),
         Collection::Playlist(id) => format!("spotify:playlist:{id}"),
@@ -1718,9 +1740,9 @@ struct Occurrence<'a> {
 }
 
 impl<'a> Occurrence<'a> {
-    fn from_wire(track: &'a ProvidedTrack, soloist: bool) -> Self {
+    fn from_wire(track: &'a ProvidedTrack) -> Self {
         Self {
-            id: reported_track_id(track, soloist).map(CatalogueId::Borrowed),
+            id: track.track_id().map(CatalogueId::Borrowed),
             uid: Some(&track.uid),
         }
     }
@@ -1795,14 +1817,13 @@ fn queue_target<'a>(
     state: &'a PlayerState,
     target: Occurrence<'_>,
     forward: bool,
-    soloist: bool,
 ) -> Option<(usize, &'a ProvidedTrack)> {
     let entries = if forward {
         &state.next_tracks
     } else {
         &state.prev_tracks
     };
-    let occurrence = |track| Occurrence::from_wire(track, soloist);
+    let occurrence = Occurrence::from_wire;
     if target
         .resolve(state.track.iter().map(occurrence), None, true)
         .is_some()
@@ -1900,28 +1921,20 @@ fn track_id(uri: &str) -> Option<String> {
     uri_id(uri).map(str::to_owned)
 }
 
-/// Reads queue entries with contributor attribution when available.
-fn listed(tracks: &[ProvidedTrack], limit: usize, soloist: bool) -> Vec<QueuedTrack> {
+/// Reads the queue entries Spotify shows, with contributor attribution when available.
+fn listed(tracks: &[ProvidedTrack], limit: usize) -> Vec<QueuedTrack> {
     tracks
         .iter()
-        .filter_map(|track| listed_track(track, soloist))
+        .filter(|track| !track.is_hidden())
+        .filter_map(listed_track)
         .take(limit)
         .collect()
 }
 
-// Soloist queue entries can carry the URI of the original play command as requested_uri.
-fn reported_track_id(track: &ProvidedTrack, soloist: bool) -> Option<&str> {
-    if soloist {
-        uri_id(&track.uri)
-    } else {
-        track.track_id()
-    }
-}
-
 /// Retains occurrence provenance alongside the catalogue ID used for display.
-fn listed_track(track: &ProvidedTrack, soloist: bool) -> Option<QueuedTrack> {
+fn listed_track(track: &ProvidedTrack) -> Option<QueuedTrack> {
     Some(QueuedTrack {
-        id: reported_track_id(track, soloist)?.to_owned(),
+        id: track.track_id()?.to_owned(),
         uid: track.uid.clone(),
         queued: track.is_queued(),
         suggested: track.provider == "autoplay",
@@ -1966,7 +1979,8 @@ fn asked_mode(play: &PlayCommand) -> Option<bool> {
 }
 
 /// Extracts album, playlist, or saved-track contexts.
-fn collection(uri: &str) -> Option<Collection> {
+/// The album, playlist or saved songs a Spotify context uri names.
+pub(crate) fn collection(uri: &str) -> Option<Collection> {
     let mut parts = uri.strip_prefix("spotify:")?.split(':');
     let kind = parts.next()?;
     let id = parts.next()?;
@@ -2055,7 +2069,7 @@ fn started_by_transfer(state: TransferState, now: i64, remote: Option<&Snapshot>
         // The transfer owns the explicit queue. Only the context order comes from the report.
         snapshot.upcoming = queued
             .chain(snapshot.upcoming.into_iter().filter(|track| !track.queued))
-            .take(CARRIED)
+            .take(UPCOMING)
             .collect();
         snapshot
     } else {
@@ -2088,7 +2102,7 @@ fn started_by_transfer(state: TransferState, now: i64, remote: Option<&Snapshot>
             previous,
             upcoming: queued
                 .chain(following(&rows, place))
-                .take(CARRIED)
+                .take(UPCOMING)
                 .collect(),
             playing: true,
             ..Default::default()
@@ -2163,7 +2177,7 @@ fn started_by_play(play: &PlayCommand, rows: &ResolvedSequence) -> Option<Start>
     if context.is_none() && track.is_none() {
         return None;
     }
-    let upcoming = following(rows, index).take(CARRIED).collect();
+    let upcoming = following(rows, index).take(UPCOMING).collect();
     let overrides = play.options.player_options_override.as_ref();
     Some(Start {
         state: Arc::new(Snapshot {

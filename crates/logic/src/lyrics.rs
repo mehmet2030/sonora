@@ -1,7 +1,9 @@
 //! Asking every lyrics source at once and putting what comes back in order.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use lyrics::romanize::{Romanizer, Scripts};
 use music::{LyricsHit, LyricsProvider, LyricsQuery};
 use tokio::task::JoinSet;
 
@@ -17,16 +19,52 @@ pub fn rank_in(priority: &[String], source: &str) -> usize {
         .unwrap_or(priority.len())
 }
 
-/// Ranks `hits` for `query` by the listener's source order and puts each sheet in the shape it
-/// is shown in.
+/// Ranks and shapes matching sheets, with romanization in every supported script.
 pub fn ordered(
     query: &LyricsQuery,
     hits: Vec<LyricsHit>,
     priority: &[String],
     worded_first: bool,
 ) -> Vec<LyricsHit> {
+    ordered_with_romanizer(
+        query,
+        hits,
+        priority,
+        worded_first,
+        &mut Romanizer::new(Scripts::ALL),
+    )
+}
+
+/// Ranks matching sheets by source priority, then shapes and romanizes the sheets that survive.
+pub fn ordered_with_romanizer(
+    query: &LyricsQuery,
+    hits: Vec<LyricsHit>,
+    priority: &[String],
+    worded_first: bool,
+    romanizer: &mut Romanizer,
+) -> Vec<LyricsHit> {
     let mut ranked = lyrics::rank_with_priority(query, hits, priority, worded_first);
     lyrics::reshape(&mut ranked);
+    romanizer.hits(&mut ranked);
+    ranked
+}
+
+/// Ranks matching sheets by source priority and shows every one unsynced, for a song a radio
+/// station plays, where nothing tells how far into the song the stream is. Sheets that read the
+/// same once their timing is gone are kept once.
+pub fn unsynced(
+    query: &LyricsQuery,
+    hits: Vec<LyricsHit>,
+    priority: &[String],
+    romanizer: &mut Romanizer,
+) -> Vec<LyricsHit> {
+    let mut ranked = lyrics::rank_with_priority(query, hits, priority, false);
+    for hit in &mut ranked {
+        hit.lyrics = lyrics::unsynced(&hit.lyrics);
+    }
+    let mut seen = HashSet::new();
+    ranked.retain(|hit| seen.insert(hit.lyrics.text()));
+    romanizer.hits(&mut ranked);
     ranked
 }
 
@@ -96,4 +134,52 @@ pub async fn gather(
         }
     }
     Ok(answered)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use lyrics::romanize::{Romanizer, Scripts};
+    use music::{Lyrics, LyricsHit, LyricsLine, LyricsQuery};
+
+    use super::unsynced;
+
+    fn hit(source: &'static str, lyrics: Lyrics) -> LyricsHit {
+        LyricsHit {
+            source,
+            lyrics,
+            title: "Song".to_owned(),
+            artist: "Artist".to_owned(),
+            ..Default::default()
+        }
+    }
+
+    fn line(at: u64, text: &str) -> LyricsLine {
+        LyricsLine {
+            start: Duration::from_secs(at),
+            text: text.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_station_song_shows_every_sheet_unsynced_and_each_once() {
+        let query = LyricsQuery {
+            title: "Song".to_owned(),
+            artist: "Artist".to_owned(),
+            ..Default::default()
+        };
+        let synced = Lyrics::Synced {
+            lines: vec![line(1, "first"), line(4, "second")].into(),
+        };
+        let hits = vec![
+            hit("plain", lyrics::plain("first\nsecond")),
+            hit("synced", synced),
+        ];
+        let shown = unsynced(&query, hits, &[], &mut Romanizer::new(Scripts::NONE));
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].source, "synced");
+        assert_eq!(shown[0].lyrics, lyrics::plain("first\nsecond"));
+    }
 }

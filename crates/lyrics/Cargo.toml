@@ -9,7 +9,9 @@ anyhow.workspace = true
 deunicode.workspace = true
 kakasi.workspace = true
 music.workspace = true
+pinyin.workspace = true
 roxmltree.workspace = true
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true
