@@ -4787,11 +4787,11 @@ mod tests {
     }
 
     #[test]
-    fn lyrics_translation_defaults_off() {
-        // Translation sends lyrics to the chosen provider, so it stays off
-        // until the listener turns it on in Settings.
+    fn lyrics_translation_defaults_on() {
+        // The final pack ships with translation on; the listener can turn it
+        // off in Settings.
         let values: Values = serde_json::from_str("{}").unwrap();
-        assert!(!values.lyrics.translation_enabled);
+        assert!(values.lyrics.translation_enabled);
     }
 
     #[test]
