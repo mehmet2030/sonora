@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Lyrics can be translated into the language chosen in Settings → Lyrics, showing the translation under each line. Translation is off until it is turned on there.
 - Lyrics follow the seek bar while you drag it.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.

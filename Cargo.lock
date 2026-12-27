@@ -7672,6 +7672,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rooms",
  "rusqlite",
+ "rustls",
  "scrobble",
  "serde",
  "serde_json",

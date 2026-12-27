@@ -38,8 +38,8 @@ use super::verse::{
     karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed,
     lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, own_sung_end, pace_limit,
     plain_lyrics, primary_karaoke_visible, progress_between, ramp, reads_right_to_left,
-    secondary_lyrics_lane, stepped, stepped_size, sung_line, under_lyrics_lane, verse_gap,
-    verse_sizes, wordless,
+    secondary_lyrics_lane, selected_translation, stepped, stepped_size, sung_line,
+    translation_lyrics_lane, under_lyrics_lane, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
@@ -171,7 +171,7 @@ pub(super) struct Sung {
 
 /// How one verse is drawn outside the sheet, for a still picture of the lyrics such as the
 /// settings preview. The sizes are the sheet's own, before an active verse grows.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct VerseLook {
     pub(crate) active: bool,
     /// The verse's text size and that of the text under it.
@@ -179,6 +179,8 @@ pub(crate) struct VerseLook {
     pub(crate) lane: Pixels,
     pub(crate) karaoke: bool,
     pub(crate) reading: Reading,
+    /// The verse's translation, shown under the line when it has one.
+    pub(crate) translation: Option<String>,
     /// How far out of focus the verse sits, from 0 for sharp to 1 at the sheet's edge.
     pub(crate) haze: f32,
 }
@@ -209,6 +211,7 @@ struct SheetLayout {
     verse: Pixels,
     lane: Pixels,
     reading: Reading,
+    translation: bool,
     rem: Pixels,
     scale: f32,
     font: u64,
@@ -258,10 +261,14 @@ pub(crate) struct LyricsSheet {
     /// passing, from 0 to 1.
     clear: Sprung,
     /// The width, text size and font the verses were last wrapped at.
-    wrapped_at: Option<(Pixels, Pixels, Font, Reading)>,
+    wrapped_at: Option<(Pixels, Pixels, Font, Reading, bool)>,
     lyrics_wraps: HashMap<usize, Wrapped>,
     /// The rows of the text under each line that has one, measured once it is drawn.
     under_wraps: HashMap<usize, Option<Wrapped>>,
+    /// Wrapped rows of each line's translation, kept with the text they were wrapped
+    /// from, since a translation can land after the sheet is up and must never read another
+    /// text's rows.
+    translation_wraps: HashMap<usize, (String, Wrapped)>,
     /// The fastest the karaoke fill may run through the shown lyrics and through the texts under
     /// them, kept with the revision of the sheet and the reading it was worked out for.
     pace: Option<((u64, Reading), (f32, f32))>,
@@ -453,6 +460,7 @@ impl LyricsSheet {
             wrapped_at: None,
             lyrics_wraps: HashMap::new(),
             under_wraps: HashMap::new(),
+            translation_wraps: HashMap::new(),
             pace: None,
             lane_rooms: HashMap::new(),
             seen: px(0.),
@@ -676,6 +684,7 @@ impl LyricsSheet {
     fn forget_measurements(&mut self) {
         self.lyrics_wraps.clear();
         self.under_wraps.clear();
+        self.translation_wraps.clear();
         self.verse_rows.clear();
         self.lane_rooms.clear();
         self.sheet_layout = None;
@@ -818,6 +827,8 @@ impl LyricsSheet {
         let state = lyrics.state().clone();
         let shown = lyrics.current().is_some();
         let reading = self.settings.read(cx).lyrics_reading();
+        let show_translation = self.settings.read(cx).lyrics_translation_enabled();
+        let held_translation = lyrics.current_translation().cloned();
         let mirrored = lyrics
             .current()
             .is_some_and(|hit| reads_right_to_left(&hit.lyrics, reading));
@@ -988,14 +999,16 @@ impl LyricsSheet {
         // Both voices and wrapped phrases share the same inset from either panel edge.
         let wrap_width = (row_width - verse_pad * 2.).max(Pixels::ZERO);
         let wrap_font = window.text_style().font();
-        let rewrapped = self
-            .wrapped_at
-            .as_ref()
-            .is_none_or(|(width, size, font, read)| {
-                (*width, *size, *read) != (wrap_width, wrap_size, reading) || *font != wrap_font
-            });
+        let rewrapped =
+            self.wrapped_at
+                .as_ref()
+                .is_none_or(|(width, size, font, read, translated)| {
+                    (*width, *size, *read, *translated)
+                        != (wrap_width, wrap_size, reading, show_translation)
+                        || *font != wrap_font
+                });
         if rewrapped {
-            self.wrapped_at = Some((wrap_width, wrap_size, wrap_font, reading));
+            self.wrapped_at = Some((wrap_width, wrap_size, wrap_font, reading, show_translation));
             self.forget_measurements();
             self.reflowed = true;
             // The hold keeps the followed line where it stood while the rows take their new
@@ -1012,6 +1025,7 @@ impl LyricsSheet {
             verse,
             lane: lane_size,
             reading,
+            translation: show_translation,
             rem: window.rem_size(),
             scale: window.scale_factor(),
             font: font_key(self.settings.read(cx).font()),
@@ -1237,6 +1251,34 @@ impl LyricsSheet {
                             slot.insert(wrapped);
                         }
                     }
+                    // A translation wraps here too, for the same reason a lane does:
+                    // gpui wraps by assuming each glyph sits right of the one before it.
+                    let translation_text = show_translation
+                        .then(|| {
+                            held_translation
+                                .as_ref()
+                                .and_then(|translation| translation.line(index))
+                        })
+                        .flatten()
+                        .filter(|text| has_right_to_left(text));
+                    if let Some(text) = translation_text {
+                        let fresh = self
+                            .translation_wraps
+                            .get(&index)
+                            .is_some_and(|(from, _)| from.as_str() == text);
+                        if !fresh {
+                            let parts = lyrics_parts(text, None);
+                            match lyrics_wrap_rows(&parts, lane_size, wrap_width, window) {
+                                Some(wrapped) => {
+                                    self.translation_wraps
+                                        .insert(index, (text.to_owned(), wrapped));
+                                }
+                                None => {
+                                    self.translation_wraps.remove(&index);
+                                }
+                            }
+                        }
+                    }
                     // A settled row far off screen is only a spacer of the height it had last frame,
                     // which is the height it would have now.
                     let settled =
@@ -1361,6 +1403,7 @@ impl LyricsSheet {
                         wrap_width,
                         verse_pad,
                         reading,
+                        translation: show_translation,
                     };
                     // A settled row that stood still last frame replays what it drew then, at
                     // the height it was laid out at.
@@ -1414,8 +1457,20 @@ impl LyricsSheet {
             (None, LyricsState::Ready) => {
                 match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
                     Some(music::Lyrics::Plain { text, romanized }) => {
-                        let plain =
-                            plain_lyrics(text, romanized.as_ref(), wrap_width, &sung, window);
+                        let translated = held_translation
+                            .as_ref()
+                            .filter(|translation| translation.any())
+                            .map(|translation| translation.plain_text());
+                        let translated =
+                            selected_translation(translated.as_deref(), show_translation);
+                        let plain = plain_lyrics(
+                            text,
+                            romanized.as_ref(),
+                            translated,
+                            wrap_width,
+                            &sung,
+                            window,
+                        );
                         Placed::alone(plain.px(verse_pad).into_any_element(), window)
                     }
                     _ => Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window),
@@ -1813,6 +1868,7 @@ impl LyricsSheet {
             wrap_width,
             verse_pad,
             reading,
+            translation: show_translation,
             ..
         } = *look;
         let lines = match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
@@ -1905,8 +1961,24 @@ impl LyricsSheet {
                 &sung,
             )
         });
-        // the text under a line and its backing vocals are read after it
+        let translated = selected_translation(
+            self.lyrics
+                .read(cx)
+                .current_translation()
+                .and_then(|translation| translation.line(index)),
+            show_translation,
+        );
+        // The rows the sheet measured for a right-to-left translation, taken only while they
+        // were measured from the text on show, since a translation can land after the sheet
+        // is up and must never read another text's rows.
+        let translation_rows = self
+            .translation_wraps
+            .get(&index)
+            .filter(|(from, _)| Some(from.as_str()) == translated.as_deref())
+            .map(|(_, wrapped)| wrapped.text.as_slice());
+        // the text under a line, its translation and its backing vocals are read after it
         let lanes_spoken = (stacked.under.into_iter().map(|under| under.text))
+            .chain(translated.iter().map(String::as_str))
             .chain((line.secondary.iter()).map(|lane| reading.lane(lane).main.text))
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
@@ -1931,6 +2003,14 @@ impl LyricsSheet {
             })
             .child(primary)
             .children(under)
+            .when_some(translated, |this, text| {
+                this.child(translation_lyrics_lane(
+                    text,
+                    translation_rows,
+                    lane_size,
+                    &theme,
+                ))
+            })
             .children(lanes)
             .when(touch.depth > 0., |this| {
                 this.layer_scale(1. - (1. - PRESSED) * touch.depth)

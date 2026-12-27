@@ -280,3 +280,13 @@ toast-sample-save-failed-detail = سرور پاسخ داد: 503 Service Unavaila
 toast-sample-lasting = این یکی تا وقتی خودتان ببندید می‌ماند
 toast-sample-burst = اعلان شماره { $name }
 toast-scrobble-key-refused = { $name } کلید API شما را رد کرد
+
+toast-translation-failed-gemini = ترجمهٔ متن ترانه با Gemini ناموفق بود. کلید را در تنظیمات بررسی کنید.
+toast-translation-failed-openai = ترجمهٔ متن ترانه با OpenAI ناموفق بود. کلید را در تنظیمات بررسی کنید.
+toast-translation-failed-openai-compatible = ترجمهٔ متن ترانه با سرویس سازگار با OpenAI ناموفق بود. کلید و نشانی سرور را در تنظیمات بررسی کنید.
+toast-translation-failed-model = ترجمهٔ متن ترانه ناموفق بود. مدل در دسترس نیست.
+toast-translation-failed-network = ترجمهٔ متن ترانه ناموفق بود. اتصال اینترنت خود را بررسی کنید.
+toast-translation-base-url-invalid = نشانی سرور باید https باشد، یا http فقط روی همین کامپیوتر. چیزی ذخیره نشد.
+toast-translation-server-incomplete = نشانی سرور و مدل هر دو برای این سرویس لازم‌اند.
+toast-translation-server-changed = نشانی سرور عوض شد. کلید ذخیره‌شده حالا به سرور تازه فرستاده می‌شود.
+toast-translation-key-save-failed = کلید API ذخیره نشد.
