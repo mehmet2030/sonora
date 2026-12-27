@@ -18,6 +18,8 @@ queue-return-playing = بازگشت به آهنگ در حال پخش
 # player bar
 player-nothing-playing = چیزی در حال پخش نیست
 player-shuffle = پخش تصادفی
+player-shuffle-on = پخش تصادفی روشن است
+player-shuffle-smart = پخش تصادفی هوشمند
 player-repeat = تکرار
 player-repeat-all = تکرار همه
 player-repeat-one = تکرار یک آهنگ

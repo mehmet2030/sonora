@@ -122,6 +122,7 @@ smart-playlists = لیست‌های پخش هوشمند
 smart-favorites = آهنگ‌های دلخواه
 smart-most-played = بیشترین پخش‌شده
 smart-recently-added = اخیراً اضافه‌شده
+smart-offline-available = در دسترس آفلاین
 
 # playlist editor
 playlist-name-placeholder = نام لیست پخش
@@ -187,7 +188,7 @@ confirm-delete-track-files = { $count ->
    *[other] { $count } فایل برای همیشه از روی دیسک حذف می‌شوند. این کار قابل بازگشت نیست.
     }
 confirm-uninstall-widevine-title = حذف ماژول Widevine؟
-confirm-uninstall-widevine = Sonora نسخه‌ای را که از Google دانلود کرده بود حذف می‌کند. آهنگ‌های Apple Music تا زمانی که دوباره دانلود شود پخش نمی‌شوند.
+confirm-uninstall-widevine = Sonora نسخه‌ای را که از Google دانلود کرده بود حذف می‌کند. { -protected-tracks } تا زمانی که دوباره دانلود شود پخش نمی‌شوند.
 confirm-remove-soloist-title = Soloist حذف شود؟
 confirm-remove-soloist = Sonora برنامهٔ Soloist، کلید API و ورود آن را حذف می‌کند. Spotify به پخش‌کنندهٔ داخلی برمی‌گردد.
 confirm-remove-downloads-title = همه دانلودها حذف شوند؟

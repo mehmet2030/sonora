@@ -241,6 +241,18 @@ jobs:
           policy: ${{ steps.signing.outputs.policy }}
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
 
+      # The portable executable also ships zipped, for trying the build
+      # without installing it.
+      - name: zip the portable executable
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          Compress-Archive -Force `
+            -Path "dist/sonora-$env:VERSION-$env:TARGET.exe" `
+            -DestinationPath "dist/sonora-$env:VERSION-$env:TARGET.zip"
+
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
@@ -280,7 +292,7 @@ jobs:
             -f tag_name="$TAG" --jq .body > notes.md
           printf '\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY" >> notes.md
 
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: dist/*
           body_path: notes.md

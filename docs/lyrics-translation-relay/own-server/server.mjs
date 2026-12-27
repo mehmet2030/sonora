@@ -11,32 +11,76 @@
 // file. The relay key is a password of your own choosing that keeps strangers
 // from spending your Gemini quota: Sonora sends it as the API key, and the
 // server checks it matches before calling Gemini. Set RELAY_KEY to the same
-// string you save as the API key in Sonora; leave it unset only on a server
-// nobody else can reach.
+// string you save as the API key in Sonora. Both keys are required: without
+// RELAY_KEY the relay refuses to start, so it can never run open. It listens
+// on localhost only; put a reverse proxy with HTTPS in front of it.
 
 import http from "node:http";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const MODEL = "gemini-3.5-flash-lite";
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const RELAY_KEY = process.env.RELAY_KEY;
 
-if (!GEMINI_API_KEY) {
-  console.error("Set GEMINI_API_KEY first.");
+// Gemini's finish reason in the OpenAI shape Sonora reads: a cut-short answer
+// must reach the app as "length" so it is refused instead of cached, and a
+// blocked one as "content_filter".
+export function finishReason(data) {
+  if (data?.promptFeedback?.blockReason) return "content_filter";
+  const reason = data?.candidates?.[0]?.finishReason;
+  if (reason === "MAX_TOKENS") return "length";
+  if (reason === "SAFETY" || reason === "RECITATION" || reason === "BLOCKLIST" || reason === "PROHIBITED_CONTENT") {
+    return "content_filter";
+  }
+  return "stop";
+}
+
+
+// Whether the asked-for key is the relay key, compared in time that does
+// not depend on how much of it matches, so a stranger cannot learn the key
+// a character at a time from how long the refusal takes. Both sides are
+// hashed first, so the comparison always runs over the same length.
+export function keyMatches(asked, expected) {
+  const digest = (value) => createHash("sha256").update(value ?? "").digest();
+  return timingSafeEqual(digest(asked), digest(`Bearer ${expected}`));
+}
+
+const runDirectly =
+  process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (runDirectly && (!GEMINI_API_KEY || !RELAY_KEY)) {
+  console.error("Set GEMINI_API_KEY and RELAY_KEY first.");
   process.exit(1);
 }
 
-const server = http.createServer(async (request, response) => {
+const server = http.createServer((request, response) => {
+  handle(request, response).catch(() => {
+    // A failed Gemini call answers 502 and the relay stays up for the next
+    // song; nothing about the request is logged.
+    if (!response.headersSent) {
+      response.writeHead(502, { "Content-Type": "application/json" });
+    }
+    response.end(JSON.stringify({ error: "relay failed" }));
+  });
+});
+
+async function handle(request, response) {
   if (request.method !== "POST" || !request.url.endsWith("/chat/completions")) {
     response.writeHead(404).end("Not found");
     return;
   }
-  if (RELAY_KEY && request.headers.authorization !== `Bearer ${RELAY_KEY}`) {
+  if (!keyMatches(request.headers.authorization, RELAY_KEY)) {
     response.writeHead(401).end("Unauthorized");
     return;
   }
   const chunks = [];
+  let size = 0;
   for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 256 * 1024) {
+      response.writeHead(413).end("Request too large");
+      return;
+    }
     chunks.push(chunk);
   }
   let body;
@@ -70,7 +114,11 @@ const server = http.createServer(async (request, response) => {
     },
   );
   if (!gemini.ok) {
-    response.writeHead(gemini.status).end("Gemini request failed");
+    console.error(`Gemini answered ${gemini.status}`);
+    const headers = {};
+    const retryAfter = gemini.headers.get("Retry-After");
+    if (retryAfter) headers["Retry-After"] = retryAfter;
+    response.writeHead(gemini.status, headers).end("Gemini request failed");
     return;
   }
   const data = await gemini.json();
@@ -81,11 +129,13 @@ const server = http.createServer(async (request, response) => {
   response.writeHead(200, { "Content-Type": "application/json" });
   response.end(
     JSON.stringify({
-      choices: [{ message: { role: "assistant", content: text } }],
+      choices: [{ message: { role: "assistant", content: text }, finish_reason: finishReason(data) }],
     }),
   );
-});
+}
 
-server.listen(PORT, () => {
-  console.log(`Lyrics relay listening on http://localhost:${PORT}`);
-});
+if (runDirectly) {
+  server.listen(PORT, "127.0.0.1", () => {
+    console.log(`Lyrics relay listening on http://localhost:${PORT}`);
+  });
+}

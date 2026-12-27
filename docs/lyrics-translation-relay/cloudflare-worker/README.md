@@ -32,12 +32,18 @@ yourself; Cloudflare runs it.
    - Model: `gemini-3.5-flash-lite`
    - API key: the relay key you chose in step 2 — then press **Save**.
 
+The model name is fixed on the relay itself, so it cannot be spent on a
+costlier model: whatever model name Sonora sends, the relay always asks
+`gemini-3.5-flash-lite`. Type that name in Sonora so the settings say what
+actually answers; another name is ignored, not an error.
+
 ## Check it works
 
 Play a song whose lyrics are not in your chosen language. The translation
 appears under each line. If it does not, check the Worker's logs with
 `npx wrangler tail` while a song plays: a `401` means the relay key in Sonora
-does not match the secret, and anything else names Gemini's answer.
+does not match the secret. A `Gemini answered …` line names only Gemini's
+status code; the relay never logs lyrics or keys.
 
 ## Costs
 

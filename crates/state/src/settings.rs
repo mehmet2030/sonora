@@ -11,26 +11,35 @@ mod file;
 mod legacy;
 mod themes;
 
+use self::equalizer::ProfilesReload;
 pub use self::equalizer::equalizer_profile_label;
 pub use self::themes::{ThemeFamily, ThemeOffer, ThemeVariant};
 pub(crate) use self::themes::{is_own_link, read_link as read_theme_link};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
+use archive::equalizer::{
+    DeviceRule, PROFILES_DIRECTORY, Profile, ProfileFiles, is_profile_path, load_profiles,
+    settle_rules,
+};
+use archive::files::replace;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::WindowDecorations;
 use gpui::{
     App, Bounds, Context, DisplayId, EventEmitter, Pixels, Size, Subscription, Task, Window,
     WindowBounds, point, px, size,
 };
-use lyrics::LOCAL;
-use music::{AUDIO_EXTENSIONS, Codec, Quality, Transcode, WritingSystem, translate::Provider};
+use logic::lyrics::sources::{
+    LYRICS_SOURCES, RomanizationScripts, lyrics_priority, place_lyrics_provider,
+};
+use logic::queue::gap_target;
+use lyrics::romanize::{Reading, Scripts};
+use music::{AUDIO_EXTENSIONS, Codec, Quality, Transcode, WritingSystem};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -39,13 +48,12 @@ use ui::{
     Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Sorting, Stillness, ThemeKind, ThemeOverrides,
 };
 
-use self::equalizer::{Profile, ProfileFiles};
-use crate::equalizer::DeviceRule;
 use crate::panels::{Item, Panels, StoredPanels};
 use crate::pins::PinSort;
-use crate::queue::{Resume, gap_target};
+use crate::queue::Resume;
+use crate::translate::Provider;
 use crate::updates::{Channel, updates_itself};
-use crate::{Hit, Outcome, Repeat, Sonora, Toasts};
+use crate::{Hit, Outcome, Repeat, Shuffle, Sonora, Toasts};
 
 /// How Sonora is named on the device list of the provider's apps. `Both` is the app's name with
 /// the computer's in brackets, so two machines on one account tell apart.
@@ -190,6 +198,45 @@ impl DiscordName {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|name| name.id() == id)
     }
+
+    /// Whether this name says which track is playing.
+    fn names_track(self) -> bool {
+        match self {
+            Self::Sonora | Self::Provider | Self::Music => false,
+            Self::Title | Self::Artist | Self::AlbumArtist | Self::ArtistTitle => true,
+        }
+    }
+}
+
+/// What Discord's member list shows of the status: the name set by `DiscordName`, the track's
+/// artists or its title. The profile card is the same whichever is picked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordDisplay {
+    #[default]
+    Name,
+    Artist,
+    Title,
+}
+
+impl DiscordDisplay {
+    pub const ALL: [Self; 3] = [Self::Name, Self::Artist, Self::Title];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Artist => "artist",
+            Self::Title => "title",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Name => "settings-discord-name",
+            Self::Artist => "settings-discord-name-artist",
+            Self::Title => "settings-discord-name-title",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,60 +288,6 @@ pub enum SideTab {
     Members,
     /// The listeners' comments on the song playing, on a provider that keeps them.
     Comments,
-}
-
-/// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
-/// A partial table in `settings.toml` keeps the defaults for the scripts it leaves out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RomanizationScripts {
-    japanese: bool,
-    chinese: bool,
-    korean: bool,
-    cyrillic: bool,
-    greek: bool,
-    arabic: bool,
-    other: bool,
-}
-
-impl RomanizationScripts {
-    pub fn contains(self, writing_system: WritingSystem) -> bool {
-        match writing_system {
-            WritingSystem::Japanese => self.japanese,
-            WritingSystem::Chinese => self.chinese,
-            WritingSystem::Korean => self.korean,
-            WritingSystem::Cyrillic => self.cyrillic,
-            WritingSystem::Greek => self.greek,
-            WritingSystem::Arabic => self.arabic,
-            WritingSystem::Other => self.other,
-        }
-    }
-
-    fn set(&mut self, writing_system: WritingSystem, enabled: bool) {
-        match writing_system {
-            WritingSystem::Japanese => self.japanese = enabled,
-            WritingSystem::Chinese => self.chinese = enabled,
-            WritingSystem::Korean => self.korean = enabled,
-            WritingSystem::Cyrillic => self.cyrillic = enabled,
-            WritingSystem::Greek => self.greek = enabled,
-            WritingSystem::Arabic => self.arabic = enabled,
-            WritingSystem::Other => self.other = enabled,
-        }
-    }
-}
-
-impl Default for RomanizationScripts {
-    fn default() -> Self {
-        Self {
-            japanese: true,
-            chinese: true,
-            korean: true,
-            cyrillic: false,
-            greek: false,
-            arabic: false,
-            other: false,
-        }
-    }
 }
 
 /// The views of the fullscreen player the visualizer is drawn in. Only the cover has it by
@@ -435,22 +428,6 @@ const DEFAULT_LYRICS_SCALE: f32 = 1.;
 const DEFAULT_STARTUP: &str = "home";
 /// "Whatever the platform uses".
 pub const SYSTEM_FONT: &str = "auto";
-/// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
-/// install prefers them.
-pub const LYRICS_SOURCES: [&str; 12] = [
-    LOCAL,
-    "Subsonic",
-    "Jellyfin",
-    "Plex",
-    lyrics::UNISON,
-    "Apple Music",
-    "Spotify",
-    "YouTube Music",
-    "LrcLib",
-    "Kugou",
-    "NetEase",
-    "Genius",
-];
 
 /// A pin together with the provider it belongs to. The pin is flattened so the stored JSON
 /// reads as a pin with one extra `slug` key.
@@ -693,15 +670,15 @@ struct Equalizer {
     profile: String,
     /// The bass and treble shelves laid over whichever sound plays, in decibels, read leniently
     /// like the profiles.
-    #[serde(deserialize_with = "equalizer::read_tone")]
+    #[serde(deserialize_with = "archive::equalizer::read_tone")]
     bass: f64,
-    #[serde(deserialize_with = "equalizer::read_tone")]
+    #[serde(deserialize_with = "archive::equalizer::read_tone")]
     treble: f64,
     /// Which sound plays once the sound moves to a device, one rule per device, read leniently
     /// like the profiles.
     #[serde(
-        deserialize_with = "equalizer::read_rules",
-        serialize_with = "equalizer::write_rules"
+        deserialize_with = "archive::equalizer::read_rules",
+        serialize_with = "archive::equalizer::write_rules"
     )]
     rules: Vec<DeviceRule>,
 }
@@ -757,6 +734,8 @@ struct Lyrics {
     /// Whether lyrics without timing scroll on their own over the length of the song.
     scroll_plain: bool,
     romanized: bool,
+    /// Whether the romanization is the main line, over the original text.
+    romanized_first: bool,
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
@@ -800,6 +779,7 @@ struct Sessions {
 struct Discord {
     presence: bool,
     name: DiscordName,
+    display: DiscordDisplay,
     show_paused: bool,
     badge: DiscordBadge,
     without_details: bool,
@@ -964,21 +944,24 @@ impl PageWidth {
 struct FileChanges {
     settings: bool,
     themes: bool,
+    profiles: bool,
 }
 
 impl FileChanges {
     const ALL: Self = Self {
         settings: true,
         themes: true,
+        profiles: true,
     };
 
     fn merge(&mut self, other: Self) {
         self.settings |= other.settings;
         self.themes |= other.themes;
+        self.profiles |= other.profiles;
     }
 
     fn any(self) -> bool {
-        self.settings || self.themes
+        self.settings || self.themes || self.profiles
     }
 }
 
@@ -1154,6 +1137,7 @@ impl Default for Lyrics {
             blur: true,
             scroll_plain: true,
             romanized: true,
+            romanized_first: false,
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
@@ -1190,6 +1174,7 @@ impl Default for Discord {
         Self {
             presence: false,
             name: DiscordName::Sonora,
+            display: DiscordDisplay::Name,
             show_paused: false,
             badge: DiscordBadge::Off,
             without_details: false,
@@ -1220,7 +1205,7 @@ impl Values {
     /// The values as they are used, with whatever a hand edit or an older Sonora left settled
     /// against the stored equalizer `profiles`.
     fn settled(mut self, profiles: &[Profile]) -> Self {
-        self.settle_equalizer(profiles);
+        settle_rules(&mut self.equalizer.rules, profiles);
         self
     }
 }
@@ -1246,7 +1231,10 @@ struct StateValues {
     sidebar_right_open: bool,
     sidebar_right_tab: SideTab,
     fullscreen_tab: Option<SideTab>,
+    /// How the queue shuffles, kept as two switches since an older build reads the first one as
+    /// a plain on or off.
     shuffle: bool,
+    smart_shuffle: bool,
     repeat: Repeat,
     radio: bool,
     /// The provider the last session signed in to, or `None` while nothing was ever chosen or
@@ -1295,6 +1283,7 @@ impl Default for StateValues {
             sidebar_right_tab: SideTab::Queue,
             fullscreen_tab: Some(SideTab::Lyrics),
             shuffle: false,
+            smart_shuffle: false,
             repeat: Repeat::Off,
             radio: true,
             provider: None,
@@ -1489,6 +1478,29 @@ pub struct AppSettings {
     /// Set once a save gives up after its retries, so the failure toast shows once until a
     /// save lands again.
     failing: bool,
+    /// Which translation providers hold a key in the OS keychain, as last read or
+    /// saved. The keys themselves never enter settings.
+    translation_keys_saved: [TranslationKeyState; 3],
+    /// Bumped on every successful key save, so replacing a rejected key with a
+    /// valid one is a change observers can see, not only key presence.
+    translation_key_revision: u64,
+    /// Serializes every keychain read, save, and delete, so a slow startup
+    /// read can never overwrite a key saved while it ran, and two saves land
+    /// in the order they were asked for.
+    translation_key_lock: Arc<futures::lock::Mutex<()>>,
+    /// The startup keychain read, kept so it is not cancelled.
+    translation_key_task: Option<Task<()>>,
+}
+
+/// Whether a translation provider's key is in the OS keychain, as last read.
+/// `Unknown` is its own answer: a keychain that would not answer is not proof
+/// no key is saved, so the delete button stays and a legacy key is never
+/// written over whatever the keychain already holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranslationKeyState {
+    Unknown,
+    Saved,
+    Missing,
 }
 
 /// Emitted after settings reload or the selected custom palette changes.
@@ -1496,6 +1508,12 @@ pub struct AppSettings {
 pub struct Reloaded;
 
 impl EventEmitter<Reloaded> for AppSettings {}
+
+/// Another program changed the equalizer profile that plays, and nothing else that `Reloaded`
+/// stands for.
+pub(crate) struct PlayingProfileChanged;
+
+impl EventEmitter<PlayingProfileChanged> for AppSettings {}
 
 impl AppSettings {
     /// Loads from the standard config and data paths.
@@ -1524,7 +1542,7 @@ impl AppSettings {
             }
         };
         let profiles_path = profiles_path(&path);
-        let (named, profile_files) = equalizer::load_profiles(&profiles_path);
+        let (named, profile_files) = load_profiles(&profiles_path);
         let read = bytes.map(|bytes| {
             let text = String::from_utf8_lossy(&bytes);
             warn_unknown(&path, &text);
@@ -1565,7 +1583,7 @@ impl AppSettings {
                         .parent()
                         .map_or(Ok(()), fs::create_dir_all)
                         .context("cannot create the settings folder")
-                        .and_then(|()| write_settings(&path, file::HEADER.as_bytes()));
+                        .and_then(|()| replace(&path, file::HEADER.as_bytes()));
                     let disk = match created {
                         Ok(()) => Some(file::HEADER.as_bytes().to_vec()),
                         Err(error) => {
@@ -1611,6 +1629,10 @@ impl AppSettings {
             watcher: None,
             reload: None,
             failing: false,
+            translation_keys_saved: [TranslationKeyState::Unknown; 3],
+            translation_key_revision: 0,
+            translation_key_lock: Arc::new(futures::lock::Mutex::new(())),
+            translation_key_task: None,
         }
     }
 
@@ -1716,6 +1738,22 @@ impl AppSettings {
     /// What the Discord status names itself after "listening to".
     pub fn discord_name(&self) -> DiscordName {
         self.values.discord.name
+    }
+
+    /// The name the Discord status goes out with. While details are hidden, a name that says which
+    /// track is playing gives way to Sonora's.
+    pub fn discord_shown_name(&self) -> DiscordName {
+        match self.values.discord.name {
+            name if self.values.discord.without_details && name.names_track() => {
+                DiscordName::Sonora
+            }
+            name => name,
+        }
+    }
+
+    /// What Discord's member list shows of the status.
+    pub fn discord_display(&self) -> DiscordDisplay {
+        self.values.discord.display
     }
 
     /// Whether the Discord status stays up while the track is paused.
@@ -1877,6 +1915,22 @@ impl AppSettings {
         self.values.lyrics.romanized
     }
 
+    pub fn romanized_first(&self) -> bool {
+        self.values.lyrics.romanized_first
+    }
+
+    /// How the listener reads lyrics: the writing systems shown romanized, none while romanization
+    /// is off, and which of the two texts is the main line.
+    pub fn lyrics_reading(&self) -> Reading {
+        Reading {
+            scripts: match self.romanized_lyrics() {
+                true => self.romanization_scripts().scripts(),
+                false => Scripts::NONE,
+            },
+            romanized_first: self.romanized_first(),
+        }
+    }
+
     pub fn panel_lyrics_scale(&self) -> f32 {
         self.values
             .lyrics
@@ -1916,9 +1970,101 @@ impl AppSettings {
         &self.values.lyrics.translation_language
     }
 
-    /// Whether a key is saved for the translation provider. Always false for Google.
+    /// Whether a key is known saved for the translation provider in the OS
+    /// keychain. Always false for Google, and false while the keychain has
+    /// not answered, so no translation is attempted on a guess.
     pub fn translation_key_saved(&self, provider: Provider) -> bool {
-        music::translate::has_translation_key(provider)
+        self.translation_key_state(provider) == TranslationKeyState::Saved
+    }
+
+    /// What the keychain last said about the provider's key.
+    pub fn translation_key_state(&self, provider: Provider) -> TranslationKeyState {
+        match provider {
+            Provider::Google => TranslationKeyState::Missing,
+            Provider::Gemini => self.translation_keys_saved[0],
+            Provider::OpenAI => self.translation_keys_saved[1],
+            Provider::OpenAiCompatible => self.translation_keys_saved[2],
+        }
+    }
+
+    /// How many key saves have landed, so a replacement key re-runs translation.
+    pub fn translation_key_revision(&self) -> u64 {
+        self.translation_key_revision
+    }
+
+    fn set_translation_key_saved(&mut self, provider: Provider, state: TranslationKeyState) {
+        match provider {
+            Provider::Google => {}
+            Provider::Gemini => self.translation_keys_saved[0] = state,
+            Provider::OpenAI => self.translation_keys_saved[1] = state,
+            Provider::OpenAiCompatible => self.translation_keys_saved[2] = state,
+        }
+    }
+
+    /// Reads which translation providers hold a key in the OS keychain, once at
+    /// launch, moving any key an older Sonora kept in its keys file into the
+    /// keychain and removing that file. Only whether a key exists is kept here;
+    /// the key itself is read again when a translation runs.
+    pub fn load_translation_keys(&mut self, cx: &mut Context<Self>) {
+        let lock = self.translation_key_lock.clone();
+        self.translation_key_task = Some(cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
+            for provider in [
+                Provider::Gemini,
+                Provider::OpenAI,
+                Provider::OpenAiCompatible,
+            ] {
+                let Some(url) = provider.keychain_url() else {
+                    continue;
+                };
+                let read = cx.update(|cx| cx.read_credentials(url)).await;
+                let state = match &read {
+                    Ok(Some((_, key))) if key.iter().any(|byte| !byte.is_ascii_whitespace()) => {
+                        // The keychain already holds a key, so a plaintext
+                        // copy left in the old file must not stay on disk.
+                        remove_legacy_translation_key(provider);
+                        TranslationKeyState::Saved
+                    }
+                    Ok(_) => match legacy_translation_key(provider) {
+                        // A key file from before the keychain: move it over,
+                        // then remove it, so the key lives in one place only.
+                        Some(key) => {
+                            let written = cx
+                                .update(|cx| {
+                                    cx.write_credentials(url, provider.name(), key.as_bytes())
+                                })
+                                .await;
+                            match written {
+                                Ok(()) => {
+                                    remove_legacy_translation_key(provider);
+                                    TranslationKeyState::Saved
+                                }
+                                // The keychain would not take it: the old
+                                // file keeps the only copy for the next
+                                // launch, and the state stays unknown.
+                                Err(_) => TranslationKeyState::Unknown,
+                            }
+                        }
+                        None => {
+                            // No usable key for this provider: a corrupt or
+                            // partial old file is cleaned up here, keeping
+                            // any other provider's valid key for its turn.
+                            remove_legacy_translation_key(provider);
+                            TranslationKeyState::Missing
+                        }
+                    },
+                    // The keychain would not answer. That is not proof no
+                    // key is saved: nothing is migrated over whatever it
+                    // holds, and the state stays unknown.
+                    Err(_) => TranslationKeyState::Unknown,
+                };
+                this.update(cx, |this, cx| {
+                    this.set_translation_key_saved(provider, state);
+                    cx.notify();
+                })
+                .ok();
+            }
+        }));
     }
 
     /// The language lyrics are translated into, as a BCP 47 tag: the chosen language,
@@ -1932,12 +2078,13 @@ impl AppSettings {
 
     /// What a translation run needs: the chosen provider, server address, model name,
     /// and target language.
-    pub fn translation_request(&self) -> music::translate::TranslateRequest {
-        music::translate::TranslateRequest {
+    pub fn translation_request(&self) -> crate::translate::TranslateRequest {
+        crate::translate::TranslateRequest {
             provider: self.values.lyrics.translation_provider,
             base_url: self.values.lyrics.translation_base_url.clone(),
             model: self.values.lyrics.translation_model.clone(),
             target: self.translation_target(),
+            api_key: None,
         }
     }
 
@@ -2051,8 +2198,11 @@ impl AppSettings {
             .filter(|tab| *tab != SideTab::Lyrics || self.lyrics_enabled())
     }
 
-    pub fn shuffle(&self) -> bool {
-        self.state.shuffle
+    pub fn shuffle(&self) -> Shuffle {
+        match self.state.shuffle && self.state.smart_shuffle {
+            true => Shuffle::Smart,
+            false => self.state.shuffle.into(),
+        }
     }
 
     pub fn repeat(&self) -> Repeat {
@@ -2620,6 +2770,11 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_discord_display(&mut self, display: DiscordDisplay, cx: &mut Context<Self>) {
+        self.values.discord.display = display;
+        self.schedule_save(cx);
+    }
+
     pub fn set_fullscreen_controls_autohide(
         &mut self,
         fca: FullscreenControlsAutohide,
@@ -2762,6 +2917,11 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_romanized_first(&mut self, first: bool, cx: &mut Context<Self>) {
+        self.values.lyrics.romanized_first = first;
+        self.schedule_save(cx);
+    }
+
     pub fn set_panel_lyrics_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
         self.values.lyrics.panel_scale = scale.clamp(ui::MIN_LYRICS_SCALE, ui::MAX_LYRICS_SCALE);
         self.schedule_save(cx);
@@ -2808,29 +2968,79 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// Saves `key` for the translation provider in the app's credentials storage. Google
-    /// needs no key, and an empty key saves nothing, so a first press cannot silently keep
-    /// nothing. The key itself is never logged.
+    /// Saves `key` for the translation provider in the OS keychain. Google needs
+    /// no key, and an empty key saves nothing, so a first press cannot silently
+    /// keep nothing. The key itself is never logged, and a keychain failure is
+    /// toasted about without naming the platform error.
     pub fn save_translation_key(
         &mut self,
         provider: Provider,
         key: String,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
-        if provider == Provider::Google || key.trim().is_empty() {
-            return Ok(());
+    ) -> Task<bool> {
+        let Some(url) = provider.keychain_url() else {
+            return Task::ready(false);
+        };
+        let key = key.trim().to_owned();
+        if key.is_empty() {
+            return Task::ready(false);
         }
-        match music::translate::save_translation_key(provider, &key) {
-            Ok(()) => {
-                log::info!("translation: saved a {provider:?} key");
-                cx.notify();
-                Ok(())
-            }
-            Err(error) => {
-                log::warn!("translation: cannot save a {provider:?} key: {error:#}");
-                Err(error)
-            }
-        }
+        // Detached from the shared slot: storing it there would cancel the
+        // startup keychain read or an earlier save still writing. The lock
+        // still orders it after both.
+        let lock = self.translation_key_lock.clone();
+        cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
+            let written = cx
+                .update(|cx| cx.write_credentials(url, provider.name(), key.as_bytes()))
+                .await;
+            let saved = written.is_ok();
+            this.update(cx, |this, cx| match written {
+                Ok(()) => {
+                    log::info!("translation: saved a {provider:?} key in the keychain");
+                    this.set_translation_key_saved(provider, TranslationKeyState::Saved);
+                    this.translation_key_revision = this.translation_key_revision.wrapping_add(1);
+                    remove_legacy_translation_key(provider);
+                    cx.notify();
+                }
+                Err(_) => {
+                    log::warn!("translation: the keychain would not store a {provider:?} key");
+                    Toasts::show(Outcome::Failed, "toast-translation-key-save-failed", cx);
+                }
+            })
+            .ok();
+            saved
+        })
+    }
+
+    /// Removes the saved key for the translation provider from the OS
+    /// keychain, and any plaintext copy in the old keys file.
+    pub fn delete_translation_key(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let Some(url) = provider.keychain_url() else {
+            return;
+        };
+        let lock = self.translation_key_lock.clone();
+        cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
+            let deleted = cx.update(|cx| cx.delete_credentials(url)).await;
+            this.update(cx, |this, cx| match deleted {
+                Ok(()) => {
+                    this.set_translation_key_saved(provider, TranslationKeyState::Missing);
+                    this.translation_key_revision = this.translation_key_revision.wrapping_add(1);
+                    remove_legacy_translation_key(provider);
+                    cx.notify();
+                }
+                Err(_) => {
+                    // The key may still be there; say so instead of hiding
+                    // the delete button behind a guessed "no key".
+                    this.set_translation_key_saved(provider, TranslationKeyState::Unknown);
+                    log::warn!("translation: the keychain would not delete a {provider:?} key");
+                    Toasts::show(Outcome::Failed, "toast-translation-key-save-failed", cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn set_adaptive_menu(&mut self, adaptive_menu: bool, cx: &mut Context<Self>) {
@@ -3106,8 +3316,9 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
-    pub fn set_shuffle(&mut self, shuffle: bool, cx: &mut Context<Self>) {
-        self.state.shuffle = shuffle;
+    pub fn set_shuffle(&mut self, shuffle: Shuffle, cx: &mut Context<Self>) {
+        self.state.shuffle = shuffle.shuffles();
+        self.state.smart_shuffle = shuffle == Shuffle::Smart;
         self.schedule_state_save(cx);
     }
 
@@ -3742,7 +3953,7 @@ impl AppSettings {
         SettingsSave::Complete
     }
 
-    /// Watches the config and themes folders for changes made by another program.
+    /// Watches the settings, the themes and the equalizer profiles for changes made by another program.
     pub fn watch_files(&mut self, cx: &mut Context<Self>) {
         let (Some(folder), Some(settings_name)) = (self.path.parent(), self.path.file_name())
         else {
@@ -3765,6 +3976,7 @@ impl AppSettings {
         {
             settings_paths.push(path);
         }
+        let profiles = folder.join(PROFILES_DIRECTORY);
         let mut theme_roots = vec![folder.join(THEMES_DIRECTORY)];
         if fs::symlink_metadata(&themes).is_ok_and(|metadata| metadata.file_type().is_dir())
             && let Ok(path) = fs::canonicalize(&themes)
@@ -3780,8 +3992,13 @@ impl AppSettings {
         let watcher = RecommendedWatcher::new(
             move |result: notify::Result<Event>| match result {
                 Ok(event) => {
-                    let changed =
-                        changed_files(&event, &settings_paths, &theme_roots, case_insensitive);
+                    let changed = changed_files(
+                        &event,
+                        &settings_paths,
+                        &theme_roots,
+                        &profiles,
+                        case_insensitive,
+                    );
                     if changed.any() {
                         sender.send(changed).ok();
                     }
@@ -3830,11 +4047,15 @@ impl AppSettings {
                     next
                 };
                 let mut disconnected = false;
+                // A program that keeps writing a profile, as a dragged slider does, is still heard.
+                let limit = cx.background_executor().timer(RELOAD_DELAY * 3);
+                tokio::pin!(limit);
                 loop {
                     let delay = cx.background_executor().timer(RELOAD_DELAY);
                     tokio::pin!(delay);
                     tokio::select! {
                         biased;
+                        _ = &mut limit, if pending.profiles => break,
                         next = changes.recv() => match next {
                             Some(next) => {
                                 retry_attempts = 0;
@@ -3866,13 +4087,14 @@ impl AppSettings {
             }
         }));
         // An edit made between `load` and the watch would go unseen, and app saves would then
-        // refuse to overwrite it. Reading the one settings file again is a byte comparison when
-        // nothing changed. The themes are not read again: they cost far more, and a missed edit
+        // refuse to overwrite it. Reading the settings file and the few profiles again is a byte
+        // comparison when nothing changed. The themes are not read again: they cost far more, and a missed edit
         // there only shows at the next one.
         trigger
             .send(FileChanges {
                 settings: true,
                 themes: false,
+                profiles: true,
             })
             .ok();
     }
@@ -3892,6 +4114,11 @@ impl AppSettings {
         } else {
             (false, false)
         };
+        // The settings name profiles, so the profiles are read first.
+        let profiles = match changed.profiles {
+            true => self.reload_profiles(),
+            false => ProfilesReload::default(),
+        };
         let settings = match changed.settings {
             true => self.reload_settings(cx),
             false => SettingsReload::Unchanged,
@@ -3899,14 +4126,17 @@ impl AppSettings {
         let settings_changed = matches!(settings, SettingsReload::Changed);
         if settings_changed || previous_theme != self.theme_overrides() {
             cx.emit(Reloaded);
+        } else if profiles.playing {
+            cx.emit(PlayingProfileChanged);
         }
         // a file that recovers by being emptied or deleted changes no value but unblocks observers
-        if themes_changed || settings_changed || self.writable != was_writable {
+        if themes_changed || profiles.changed || settings_changed || self.writable != was_writable {
             cx.notify();
         }
         FileChanges {
             settings: matches!(settings, SettingsReload::Retry),
             themes: themes_retry,
+            profiles: profiles.retry,
         }
     }
 
@@ -4052,6 +4282,7 @@ fn changed_files(
     event: &Event,
     settings: &[PathBuf],
     theme_roots: &[PathBuf],
+    profiles: &Path,
     case_insensitive: bool,
 ) -> FileChanges {
     if event.need_rescan() {
@@ -4077,6 +4308,17 @@ fn changed_files(
         if is_setting {
             changed.settings = true;
             continue;
+        }
+
+        let profile = |path: &Path| {
+            same_path(path, profiles, case_insensitive)
+                || (is_profile_path(path)
+                    && path
+                        .parent()
+                        .is_some_and(|parent| same_path(parent, profiles, case_insensitive)))
+        };
+        if profile(&absolute) || canonical.as_deref().is_some_and(profile) {
+            changed.profiles = true;
         }
 
         let theme_path = |path: &Path| {
@@ -4159,61 +4401,10 @@ fn save_settings(path: &Path, bytes: &[u8], previous: Option<&[u8]>) -> Result<(
     if let Some(previous) =
         previous.filter(|previous| file::read(&String::from_utf8_lossy(previous)).is_ok())
     {
-        write_settings(&path.with_file_name("settings.backup.toml"), previous)
+        replace(&path.with_file_name("settings.backup.toml"), previous)
             .context("cannot back up settings")?;
     }
-    write_settings(path, bytes)
-}
-
-/// Replaces settings with a synced file beside the destination, so an interrupted save leaves
-/// the previous contents intact. Symlinks keep pointing to their target. On unix only the owner
-/// may read it, since an older Sonora kept scrobbling keys in it.
-fn write_settings(path: &Path, bytes: &[u8]) -> Result<()> {
-    let path = match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            fs::canonicalize(path).context("cannot resolve settings symlink")?
-        }
-        Ok(_) => path.to_owned(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => path.to_owned(),
-        Err(error) => return Err(error).context("cannot inspect settings file"),
-    };
-    let parent = path.parent().context("cannot find settings directory")?;
-    match fs::metadata(&path) {
-        Ok(metadata) => anyhow::ensure!(
-            !metadata.permissions().readonly(),
-            "cannot write read-only settings file"
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("cannot read settings permissions"),
-    }
-    let mut temporary = tempfile::Builder::new()
-        .prefix(".settings-")
-        .tempfile_in(parent)
-        .context("cannot create temporary settings file")?;
-    temporary
-        .write_all(bytes)
-        .context("cannot write temporary settings file")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        temporary
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))
-            .context("cannot restrict settings permissions")?;
-    }
-    temporary
-        .as_file()
-        .sync_all()
-        .context("cannot sync temporary settings file")?;
-    temporary
-        .persist(&path)
-        .map_err(|error| error.error)
-        .context("cannot replace settings file")?;
-    #[cfg(unix)]
-    if let Err(error) = fs::File::open(parent).and_then(|folder| folder.sync_all()) {
-        log::debug!("settings: cannot sync {}: {error}", parent.display());
-    }
-    Ok(())
+    replace(path, bytes)
 }
 
 /// Writes the staged runtime state and position in one transaction. The runtime state carries
@@ -4268,7 +4459,7 @@ fn warn_unknown(path: &Path, text: &str) {
 
 /// The folder of named equalizer profiles beside the settings file.
 fn profiles_path(settings: &Path) -> PathBuf {
-    settings.with_file_name(equalizer::PROFILES_DIRECTORY)
+    settings.with_file_name(PROFILES_DIRECTORY)
 }
 
 /// The name of the equalizer profile that plays, or empty for anything that is not a name, such
@@ -4404,69 +4595,204 @@ fn read_keybinds<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-/// The saved source order with every source it does not know put in, each right after the nearest
-/// source before it in the default order, or last when the list has none of those. A source added
-/// since a list was saved then ranks where a fresh install has it.
-fn lyrics_priority(saved: &[String]) -> Vec<String> {
-    let mut order: Vec<String> = Vec::new();
-    for name in saved.iter().map(String::as_str) {
-        if LYRICS_SOURCES.contains(&name) && !order.iter().any(|held| held == name) {
-            order.push(name.to_owned());
-        }
+/// The slot a provider's key occupied in the old keys file.
+fn legacy_slot(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Google => None,
+        Provider::Gemini => Some("gemini"),
+        Provider::OpenAI => Some("openai"),
+        Provider::OpenAiCompatible => Some("openai-compatible"),
     }
-    for (index, name) in LYRICS_SOURCES.iter().enumerate() {
-        if order.iter().any(|held| held == name) {
-            continue;
-        }
-        let after = LYRICS_SOURCES[..index]
-            .iter()
-            .rev()
-            .find_map(|before| order.iter().position(|held| held == before));
-        order.insert(after.map_or(order.len(), |at| at + 1), (*name).to_owned());
-    }
-    order
 }
 
-/// The positions in `order` that hold an enabled source.
-fn enabled_slots(order: &[String], enabled: &[String]) -> Vec<usize> {
-    (0..order.len())
-        .filter(|index| enabled.contains(&order[*index]))
+/// The usable keys in an old keys file's contents, by slot. A corrupt or
+/// partial file still yields the keys that are intact: one provider's broken
+/// entry never takes the others down with it.
+fn legacy_keys(body: &[u8]) -> BTreeMap<String, String> {
+    let Ok(serde_json::Value::Object(entries)) = serde_json::from_slice(body) else {
+        return BTreeMap::new();
+    };
+    entries
+        .into_iter()
+        .filter(|(slot, _)| matches!(slot.as_str(), "gemini" | "openai" | "openai-compatible"))
+        .filter_map(|(slot, value)| {
+            let key = value.as_str()?.trim().to_owned();
+            (!key.is_empty()).then_some((slot, key))
+        })
         .collect()
 }
 
-/// Moves `provider` into a gap between the enabled sources and writes them back into the slots
-/// they held, so disabled sources stay where they were. Returns whether anything moved.
-fn place_lyrics_provider(
-    order: &mut [String],
-    enabled: &[String],
-    provider: &str,
-    gap: usize,
-) -> bool {
-    let slots = enabled_slots(order, enabled);
-    let mut visible: Vec<String> = slots.iter().map(|index| order[*index].clone()).collect();
-    let Some(from) = visible.iter().position(|name| name == provider) else {
-        return false;
+/// What stays in the old keys file after `slot` is taken out: the other
+/// providers' usable keys, or nothing, when the file itself should go. A
+/// file that does not read as an object holds no usable key and goes whole.
+fn legacy_keys_after_removing(body: &[u8], slot: &str) -> Option<BTreeMap<String, String>> {
+    let mut keys = legacy_keys(body);
+    keys.remove(slot);
+    (!keys.is_empty()).then_some(keys)
+}
+
+/// The key an older Sonora kept for `provider` in its keys file, if any. The file
+/// is only read here, to move the key into the OS keychain; nothing writes it.
+fn legacy_translation_key(provider: Provider) -> Option<String> {
+    let slot = legacy_slot(provider)?;
+    let body = fs::read(music::credentials::dir("translation").join("keys.json")).ok()?;
+    legacy_keys(&body).remove(slot)
+}
+
+/// Removes `provider`'s key from the old keys file once the keychain holds it,
+/// removing the file itself when no usable key is left in it. Other
+/// providers' keys stay for their own migration, and a corrupt file, which
+/// holds nothing usable, does not stay on disk.
+fn remove_legacy_translation_key(provider: Provider) {
+    let Some(slot) = legacy_slot(provider) else {
+        return;
     };
-    let to = match gap > from {
-        true => gap - 1,
-        false => gap,
+    let path = music::credentials::dir("translation").join("keys.json");
+    let Ok(body) = fs::read(&path) else {
+        return;
     };
-    if to == from || to >= visible.len() {
-        return false;
+    match legacy_keys_after_removing(&body, slot) {
+        None => music::credentials::remove(&path),
+        Some(keys) => {
+            if let Ok(body) = serde_json::to_vec(&keys) {
+                music::credentials::write(&path, &body).ok();
+            }
+        }
     }
-    let moved = visible.remove(from);
-    visible.insert(to, moved);
-    for (index, name) in slots.into_iter().zip(visible) {
-        order[index] = name;
-    }
-    true
 }
 
 #[cfg(test)]
 mod tests {
+    use lyrics::LOCAL;
+
     use super::*;
     use crate::queue::Stub;
+    use gpui::{AppContext as _, TestAppContext};
+    use music::equalizer::{Curve, Preamp};
     use ui::PinKind;
+
+    #[test]
+    fn profile_events_include_atomic_replacements_and_folder_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles = root.path().join(PROFILES_DIRECTORY);
+        let classify = |event: Event| changed_files(&event, &[], &[], &profiles, false);
+        let event = Event::new(EventKind::Modify(notify::event::ModifyKind::Any))
+            .add_path(profiles.join("pending"));
+        assert!(!classify(event.clone()).any());
+        let changes = classify(event.add_path(profiles.join("Amp.json")));
+        assert!(changes.profiles && !changes.themes && !changes.settings);
+        assert!(!classify(Event::new(EventKind::Any).add_path(root.path().join("Amp.json"))).any());
+        assert!(classify(Event::new(EventKind::Any).add_path(profiles.clone())).profiles);
+    }
+
+    #[gpui::test]
+    fn profile_edits_reach_the_playing_curve_without_losing_other_edits(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.toml");
+        let folder = profiles_path(&path);
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            &path,
+            "[equalizer]\nenabled = true\nprofile = 'Amp'\nrules = [{ output = 'other', profile = 'Amp' }]\n",
+        )
+        .unwrap();
+        let amp = folder.join("Amp.json");
+        fs::write(&amp, r#"{"preamp":-2}"#).unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = cx.new(|_| AppSettings::load_from(path, store));
+        let equalizer = cx.new(|cx| crate::Equalizer::new(settings.clone(), cx));
+        let reload = |cx: &mut TestAppContext| {
+            let changed = FileChanges {
+                profiles: true,
+                ..Default::default()
+            };
+            settings.update(cx, |settings, cx| settings.reload_files(changed, cx))
+        };
+
+        let local = Curve::new(Preamp::Manual(-3.), vec![]).unwrap();
+        equalizer.update(cx, |equalizer, cx| equalizer.set_curve(local.clone(), cx));
+        fs::write(folder.join("Studio.json"), r#"{"preamp":-4}"#).unwrap();
+        assert!(!reload(cx).any());
+        cx.update(|cx| {
+            assert_eq!(settings.read(cx).equalizer_curve(), local);
+            assert_eq!(equalizer.read(cx).history(), (true, false));
+        });
+
+        settings.update(cx, |settings, _| settings.sync_profiles());
+        fs::write(&amp, "{").unwrap();
+        assert!(reload(cx).profiles);
+        cx.update(|cx| assert_eq!(equalizer.read(cx).curve(), &local));
+        fs::write(&amp, r#"{"preamp":-6}"#).unwrap();
+        assert!(!reload(cx).any());
+        cx.update(|cx| {
+            assert_eq!(equalizer.read(cx).played().preamp(), Preamp::Manual(-6.));
+            assert_eq!(equalizer.read(cx).history(), (false, false));
+        });
+
+        fs::remove_dir_all(&folder).unwrap();
+        reload(cx);
+        cx.update(|cx| assert_eq!(equalizer.read(cx).curve(), &Curve::bands(&[])));
+        fs::create_dir(&folder).unwrap();
+        fs::write(&amp, r#"{"preamp":-6}"#).unwrap();
+        reload(cx);
+        cx.update(|cx| {
+            assert_eq!(equalizer.read(cx).curve().preamp(), Preamp::Manual(-6.));
+            assert_eq!(settings.read(cx).equalizer_rules().len(), 1);
+        });
+    }
+
+    #[test]
+    fn an_unanswered_keychain_is_unknown_not_missing() {
+        // Before the startup read lands, and after a keychain error, the
+        // state is Unknown: no translation is attempted on a guess, and the
+        // delete button stays because a key may well be saved.
+        let root = tempfile::tempdir().unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(root.path().join("settings.toml"), store);
+        assert_eq!(
+            settings.translation_key_state(Provider::Gemini),
+            TranslationKeyState::Unknown
+        );
+        assert!(!settings.translation_key_saved(Provider::Gemini));
+        assert_eq!(
+            settings.translation_key_state(Provider::Google),
+            TranslationKeyState::Missing
+        );
+    }
+
+    #[test]
+    fn a_corrupt_legacy_key_file_keeps_the_intact_keys() {
+        // One broken entry and one unknown field: the intact keys still
+        // migrate, and removing one provider leaves the other's key.
+        let body = br#"{"gemini": 42, "openai": " sk-openai ", "other": "x",
+            "openai-compatible": "sk-custom"}"#;
+        let keys = legacy_keys(body);
+        assert_eq!(keys.get("openai").map(String::as_str), Some("sk-openai"));
+        assert_eq!(
+            keys.get("openai-compatible").map(String::as_str),
+            Some("sk-custom")
+        );
+        assert!(!keys.contains_key("gemini"));
+        let left = legacy_keys_after_removing(body, "openai").unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left.contains_key("openai-compatible"));
+        // Nothing usable left, or nothing readable at all: the file goes.
+        assert!(legacy_keys_after_removing(body, "openai-compatible").is_some());
+        assert_eq!(
+            legacy_keys_after_removing(br#"{"gemini": 42}"#, "gemini"),
+            None
+        );
+        assert_eq!(legacy_keys_after_removing(b"not json", "gemini"), None);
+        assert_eq!(legacy_keys_after_removing(br#"["gemini"]"#, "gemini"), None);
+    }
+
+    #[test]
+    fn lyrics_translation_defaults_off() {
+        // Translation sends lyrics to the chosen provider, so it stays off
+        // until the listener turns it on in Settings.
+        let values: Values = serde_json::from_str("{}").unwrap();
+        assert!(!values.lyrics.translation_enabled);
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_after_a_restart() {
@@ -4479,6 +4805,24 @@ mod tests {
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let settings = AppSettings::load_from(path, store);
         assert!(!settings.taskbar_progress());
+    }
+
+    #[test]
+    fn hidden_discord_details_drop_only_names_that_give_the_track_away() {
+        let shown = |name: &str, hidden: bool| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("settings.toml");
+            fs::write(
+                &path,
+                format!("[discord]\nname = \"{name}\"\nwithout_details = {hidden}\n"),
+            )
+            .unwrap();
+            let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+            AppSettings::load_from(path, store).discord_shown_name()
+        };
+        assert_eq!(shown("artist-title", false), DiscordName::ArtistTitle);
+        assert_eq!(shown("artist-title", true), DiscordName::Sonora);
+        assert_eq!(shown("music", true), DiscordName::Music);
     }
 
     #[test]
@@ -4555,61 +4899,6 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&values).unwrap()).unwrap();
         assert_eq!(loaded.lyrics.priority, values.lyrics.priority);
         assert_eq!(loaded.lyrics.sources, values.lyrics.sources);
-    }
-
-    #[test]
-    fn lyrics_priority_ignores_unknown_and_duplicate_sources_and_appends_missing_ones() {
-        let order = lyrics_priority(&["LrcLib".into(), "unknown".into(), "LrcLib".into()]);
-        assert_eq!(order[0], "LrcLib");
-        assert_eq!(order.len(), LYRICS_SOURCES.len());
-        assert!(!order.iter().any(|name| name == "unknown"));
-        assert_eq!(order.iter().filter(|name| *name == "LrcLib").count(), 1);
-    }
-
-    #[test]
-    fn dropping_lyrics_sources_lands_in_the_gap_and_preserves_disabled_slots() {
-        let mut order = vec![
-            "Spotify".into(),
-            "YouTube Music".into(),
-            "LrcLib".into(),
-            "Apple Music".into(),
-        ];
-        let enabled = vec!["Spotify".into(), "LrcLib".into(), "Apple Music".into()];
-        assert!(place_lyrics_provider(
-            &mut order,
-            &enabled,
-            "Apple Music",
-            0
-        ));
-        assert_eq!(
-            order,
-            vec!["Apple Music", "YouTube Music", "Spotify", "LrcLib"]
-        );
-        assert!(place_lyrics_provider(
-            &mut order,
-            &enabled,
-            "Apple Music",
-            3
-        ));
-        assert_eq!(
-            order,
-            vec!["Spotify", "YouTube Music", "LrcLib", "Apple Music"]
-        );
-        assert!(place_lyrics_provider(&mut order, &enabled, "Spotify", 2));
-        assert_eq!(
-            order,
-            vec!["LrcLib", "YouTube Music", "Spotify", "Apple Music"]
-        );
-        assert!(!place_lyrics_provider(&mut order, &enabled, "Spotify", 1));
-        assert!(!place_lyrics_provider(&mut order, &enabled, "Spotify", 2));
-        assert!(!place_lyrics_provider(&mut order, &enabled, "Spotify", 9));
-        assert!(!place_lyrics_provider(
-            &mut order,
-            &enabled,
-            "YouTube Music",
-            0
-        ));
-        assert!(!place_lyrics_provider(&mut order, &[], "Spotify", 0));
     }
 
     fn resume(provider: &str, playing: &str, position: f32) -> Resume {
