@@ -6,22 +6,24 @@ use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, Anchor, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, DefiniteLength,
     Div, ElementId, Entity, FocusHandle, Focusable as _, Global, Interactivity, Length,
-    MouseButton, MouseClickEvent, MouseDownEvent, Pixels, Point, ScrollEvent, SharedString, Size,
-    Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px, svg,
+    MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
+    SharedString, Size, Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px,
+    svg,
 };
 
 use crate::Artwork;
+use crate::clipped_text::ClippedText;
 use crate::form::Submit;
-use crate::glass::{GLASS_BLUR, blurring, popover_fill};
-use crate::input::Input;
-use crate::label::Tails as _;
+use crate::glass::{Glass as _, blurring, popover_fill};
+use crate::input::{FocusAfterFrame as _, FocusFallback, Input};
 use crate::linger::Linger;
 use crate::metrics::snapped;
-use crate::motion::{Fading as _, Glow, PRESS_SCALE, Rising as _, glow_fill, pressing};
+use crate::motion::{Glow, PRESS_SCALE, Pressing as _, Rising as _, glow_fill};
 use crate::scrollbar::Scrollbar;
-use crate::scroller::middle_scroll;
+use crate::scroller::MiddleScrolling as _;
 use crate::separator::Separator;
 use crate::shield::Shield;
+use crate::smooth::Smooth as _;
 use crate::table::{SelectNext, SelectPrevious};
 use crate::theme::ActiveTheme as _;
 use crate::tooltip::{Perch, Tipped as _};
@@ -49,6 +51,8 @@ const PRIORITY: usize = 2;
 type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type StillHeld = Rc<dyn Fn(&App) -> bool>;
+type Shown = Rc<dyn Fn(&mut App)>;
+type Header = Box<dyn FnOnce(MenuGrip) -> AnyElement + 'static>;
 
 #[derive(Default)]
 struct Escape(Rc<RefCell<Option<Close>>>);
@@ -321,9 +325,9 @@ impl MenuSearch {
         }
         match (restore, later) {
             (Some(focus), false) => window.focus(&focus, cx),
-            (Some(focus), true) => crate::focus_after_frame(&focus, window, cx),
-            (None, false) => crate::release_focus(window, cx),
-            (None, true) => window.defer(cx, crate::release_focus),
+            (Some(focus), true) => focus.focus_after_frame(window, cx),
+            (None, false) => FocusFallback::release(window, cx),
+            (None, true) => window.defer(cx, FocusFallback::release),
         }
     }
 
@@ -491,24 +495,9 @@ impl MenuItem {
 
     pub fn separator(id: impl Into<ElementId>) -> Self {
         Self {
-            id: id.into(),
-            label: SharedString::default(),
-            detail: None,
-            selected: false,
-            highlighted: false,
-            checked: false,
             disabled: true,
             separator: true,
-            content: None,
-            face: None,
-            icon: None,
-            leading: None,
-            trailing: None,
-            artwork: None,
-            tooltip: None,
-            press: None,
-            submenu: None,
-            stays: false,
+            ..Self::new(id, "")
         }
     }
 
@@ -587,13 +576,66 @@ impl MenuItem {
     }
 }
 
-/// The press that opened a menu, which picks the row it is released over.
+/// The press that opened a menu, which picks the row it is released over. A header drawn with
+/// `Menu::header_with` gets it too, so its own buttons can be picked the same way.
 #[derive(Clone)]
-struct MenuPress {
+pub struct MenuPress {
     button: MouseButton,
     at: Point<Pixels>,
     /// Whether the press still counts, for a menu whose last frame can outlive the press.
     still_held: Option<StillHeld>,
+}
+
+impl MenuPress {
+    /// The button whose release picks what it lands on.
+    pub fn button(&self) -> MouseButton {
+        self.button
+    }
+
+    /// The click that letting go at `event` makes, or `None` when the pointer stayed within
+    /// `HOLD_REACH` of where the button went down or the press has already ended.
+    pub fn release(&self, event: &MouseUpEvent, cx: &App) -> Option<ClickEvent> {
+        if (event.position - self.at).magnitude() <= HOLD_REACH
+            || self.still_held.as_ref().is_some_and(|held| !held(cx))
+        {
+            return None;
+        }
+        Some(ClickEvent::Mouse(MouseClickEvent {
+            down: MouseDownEvent {
+                button: self.button,
+                position: self.at,
+                modifiers: event.modifiers,
+                click_count: 1,
+                first_mouse: false,
+            },
+            up: event.clone(),
+        }))
+    }
+}
+
+/// What a header's own buttons need to act like the rows below them.
+#[derive(Clone)]
+pub struct MenuGrip {
+    press: Option<MenuPress>,
+    action: Option<Action>,
+    searches: Rc<[MenuSearch]>,
+}
+
+impl MenuGrip {
+    /// The press that opened the menu, when letting go of it can pick a button.
+    pub fn press(&self) -> Option<&MenuPress> {
+        self.press.as_ref()
+    }
+
+    /// Closes the menu the way picking a row does. A menu that stays open after its rows are
+    /// picked stays open here too.
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        let Some(action) = self.action.as_ref() else {
+            return;
+        };
+        release(&self.searches, window, cx);
+        action(&ClickEvent::default(), window, cx);
+    }
 }
 
 #[derive(IntoElement)]
@@ -607,7 +649,7 @@ pub struct Menu {
     priority: usize,
     deferred: bool,
     scrollbar: Option<Entity<Scrollbar>>,
-    header: Option<AnyElement>,
+    header: Option<Header>,
     search: Option<MenuSearch>,
     hover_guard: Option<SubmenuState>,
     /// The states of the submenus this submenu sits inside, outermost first.
@@ -617,6 +659,9 @@ pub struct Menu {
     above: bool,
     /// How far from its trigger the panel opens when it stands beside it rather than under it.
     beside: Option<Pixels>,
+    /// What the panel lines up with when that is more than its trigger, see [`Menu::along`].
+    along: Option<Bounds<Pixels>>,
+    shown: Option<Shown>,
 }
 
 impl Menu {
@@ -639,7 +684,17 @@ impl Menu {
             pressed: None,
             above: false,
             beside: None,
+            along: None,
+            shown: None,
         }
+    }
+
+    /// Runs `shown` after each frame that draws the menu, so a submenu can start work the
+    /// moment it opens, such as fetching what one of its items copies. It runs again every
+    /// frame the menu stays open, so it has to be cheap to repeat.
+    pub fn on_shown(mut self, shown: impl Fn(&mut App) + 'static) -> Self {
+        self.shown = Some(Rc::new(shown));
+        self
     }
 
     pub fn item(mut self, item: MenuItem) -> Self {
@@ -708,6 +763,13 @@ impl Menu {
         self
     }
 
+    /// Lines the panel up with `bounds` rather than with its trigger, for a trigger that is only
+    /// the end of a wider control.
+    pub(crate) fn along(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.along = Some(bounds);
+        self
+    }
+
     /// Opens the panel to the right of its trigger, `gap` clear of it and level with its top,
     /// rather than under it. The window's edges push it back in where it would not fit. A menu
     /// with no trigger ignores it.
@@ -740,14 +802,26 @@ impl Menu {
     }
 
     pub fn header(mut self, header: impl IntoElement) -> Self {
-        self.header = Some(header.into_any_element());
+        let header = header.into_any_element();
+        self.header = Some(Box::new(move |_| header));
+        self
+    }
+
+    /// Draws the header `build` makes from the menu's grip, so a button in it can close the menu
+    /// and can be picked by letting go of the press that opened it, the way a row can.
+    pub fn header_with<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(MenuGrip) -> E + 'static,
+    ) -> Self {
+        self.header = Some(Box::new(move |grip| build(grip).into_any_element()));
         self
     }
 
     /// Draws `search` as the header. The arrow keys and Enter then walk and pick the rows
     /// that can be clicked, and the field keeps focus for as long as the menu is drawn.
     pub fn search(mut self, search: MenuSearch) -> Self {
-        self.header = Some(search.input.clone().into_any_element());
+        let input = search.input.clone();
+        self.header = Some(Box::new(move |_| input.into_any_element()));
         self.search = Some(search);
         self
     }
@@ -805,7 +879,12 @@ impl RenderOnce for Menu {
             pressed,
             above,
             beside,
+            along,
+            shown,
         } = self;
+        if let Some(shown) = shown {
+            cx.defer(move |cx| shown(cx));
+        }
 
         if let Some(search) = search.as_ref() {
             search.hold(window, cx);
@@ -822,6 +901,13 @@ impl RenderOnce for Menu {
             searches.push(inner.clone());
         }
         let searches: Rc<[MenuSearch]> = searches.into();
+        let header = header.map(|header| {
+            header(MenuGrip {
+                press: pressed.clone(),
+                action: action.clone(),
+                searches: searches.clone(),
+            })
+        });
         let dismiss = dismiss.map(|dismiss| -> Close {
             let searches = searches.clone();
             Rc::new(move |_, window, cx| {
@@ -867,7 +953,7 @@ impl RenderOnce for Menu {
             .filter_map(|item| item.submenu.as_ref().map(|submenu| submenu.state.clone()))
             .collect();
         let viewport_width = window.viewport_size().width;
-        let tucked = crate::metrics::tucked(theme.radius, window);
+        let tucked = crate::metrics::tucked(theme.panel_radius(), window);
 
         let keys = search.map(|search| Keys {
             search,
@@ -972,7 +1058,7 @@ impl RenderOnce for Menu {
                 .gap_3()
                 .px_3()
                 .when_else(detailed, |this| this.py_2(), |this| this.py_1())
-                .rounded(tucked)
+                .smooth(tucked)
                 .role(gpui::accesskit::Role::MenuItem)
                 .aria_label(label.clone())
                 .when_some(positions[place], |this, position| {
@@ -1025,15 +1111,16 @@ impl RenderOnce for Menu {
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .gap_1()
                                 .child(
                                     div()
-                                        .truncate()
-                                        .tails()
+                                        .min_w_0()
                                         .when_some(face, |this, family| {
                                             this.font(gpui::font(family))
                                         })
-                                        .child(label),
+                                        .child(
+                                            ClippedText::new("label", label)
+                                                .quiet(tooltip.is_some()),
+                                        ),
                                 )
                                 .when_some(detail, |this, detail| this.child(detail)),
                         ),
@@ -1071,27 +1158,10 @@ impl RenderOnce for Menu {
                         }
                     })
                     .when_some(pressed.clone(), |this, press| {
-                        let MenuPress {
-                            button,
-                            at,
-                            still_held,
-                        } = press;
-                        this.on_mouse_up(button, move |event, window, cx| {
-                            if (event.position - at).magnitude() <= HOLD_REACH
-                                || still_held.as_ref().is_some_and(|held| !held(cx))
-                            {
+                        this.on_mouse_up(press.button(), move |event, window, cx| {
+                            let Some(click) = press.release(event, cx) else {
                                 return;
-                            }
-                            let click = ClickEvent::Mouse(MouseClickEvent {
-                                down: MouseDownEvent {
-                                    button,
-                                    position: at,
-                                    modifiers: event.modifiers,
-                                    click_count: 1,
-                                    first_mouse: false,
-                                },
-                                up: event.clone(),
-                            });
+                            };
                             released(&click, window, cx);
                             if let Some(action) = release_action.as_ref() {
                                 action(&click, window, cx);
@@ -1161,7 +1231,9 @@ impl RenderOnce for Menu {
                 });
             // A row that can be picked shrinks under the pointer the way a button does.
             match pressable {
-                true => pressing(row, &row_id, PRESS_SCALE, row_window, row_cx).into_any_element(),
+                true => row
+                    .pressing(&row_id, PRESS_SCALE, row_window, row_cx)
+                    .into_any_element(),
                 false => row.into_any_element(),
             }
         });
@@ -1172,7 +1244,8 @@ impl RenderOnce for Menu {
                 scrollbar.read(cx).sync();
                 let gliding = scrollbar.clone();
 
-                middle_scroll(div(), scrollbar)
+                div()
+                    .middle_scroll(scrollbar)
                     .id("menu-scroll-content")
                     .flex()
                     .flex_1()
@@ -1271,23 +1344,23 @@ impl RenderOnce for Menu {
             (true, true) => Anchor::BottomRight,
             (false, true) => Anchor::BottomLeft,
         };
-        let perch =
-            trigger
-                .as_ref()
-                .and_then(|trigger| trigger.bounds())
-                .map(|bounds| match beside {
-                    Some(gap) => (point(bounds.right() + gap, bounds.top()), None),
-                    None => {
-                        let x = match right {
-                            true => bounds.right(),
-                            false => bounds.left(),
-                        };
-                        let position = point(x, bounds.top() - TRIGGER_GAP);
-                        let offset =
-                            point(Pixels::ZERO, bounds.size.height + TRIGGER_GAP + TRIGGER_GAP);
-                        (position, Some(offset))
-                    }
-                });
+        let perch = trigger
+            .as_ref()
+            .and_then(|trigger| trigger.bounds())
+            .map(|bounds| along.unwrap_or(bounds))
+            .map(|bounds| match beside {
+                Some(gap) => (point(bounds.right() + gap, bounds.top()), None),
+                None => {
+                    let x = match right {
+                        true => bounds.right(),
+                        false => bounds.left(),
+                    };
+                    let position = point(x, bounds.top() - TRIGGER_GAP);
+                    let offset =
+                        point(Pixels::ZERO, bounds.size.height + TRIGGER_GAP + TRIGGER_GAP);
+                    (position, Some(offset))
+                }
+            });
         let frosting = blurring(cx);
         let fill = popover_fill(cx);
         let panel_looks = div()
@@ -1317,7 +1390,7 @@ impl RenderOnce for Menu {
             .text_size(theme.text(crate::Text::Body))
             .line_height(phi())
             .p_1()
-            .rounded(theme.radius)
+            .smooth(theme.panel_radius())
             .border_1()
             .gap_1()
             .border_color(theme.border)
@@ -1349,23 +1422,19 @@ impl RenderOnce for Menu {
         // rise was over, which reads as a blink. The frost is a sibling underneath instead,
         // sized to the panel and fading in on the same curve.
         // A context menu opened somewhere else is another showing of the same element, so the
-        // one before it still fades out where it stood.
-        let turn = pressed.map_or(0, |MenuPress { at, .. }| {
-            u64::from(f32::from(at.x).to_bits()) << 32 | u64::from(f32::from(at.y).to_bits())
-        });
+        // one before it still fades out where it stood. A menu held open from its trigger stays
+        // the same showing once the button comes up, so it does not rise a second time.
+        let turn = pressed
+            .filter(|press| press.button == MouseButton::Right)
+            .map_or(0, |MenuPress { at, .. }| {
+                u64::from(f32::from(at.x).to_bits()) << 32 | u64::from(f32::from(at.y).to_bits())
+            });
         let frosted = Linger::new(
             "menu-linger",
             div()
                 .relative()
                 .when(frosting, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(theme.radius)
-                            .backdrop_blur(GLASS_BLUR)
-                            .fading("menu-frost"),
-                    )
+                    this.frost_under(theme.panel_radius(), "menu-frost")
                 })
                 .child(rising),
         )
@@ -1427,17 +1496,6 @@ impl RenderOnce for Menu {
         } else {
             menu.into_any_element()
         }
-    }
-}
-
-/// Closes the open menu the way Escape would. A control drawn inside a menu calls it before it
-/// opens a dialog, so the menu does not stay on screen over the dialog.
-pub fn close_menu(window: &mut Window, cx: &mut App) {
-    let close = cx
-        .try_global::<Escape>()
-        .and_then(|escape| escape.0.borrow_mut().take());
-    if let Some(close) = close {
-        close(&(), window, cx);
     }
 }
 

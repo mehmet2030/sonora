@@ -92,7 +92,6 @@ artist-filter-singles = 单曲
 artist-filter-eps = EP
 artist-appears-on = 收录于
 album-also-like = 你可能也喜欢
-album-tab-artists = 歌手
 album-label = ℗ { $label }
 
 # user profile page
@@ -104,8 +103,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 正在关注 { $value } 人
 }
-user-playlists = 公开播放列表
-user-playlists-empty = 还没有公开播放列表
 
 # home page
 home-quick-picks = 快速推荐
@@ -135,7 +132,6 @@ search-best-match = 最佳匹配
 search-no-matches = 无匹配结果
 search-results = 结果
 search-artists = 歌手
-search-albums-playlists = 专辑和播放列表
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -146,28 +142,15 @@ search-saved =
 # song page
 song-eyebrow = 歌曲
 song-view-album = 查看专辑
-song-about = 关于这首歌
-song-album = 专辑
 song-album-artist = 专辑歌手
-song-released = 发行日期
-song-streams = 播放次数
 song-position = 位置
 song-label = 唱片公司
-song-popularity = 热度
-song-disc-track = 第 { $disc } 张碟，第 { $track } 首
-song-track = 第 { $track } 首
 song-credits = 制作人员
 song-performed-by = 表演者
-song-details = 流派和详情
-song-genres = 流派
 song-tempo = 速度
-song-moods = 情绪
-song-tags = 标签
 song-language = 语言
-song-content = 内容
 song-explicit = 露骨内容
 song-local = 本地文件
-song-clean = 干净版
 artist-about = 关于歌手
 artist-about-fallback = 探索这位歌手的热门歌曲和发行作品。
 artist-about-open = 前往歌手
@@ -196,3 +179,4 @@ tags-composer = 作曲家
 tags-publisher = 发行商
 tags-isrc = ISRC
 tags-comment = 备注
+tags-keep-dates = 保留文件日期

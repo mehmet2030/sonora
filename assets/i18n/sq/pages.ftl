@@ -94,7 +94,6 @@ artist-filter-singles = Single
 artist-filter-eps = EP
 artist-appears-on = Shfaqet në
 album-also-like = Mund të të pëlqejnë edhe
-album-tab-artists = Artistë
 album-label = ℗ { $label }
 
 # user profile page
@@ -106,8 +105,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } duke ndjekur
 }
-user-playlists = Lista publike luajtjeje
-user-playlists-empty = Ende asnjë listë publike luajtjeje
 
 # home page
 home-quick-picks = Zgjedhje të shpejta
@@ -137,7 +134,6 @@ search-best-match = Përputhja më e mirë
 search-no-matches = Asnjë përputhje
 search-results = Rezultatet
 search-artists = Artistë
-search-albums-playlists = Albume dhe lista luajtjeje
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -148,28 +144,15 @@ search-saved =
 # song page
 song-eyebrow = Këngë
 song-view-album = Shiko albumin
-song-about = Rreth kësaj kënge
-song-album = Albumi
 song-album-artist = Artisti i albumit
-song-released = Publikuar
-song-streams = Transmetime
 song-position = Pozicioni
 song-label = Etiketa
-song-popularity = Popullariteti
-song-disc-track = Disku { $disc }, kënga { $track }
-song-track = Kënga { $track }
 song-credits = Kredite
 song-performed-by = Interpretuar nga
-song-details = Zhanre dhe detaje
-song-genres = Zhanre
 song-tempo = Tempo
-song-moods = Atmosfera
-song-tags = Etiketat
 song-language = Gjuha
-song-content = Përmbajtja
 song-explicit = Eksplicite
 song-local = Skedar lokal
-song-clean = E pastër
 artist-about = Rreth artistit
 artist-about-fallback = Eksploro këngët dhe publikimet popullore të artistit.
 artist-about-open = Shko te artisti
@@ -198,3 +181,4 @@ tags-composer = Kompozitori
 tags-publisher = Botuesi
 tags-isrc = ISRC
 tags-comment = Komenti
+tags-keep-dates = Ruaj datën e skedarit

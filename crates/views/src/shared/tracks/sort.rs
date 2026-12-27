@@ -1,52 +1,48 @@
-use std::cmp::Ordering;
-
 use gpui::SharedString;
-use music::{Arrival, Track};
+pub(super) use logic::tables::{by_arrival, hits, ranked};
+use logic::tables::{contributor, initial};
+use music::Track;
+use ui::Sort;
 
 use super::TrackField;
 use crate::shared::blend::Joined;
-use crate::shared::text::{folded, holds};
+use crate::shared::text::fold;
 
-/// Orders two rows by one field. Date liked lives in the library rather than on the track, so the
-/// source orders it and this keeps the rows as they are.
-pub(super) fn compare(
+/// Puts `rows` in `direction` order by one field. Date added on a list that dates its rows
+/// differently and date liked live outside the track, so the source orders those itself.
+pub(super) fn by_field(
     tracks: Joined<'_, Track>,
     field: TrackField,
-    a: usize,
-    b: usize,
-) -> Ordering {
+    direction: Sort,
+    rows: &mut [usize],
+) {
+    let descending = matches!(direction, Sort::Descending);
     let text =
-        |index: usize, pick: fn(&Track) -> &str| tracks.get(index).map(pick).unwrap_or_default();
-    let folded = |pick: fn(&Track) -> &str| folded(text(a, pick), text(b, pick));
+        |row: usize, pick: fn(&Track) -> &str| fold(tracks.get(row).map(pick).unwrap_or_default());
 
     match field {
-        TrackField::Title => folded(|track| &track.name),
-        TrackField::Artists => folded(|track| &track.artists),
-        TrackField::Album => folded(|track| &track.album),
-        TrackField::Genre => genres(genres_of(tracks, a), genres_of(tracks, b)),
-        TrackField::AddedAt | TrackField::PlayedAt => tracks
-            .get(a)
-            .and_then(|track| track.added_at)
-            .cmp(&tracks.get(b).and_then(|track| track.added_at)),
-        TrackField::AddedBy => folded(contributor),
-        TrackField::Plays => tracks
-            .get(a)
-            .and_then(|track| track.playcount)
-            .cmp(&tracks.get(b).and_then(|track| track.playcount)),
-        TrackField::Duration => tracks
-            .get(a)
-            .map(|track| track.duration)
-            .cmp(&tracks.get(b).map(|track| track.duration)),
-        TrackField::Index | TrackField::Cover | TrackField::LikedAt => a.cmp(&b),
-    }
-}
-
-/// Orders two rows of a list that comes in the order it was added, oldest first, so a
-/// descending sort puts the latest addition on top whichever end the provider lists it at.
-pub(super) fn by_arrival(arrival: Arrival, a: usize, b: usize) -> Ordering {
-    match arrival {
-        Arrival::OldestFirst => a.cmp(&b),
-        Arrival::NewestFirst => b.cmp(&a),
+        TrackField::Title => ranked(rows, descending, |row| text(row, |track| &track.name)),
+        TrackField::Artists => ranked(rows, descending, |row| text(row, |track| &track.artists)),
+        TrackField::Album => ranked(rows, descending, |row| text(row, |track| &track.album)),
+        TrackField::Genre => ranked(rows, descending, |row| {
+            genres_of(tracks, row)
+                .iter()
+                .map(|genre| fold(genre))
+                .collect::<Vec<_>>()
+        }),
+        TrackField::AddedAt | TrackField::PlayedAt => ranked(rows, descending, |row| {
+            tracks.get(row).and_then(|track| track.added_at)
+        }),
+        TrackField::AddedBy => ranked(rows, descending, |row| text(row, contributor)),
+        TrackField::Plays => ranked(rows, descending, |row| {
+            tracks.get(row).and_then(|track| track.meta.playcount)
+        }),
+        TrackField::Duration => ranked(rows, descending, |row| {
+            tracks.get(row).map(|track| track.duration)
+        }),
+        TrackField::Index | TrackField::Cover | TrackField::LikedAt | TrackField::Random => {
+            ranked(rows, descending, |row| row)
+        }
     }
 }
 
@@ -58,14 +54,14 @@ pub(super) fn group(
     let track = tracks.get(row)?;
 
     match field {
-        TrackField::Title => Some(initial(&track.name)),
-        TrackField::Artists => Some(initial(&track.artists)),
-        TrackField::Album => Some(initial(&track.album)),
+        TrackField::Title => Some(initial(&track.name).into()),
+        TrackField::Artists => Some(initial(&track.artists).into()),
+        TrackField::Album => Some(initial(&track.album).into()),
         TrackField::Genre => Some(match track.genres.first() {
             Some(genre) => SharedString::from(genre.clone()),
-            None => initial(""),
+            None => initial("").into(),
         }),
-        TrackField::AddedBy => Some(initial(contributor(track))),
+        TrackField::AddedBy => Some(initial(contributor(track)).into()),
         _ => None,
     }
 }
@@ -75,72 +71,4 @@ fn genres_of<'a>(tracks: Joined<'a, Track>, index: usize) -> &'a [String] {
         .get(index)
         .map(|track| track.genres.as_slice())
         .unwrap_or_default()
-}
-
-/// Orders two genre lists by their first genre that differs, ignoring case. A list that runs out
-/// first sorts ahead, so a track with no genre comes before every tagged one.
-fn genres(left: &[String], right: &[String]) -> Ordering {
-    left.iter()
-        .zip(right)
-        .map(|(left, right)| folded(left, right))
-        .find(|order| order.is_ne())
-        .unwrap_or_else(|| left.len().cmp(&right.len()))
-}
-
-fn contributor(track: &Track) -> &str {
-    track
-        .added_by
-        .as_ref()
-        .map(|added| added.name.as_str())
-        .unwrap_or_default()
-}
-
-pub(crate) fn initial(text: &str) -> SharedString {
-    text.chars()
-        .next()
-        .filter(|first| first.is_alphabetic())
-        .map(|first| SharedString::from(first.to_uppercase().collect::<String>()))
-        .unwrap_or_else(|| SharedString::from("#"))
-}
-
-pub(super) fn hits(track: &Track, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-
-    [&track.name, &track.artists, &track.album]
-        .into_iter()
-        .map(String::as_str)
-        .chain(std::iter::once(contributor(track)))
-        .any(|field| holds(field, query))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::initial;
-
-    #[test]
-    fn letters_bucket_under_their_uppercase_form() {
-        assert_eq!(initial("bark at the moon"), "B");
-        assert_eq!(initial("Bark at the Moon"), "B");
-    }
-
-    #[test]
-    fn cyrillic_keeps_its_own_letter() {
-        assert_eq!(initial("прощай"), "П");
-        assert_eq!(initial("Ялта"), "Я");
-    }
-
-    #[test]
-    fn digits_punctuation_and_emptiness_share_one_bucket() {
-        assert_eq!(initial("99 Luftballons"), "#");
-        assert_eq!(initial("!!!"), "#");
-        assert_eq!(initial(" leading space"), "#");
-        assert_eq!(initial(""), "#");
-    }
-
-    #[test]
-    fn multi_char_uppercase_is_kept_whole() {
-        assert_eq!(initial("ßeta"), "SS");
-    }
 }

@@ -27,6 +27,10 @@ settings-player-bar-transparent-detail = Seiten und Seitenleisten unter einer ma
 settings-player-bar-transparent-needs-blur = Schalte „Oberfläche weichzeichnen“ ein, damit Seiten unter einer mattierten Playerleiste durchscrollen
 settings-player-bar-time-left = Restzeit anzeigen
 settings-player-bar-time-left-detail = Die verbleibende Zeit des Songs herunterzählen, statt seine Länge anzuzeigen
+settings-seek-bar-style = Stil der Fortschrittsleiste
+settings-seek-bar-style-detail = Das Aussehen von Songfortschritt und Lautstärkeregler wählen
+settings-seek-bar-style-fluid = Fließend
+settings-seek-bar-style-classic = Klassisch
 settings-page-now-playing = Läuft gerade
 settings-page-lyrics = Songtext
 settings-page-playback = Wiedergabe
@@ -145,10 +149,6 @@ settings-motion = Bewegung reduzieren
 settings-motion-detail = Animationen und Übergänge der Oberfläche überspringen
 settings-pace = Animationsgeschwindigkeit
 settings-pace-detail = Wie schnell Animationen der Oberfläche ablaufen
-settings-saver = Bildrate inaktiver Fenster begrenzen
-settings-saver-detail = Änderungen werden nach einem Neustart von Sonora wirksam.
-settings-saver-lower = Bildratenlimit senken
-settings-saver-higher = Bildratenlimit erhöhen
 settings-corners = Ecken
 settings-corners-detail = Wie stark Flächen und Bedienelemente abgerundet sind
 settings-page-width = Seitenbreite
@@ -173,9 +173,6 @@ settings-provider = Dienst
 settings-provider-detail = Der Dienst, den Sonora beim Start öffnet
 settings-provider-last-used = Zuletzt verwendet
 settings-provider-account = { $provider } · { $account }
-settings-entries = Einträge der Seitenleiste
-settings-entries-detail = Die Bereiche, die in der Seitenleiste erscheinen
-settings-entries-pick = Einträge wählen
 settings-row-size = Zeilenhöhe
 settings-row-size-detail = Wie hoch die Zeilen in Songlisten sind
 settings-language = Sprache
@@ -228,8 +225,6 @@ settings-discord-name-album-artist = Album-Künstler
 settings-discord-name-artist-title = Künstler - Titel
 settings-discord-show-paused = Auch pausiert zeigen
 settings-discord-show-paused-detail = Den Status in deinem Discord-Profil lassen, während der Titel pausiert ist
-settings-discord-badge = Dienst-Abzeichen zeigen
-settings-discord-badge-detail = Den Status mit einem kleinen Symbol des Dienstes versehen, von dem der Titel stammt
 settings-discord-anonymous = Details verbergen
 settings-discord-anonymous-detail = Nur sagen, dass Musik läuft, ohne Titel, Künstler oder Cover
 settings-discord-hide-on-connect = Bei Spotify Connect ausblenden
@@ -413,7 +408,7 @@ settings-lyrics-for-local-files-detail = Metadaten aus lokalen Dateien verwenden
 settings-artwork-for-local-files = Cover für lokale Dateien
 settings-artwork-for-local-files-detail = Metadaten aus lokalen Dateien verwenden, um für deinen Discord-Status ein Cover bei Deezer zu finden
 settings-discord-upload-covers = Cover hochladen
-settings-discord-upload-covers-detail = Das Cover deines Servers oder deiner lokalen Dateien für 3 Stunden auf uguu.se hochladen, damit dein Status genau dieses Bild zeigt statt eines online gefundenen
+settings-discord-upload-covers-detail = Das Cover deines Servers oder deiner lokalen Dateien für 3 Stunden auf covers.sonorahq.org hochladen, damit dein Status genau dieses Bild zeigt statt eines online gefundenen
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Den Songtext Wort für Wort hervorheben, wenn Timings vorliegen
 settings-blur-lyrics = Inaktive Zeilen weichzeichnen
@@ -429,6 +424,8 @@ settings-lyrics-sample-fifth = Die fünfte Zeile
 settings-romanized-lyrics = Romanisierter Songtext
 settings-romanized-lyrics-detail = Lokal erzeugte Aussprache für ausgewählte Schriftsysteme anzeigen
 settings-romanization-writing-systems = Schriftsysteme
+settings-romanized-first = Romanisierung über dem Original
+settings-romanized-first-detail = Den romanisierten Text als Hauptzeile und das Original darunter anzeigen
 settings-lyrics-priority = Priorität der Anbieter
 settings-lyrics-priority-detail = Sonora zeigt synchronisierten Songtext aus der höchsten Quelle, die ihn hat
 settings-lyrics-word-synced-first = Wortgenauen Songtext bevorzugen
@@ -443,8 +440,7 @@ settings-lyrics-provider-jellyfin = Jellyfin
 settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
-settings-lyrics-provider-apple-music = Apple Music
-settings-lyrics-provider-musixmatch = Musixmatch
+settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -475,7 +471,6 @@ settings-provider-status-account = { $status } · { $account }
 settings-profile-account = { $provider } · { $account }
 settings-sign-out = Abmelden
 settings-lastfm = Last.fm
-settings-lastfm-detail = Seit dem 1. Dezember 2026 akzeptiert Last.fm nur noch Last.fm-Pro-Konten.
 settings-librefm = Libre.fm
 settings-listenbrainz = ListenBrainz
 settings-listenbrainz-detail = Füge ein Benutzer-Token aus deinen ListenBrainz-Einstellungen ein. Lass die Serveradresse leer, außer du betreibst ein eigenes ListenBrainz oder ein Tool wie multi-scrobbler.
@@ -489,7 +484,6 @@ settings-scrobble-on = Verbunden
 settings-scrobble-waiting = Warten auf den Browser…
 settings-scrobble-as = Scrobbeln als { $name }
 settings-scrobble-failed = Verbindung fehlgeschlagen
-settings-scrobble-key-refused = Schlüssel abgelehnt, braucht Last.fm Pro
 settings-scrobble-connect = Verbinden
 settings-scrobble-disconnect = Trennen
 settings-scrobble-title = { $service } verbinden
@@ -522,7 +516,7 @@ settings-team = Team
 settings-role-lead-maintainer = Leitender Betreuer
 settings-role-maintainer = Betreuer
 settings-role-contributor = Mitwirkender
-settings-notice = Copyright © 2026 Sonora Contributors. Sonora kommt ohne jede Gewährleistung. Es ist freie Software, und du darfst es unter den Bedingungen der GNU General Public License Version 3 oder später weitergeben. Sonora ist inoffiziell und steht in keiner Verbindung zu Spotify AB.
+settings-notice = Copyright © 2026 Sonora Contributors. Sonora kommt ohne jede Gewährleistung. Es ist freie Software, und du darfst es unter den Bedingungen der GNU General Public License Version 3 oder später weitergeben. Sonora ist ein inoffizieller Client.
 
 # themes
 theme-system = System
@@ -550,7 +544,6 @@ motion-never = Nie
 pace-slow = Langsam
 pace-base = Standard
 pace-quick = Schnell
-saver-off = Aus
 
 update-available = Sonora { $version } ist da
 update-detail = Du hast { $running }. Sieh dir an, was sich geändert hat, oder aktualisiere jetzt.
@@ -606,3 +599,72 @@ settings-downloading = Wird heruntergeladen…
 settings-installing = Wird installiert…
 
 settings-space-used = Belegter Speicher
+
+# keybinds (navigation)
+keybind-open-home = Zur Startseite
+keybind-open-history = Zum Verlauf
+keybind-open-songs = Zu Songs
+keybind-open-albums = Zu Alben
+keybind-open-artists = Zu Künstlern
+keybind-open-playlists = Zu Playlists
+keybind-open-radio = Zu Radio
+keybind-toggle-sidebar = Seitenleiste ein- oder ausblenden
+
+# ai / appearance
+settings-ai = Erfahre, wie wir KI in der Entwicklung einsetzen
+settings-background-image = Hintergrundbild
+settings-background-image-detail = Zeige ein Bild oder ein GIF hinter der ganzen App. Die Deckkraft bestimmt, wie stark es sichtbar ist
+settings-background-image-choose = Bild auswählen
+settings-background-image-change = Ändern
+settings-background-image-remove = Hintergrundbild entfernen
+
+# discord
+settings-discord-badge = Abzeichen
+settings-discord-badge-detail = Das kleine Bild auf dem Cover: der Dienst, von dem der Titel stammt, der Künstler oder Sonora
+settings-discord-badge-provider = Dienst
+settings-discord-badge-artist = Künstlerbild
+settings-discord-badge-off = Keins
+settings-discord-cover-official = Offiziellen Cover-Server verwenden
+settings-discord-cover-server-hint = https://covers.example.com
+settings-discord-display = Mitgliederliste
+settings-discord-display-detail = Was Freunde in der Mitgliederliste unter deinem Namen sehen: den Statusnamen, den Künstler oder den Titel
+settings-discord-show-album = Album anzeigen
+settings-discord-show-album-detail = Zeigt den Albumnamen in der Zeile unter dem Künstler
+settings-discord-preview-member-list = Vorschau der Discord-Mitgliederliste
+settings-discord-provider-button-warning = Erscheint nur bei Songs mit öffentlicher Seite, nicht bei lokalen Dateien oder Songs von deinem eigenen Server
+
+# last.fm / login / lyrics
+settings-lastfm-detail = Die Verbindung funktioniert auch ohne eigenen Schlüssel. Wenn du trotzdem einen verwenden möchtest: Last.fm vergibt neue Schlüssel nur an Last.fm-Pro-Konten.
+settings-launch-at-login = Beim Anmelden öffnen
+settings-launch-at-login-detail = Sonora beim Anmelden am Computer starten
+settings-lyrics-provider-genius = Genius
+settings-lyrics-provider-unison = Unison
+
+# panels / provider / radio
+settings-panels-detail = Ordne Titelleiste, Seitenleiste und Playerleiste an
+settings-provider-edit = Server bearbeiten
+settings-provider-plan-refused = Aktiv · Kostenpflichtiges Abo nötig
+settings-radio-stations = Radiosender
+settings-radio-stations-detail = Internetradio, das du über seine Stream-Adresse empfängst. Sobald du einen Sender hinzufügst, erscheint Radio in der Seitenleiste
+settings-radio-stations-none = Noch keine Sender
+
+# library / scale / scrobble
+settings-rescan-tooltip = Kompletter Bibliotheks-Scan
+settings-scale = Oberfläche skalieren
+settings-scale-detail = Mach alles größer oder kleiner, inklusive Symbole und Abstände, so wie die eigene Skalierung des Displays
+settings-scale-smaller = Oberfläche verkleinern
+settings-scale-larger = Oberfläche vergrößern
+settings-scrobble-key-refused = API-Schlüssel abgelehnt
+settings-scrobble-own-key = Eigenen API-Schlüssel verwenden
+
+# playback / metadata / team / soloist
+settings-skip-ai-music = KI-Musik blockieren
+settings-skip-ai-music-detail = Entfernt Songs aus Warteschlange und Radio, die dein Streamingdienst oder eine Community-Liste als KI-generiert markiert. Ein Song, den du selbst startest, wird trotzdem abgespielt
+settings-team-others = { $count ->
+    [one] und { $count } weiterer Mitwirkender
+   *[other] und { $count } weitere Mitwirkende
+}
+settings-update-metadata = Metadaten aktualisieren
+settings-update-metadata-tooltip = Aktualisiert nur Songs, bei denen sich das Änderungsdatum geändert hat
+soloist-pair-manual = Soloist konnte sich nicht selbst anmelden. Wähle ihn stattdessen in einer Spotify-App aus.
+soloist-signing-in = Soloist wird bei deinem Spotify-Konto angemeldet…
