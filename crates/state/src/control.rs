@@ -1539,7 +1539,6 @@ mod tests {
                 text: "sayonara\n\n".to_owned(),
                 ..Default::default()
             }),
-            translated: None,
         });
         let snapshot = at(&held, 3);
         assert!(!snapshot.synced);
