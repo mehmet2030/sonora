@@ -276,7 +276,7 @@ pub(crate) fn keep_large(track: &Track, client: Option<Arc<dyn MusicApi>>, io: &
     let (Some(album), Some(thumbnail)) = (&track.album_id, &track.cover) else {
         return;
     };
-    if !thumbnail.starts_with("http") || stored_art(album, Some(&**thumbnail)).is_some() {
+    if !thumbnail.starts_with("http") || stored_art(album, Some(&*thumbnail)).is_some() {
         return;
     }
     let album = album.clone();
@@ -301,7 +301,7 @@ pub(crate) fn keep_large(track: &Track, client: Option<Arc<dyn MusicApi>>, io: &
             },
         };
         if let Some(large) = large.filter(|large| large.starts_with("http")) {
-            store_art(&album, Some(&**thumbnail), &large, full.as_deref()).await;
+            store_art(&album, Some(&*thumbnail), &large, full.as_deref()).await;
         }
     });
 }
@@ -389,7 +389,9 @@ async fn fetch_cover(dir: &PathBuf, album: &ItemId, kind: &str, url: &str) -> Op
     };
     let mut hasher = Sha256::new();
     hasher.update(album.as_str().as_bytes());
-    let name = format!("{:x}-{kind}.{extension}", hasher.finalize());
+    let digest = hasher.finalize();
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let name = format!("{hex}-{kind}.{extension}");
     std::fs::create_dir_all(dir).ok()?;
     let path = dir.join(name);
     std::fs::write(&path, &bytes).ok()?;

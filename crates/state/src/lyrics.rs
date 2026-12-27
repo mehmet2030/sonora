@@ -2406,8 +2406,6 @@ struct HeldAnswer {
     #[serde(default)]
     duration: Option<Duration>,
     #[serde(default)]
-    isrc: Option<music::Isrc>,
-    #[serde(default)]
     writers: Vec<String>,
     #[serde(default)]
     attribution: Option<music::LyricsAttribution>,
@@ -2425,7 +2423,6 @@ impl HeldAnswer {
             artist: self.artist,
             album: self.album,
             duration: self.duration,
-            isrc: self.isrc,
             writers: self.writers,
             attribution: self.attribution,
         })

@@ -315,11 +315,13 @@ fn offline_rows(provider: &str) -> Vec<OfflineRow> {
         Ok(rows) => rows
             .filter_map(|row| row.ok())
             .filter_map(|(manual, seen_at, json)| {
-                serde_json::from_str::<Track>(&json).ok().map(|track| OfflineRow {
-                    track,
-                    manual,
-                    seen_at,
-                })
+                serde_json::from_str::<Track>(&json)
+                    .ok()
+                    .map(|track| OfflineRow {
+                        track,
+                        manual,
+                        seen_at,
+                    })
             })
             .collect(),
         Err(error) => {
