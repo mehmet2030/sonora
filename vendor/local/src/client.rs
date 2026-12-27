@@ -2,7 +2,7 @@ use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -621,6 +621,7 @@ impl MusicApi for LocalClient {
         let artist = self
             .artist_by_id(artist_id)
             .ok_or_else(|| anyhow!("cannot find local artist {artist_id}"))?;
+        let scanned = self.scanned.read().unwrap();
         let albums: Vec<Album> = scanned
             .albums
             .iter()

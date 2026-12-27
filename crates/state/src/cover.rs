@@ -276,7 +276,7 @@ pub(crate) fn keep_large(track: &Track, client: Option<Arc<dyn MusicApi>>, io: &
     let (Some(album), Some(thumbnail)) = (&track.album_id, &track.cover) else {
         return;
     };
-    if !thumbnail.starts_with("http") || stored_art(album, Some(&*thumbnail)).is_some() {
+    if !thumbnail.starts_with("http") || stored_art(album, track.cover.as_deref()).is_some() {
         return;
     }
     let album = album.clone();
