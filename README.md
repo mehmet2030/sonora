@@ -9,8 +9,6 @@
   ·
   <a href="https://sonorahq.org/docs">Docs</a>
   ·
-  <a href="https://sonorahq.org/docs/roadmap">Roadmap</a>
-  ·
   <a href="https://sonorahq.org/faq">FAQ</a>
 </p>
 
@@ -148,8 +146,8 @@ Configuration with NixOS or Home Manager is provided by the module under `progra
   programs.sonora = {
     enable = true;
     settings = {
-      provider = "youtube";
-      gapless = true;
+      general.provider = "youtube";
+      playback.gapless = true;
       appearance.theme = "dark";
     };
   };
@@ -197,24 +195,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1425/1425 | 100% |
-| Deutsch (`de`) | 1425/1425 | 100% |
-| Español (`es`) | 1425/1425 | 100% |
-| Français (`fr`) | 1425/1425 | 100% |
-| Italiano (`it`) | 1425/1425 | 100% |
-| Bahasa Indonesia (`id`) | 1425/1425 | 100% |
-| 日本語 (`ja`) | 1425/1425 | 100% |
-| 한국어 (`ko`) | 1425/1425 | 100% |
-| Русский (`ru`) | 1425/1425 | 100% |
-| Українська (`uk`) | 1425/1425 | 100% |
-| Polski (`pl`) | 1425/1425 | 100% |
-| Čeština (`cs`) | 1425/1425 | 100% |
-| Português (Brasil) (`pt-BR`) | 1425/1425 | 100% |
-| Português (Portugal) (`pt-PT`) | 1425/1425 | 100% |
-| 简体中文 (`zh-CN`) | 1425/1425 | 100% |
-| Türkçe (`tr`) | 1425/1425 | 100% |
-| Shqip (`sq`) | 1425/1425 | 100% |
-| Tiếng Việt (`vi`) | 1425/1425 | 100% |
+| English (`en-US`) | 1763/1763 | 100% |
+| Deutsch (`de`) | 1756/1763 | 100% |
+| Español (`es`) | 1669/1763 | 95% |
+| Català (`ca`) | 1429/1763 | 81% |
+| Français (`fr`) | 1396/1763 | 79% |
+| Italiano (`it`) | 1396/1763 | 79% |
+| Bahasa Indonesia (`id`) | 1681/1763 | 95% |
+| 日本語 (`ja`) | 1396/1763 | 79% |
+| 한국어 (`ko`) | 1756/1763 | 100% |
+| Русский (`ru`) | 1475/1763 | 84% |
+| Українська (`uk`) | 1415/1763 | 80% |
+| Polski (`pl`) | 1396/1763 | 79% |
+| Čeština (`cs`) | 1496/1763 | 85% |
+| Português (Brasil) (`pt-BR`) | 1396/1763 | 79% |
+| Português (Portugal) (`pt-PT`) | 1396/1763 | 79% |
+| 简体中文 (`zh-CN`) | 1396/1763 | 79% |
+| 繁體中文 (`zh-TW`) | 1666/1763 | 94% |
+| Türkçe (`tr`) | 1687/1763 | 96% |
+| Shqip (`sq`) | 1396/1763 | 79% |
+| Tiếng Việt (`vi`) | 1396/1763 | 79% |
+| فارسی (`fa`) | 1722/1763 | 98% |
 
 <!-- i18n:end -->
 
@@ -257,8 +258,7 @@ Copyright (C) 2026 Sonora Contributors.
 Sonora is free software, released under the [GNU General Public License version
 3 or later](COPYING).
 
-Sonora is an unofficial client and is not affiliated with, endorsed by, or
-sponsored by Spotify AB.
+Sonora is an unofficial client.
 
 The binary also embeds the [Inter](https://github.com/rsms/inter) typeface (SIL
 Open Font License 1.1) and four interchangeable icon sets:

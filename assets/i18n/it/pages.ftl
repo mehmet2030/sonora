@@ -94,7 +94,6 @@ artist-filter-singles = Singoli
 artist-filter-eps = EP
 artist-appears-on = Appare in
 album-also-like = Potrebbe piacerti anche
-album-tab-artists = Artisti
 album-label = ℗ { $label }
 
 # user profile page
@@ -107,8 +106,6 @@ user-following = { $count ->
     [one] { $value } seguito
    *[other] { $value } seguiti
 }
-user-playlists = Playlist pubbliche
-user-playlists-empty = Ancora nessuna playlist pubblica
 
 # home page
 home-quick-picks = Scelte rapide
@@ -138,7 +135,6 @@ search-best-match = Miglior risultato
 search-no-matches = Nessun risultato
 search-results = Risultati
 search-artists = Artisti
-search-albums-playlists = Album e playlist
 search-tag = { $kind } ·
 search-saved = { $count ->
     [one] { $count } brano in libreria
@@ -148,28 +144,15 @@ search-saved = { $count ->
 # song page
 song-eyebrow = Brano
 song-view-album = Mostra album
-song-about = Informazioni sul brano
-song-album = Album
 song-album-artist = Artista album
-song-released = Pubblicato
-song-streams = Stream
 song-position = Posizione
 song-label = Etichetta
-song-popularity = Popolarità
-song-disc-track = Disco { $disc }, traccia { $track }
-song-track = Traccia { $track }
 song-credits = Crediti
 song-performed-by = Interpretato da
-song-details = Generi e dettagli
-song-genres = Generi
 song-tempo = Tempo
-song-moods = Atmosfere
-song-tags = Tag
 song-language = Lingua
-song-content = Contenuto
 song-explicit = Esplicito
 song-local = File locale
-song-clean = Pulito
 artist-about = Sull'artista
 artist-about-fallback = Esplora i brani popolari e le pubblicazioni dell'artista.
 artist-about-open = Vai all'artista
@@ -198,3 +181,4 @@ tags-composer = Compositore
 tags-publisher = Editore
 tags-isrc = ISRC
 tags-comment = Commento
+tags-keep-dates = Mantieni data del file

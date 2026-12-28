@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Hsla, Pixels, SharedString, StyleRefinement, Window, px};
 
-use crate::button::Button;
+use crate::button::{Button, Scale};
 use crate::menu::{Menu, MenuItem, TRIGGER_GAP};
 use crate::popover::{Open, Popover, Popovers};
 use crate::scrollbar::Scrollbar;
@@ -13,6 +13,7 @@ enum Face {
     Label(SharedString),
     Plain(SharedString),
     Icon(&'static str),
+    Picture(AnyElement),
 }
 
 #[derive(IntoElement)]
@@ -33,10 +34,18 @@ pub struct Picker {
     /// How far the trigger's icon is turned, in turns.
     turn: f32,
     selected: bool,
-    small: bool,
-    /// Draws a labelled trigger without its outline, like the icon buttons around it.
+    scale: Scale,
+    /// Draws a labelled trigger without its fill, like the icon buttons around it.
     ghost: bool,
+    /// Whether the trigger takes the quieter fill, see [`Button::quiet`].
+    quiet: bool,
+    /// Whether an icon trigger is filled, see [`Picker::filled`].
+    filled: bool,
+    /// Whether an icon trigger keeps its padding's room, see [`Button::barred`].
+    barred: bool,
     width: Pixels,
+    /// Lets the menu grow past `width` to fit its widest row, so `width` is only its floor.
+    fit: bool,
     left: bool,
     sticky: bool,
     disabled: bool,
@@ -67,9 +76,13 @@ impl Picker {
             status: None,
             turn: 0.,
             selected: false,
-            small: true,
+            scale: Scale::Small,
             ghost: false,
+            quiet: false,
+            filled: false,
+            barred: false,
             width: Self::REGULAR,
+            fit: false,
             left: false,
             sticky: false,
             disabled: false,
@@ -84,6 +97,14 @@ impl Picker {
     pub fn icon(key: &'static str, group: &Popovers, icon: &'static str) -> Self {
         Self {
             face: Face::Icon(icon),
+            ..Self::new(key, group, "")
+        }
+    }
+
+    /// An icon trigger that draws `picture` where the icon would be, such as an avatar.
+    pub fn picture(key: &'static str, group: &Popovers, picture: impl IntoElement) -> Self {
+        Self {
+            face: Face::Picture(picture.into_any_element()),
             ..Self::new(key, group, "")
         }
     }
@@ -145,19 +166,44 @@ impl Picker {
         self
     }
 
-    /// Drops the outline of a labelled trigger, for one that sits among ghost buttons.
+    /// Drops the fill of a labelled trigger, for one that sits among ghost buttons.
     pub fn ghost(mut self) -> Self {
         self.ghost = true;
         self
     }
 
+    /// Quiets the fill of a trigger that spans its row, see [`Button::quiet`].
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
+    }
+
+    /// Makes the trigger as tall as a regular button.
     pub fn large(mut self) -> Self {
-        self.small = false;
+        self.scale = Scale::Regular;
+        self
+    }
+
+    /// Makes the trigger an icon of a bar, see [`Button::barred`].
+    pub fn barred(mut self) -> Self {
+        self.barred = true;
+        self
+    }
+
+    /// Fills an icon trigger, for one that stands among filled buttons.
+    pub fn filled(mut self) -> Self {
+        self.filled = true;
         self
     }
 
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = width;
+        self
+    }
+
+    /// Sizes the menu to its widest row, never narrower than the picker's width.
+    pub fn fit(mut self) -> Self {
+        self.fit = true;
         self
     }
 
@@ -234,9 +280,13 @@ impl RenderOnce for Picker {
             status,
             turn,
             selected,
-            small,
+            scale,
             ghost,
+            quiet,
+            filled,
+            barred,
             width,
+            fit,
             left,
             sticky,
             disabled,
@@ -248,27 +298,29 @@ impl RenderOnce for Picker {
         } = self;
 
         let theme = *cx.theme();
-        let drop = match small {
-            true => theme.metrics.control_small,
-            false => theme.metrics.control,
-        } + TRIGGER_GAP;
+        let drop = scale.height(&theme.metrics) + TRIGGER_GAP;
 
         let button = match face {
             Face::Label(current) => Button::new(SharedString::from(format!("{key}-picker")))
                 .label(current)
                 .trailing("icons/chevron-down.svg")
-                .outline(),
+                .secondary(),
             Face::Plain(label) => Button::new(SharedString::from(format!("{key}-picker")))
                 .label(label)
-                .outline(),
+                .secondary(),
             Face::Icon(icon) => Button::new(SharedString::from(format!("{key}-picker")))
                 .icon(icon)
                 .ghost(),
+            Face::Picture(picture) => Button::new(SharedString::from(format!("{key}-picker")))
+                .leading(picture)
+                .ghost(),
         };
         let button = button
-            .steady()
-            .when(small, Button::small)
+            .scaled(scale)
+            .when(barred, Button::barred)
+            .when(filled, Button::secondary)
             .when(ghost, Button::ghost)
+            .when(quiet, Button::quiet)
             .when_some(name.clone(), Button::name)
             .when_some(leading, Button::leading)
             .when_some(tooltip, |button, key| match above {
@@ -288,7 +340,10 @@ impl RenderOnce for Picker {
                     Scrollbar::inset().watching(view)
                 });
             Menu::new(SharedString::from(id))
-                .w(width)
+                .map(|menu| match fit {
+                    true => menu.min_w(width),
+                    false => menu.w(width),
+                })
                 .scrollbar(scrollbar)
                 .when_some(scroll_after, |menu, height| menu.max_h(height))
         };

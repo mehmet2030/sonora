@@ -71,6 +71,10 @@ login-offline-use = Продовжити офлайн
 
 # album and playlist pages
 
+# playlist folder page
+folder-empty = Ця папка порожня
+folder-missing = Цієї папки більше немає у вашій медіатеці
+
 # artist page
 artist-eyebrow = Виконавець
 artist-monthly-listeners = { $count ->
@@ -99,7 +103,6 @@ artist-filter-singles = Сингли
 artist-filter-eps = EP
 artist-appears-on = З'являється в
 album-also-like = Вам також може сподобатися
-album-tab-artists = Артисти
 album-label = ℗ { $label }
 
 # user profile page
@@ -114,8 +117,6 @@ user-following = { $count ->
     [few] { $value } підписки
    *[other] { $value } підписок
 }
-user-playlists = Публічні плейлісти
-user-playlists-empty = Поки немає публічних плейлістів
 
 # home page
 home-quick-picks = Швидкий вибір
@@ -145,7 +146,6 @@ search-best-match = Найкращий збіг
 search-no-matches = Нічого не знайдено
 search-results = Результати
 search-artists = Виконавці
-search-albums-playlists = Альбоми та плейлисти
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -157,28 +157,15 @@ search-saved =
 # song page
 song-eyebrow = Трек
 song-view-album = Відкрити альбом
-song-about = Про трек
-song-album = Альбом
 song-album-artist = Виконавець альбому
-song-released = Дата виходу
-song-streams = Прослуховування
 song-position = Позиція
 song-label = Лейбл
-song-popularity = Популярність
-song-disc-track = Диск { $disc }, трек { $track }
-song-track = Трек { $track }
 song-credits = Автори
 song-performed-by = Виконання
-song-details = Жанри та деталі
-song-genres = Жанри
 song-tempo = Темп
-song-moods = Настрій
-song-tags = Теги
 song-language = Мова
-song-content = Контент
 song-explicit = Ненормативна лексика
 song-local = Локальний файл
-song-clean = Без обмежень
 artist-about = Про виконавця
 artist-about-fallback = Послухайте популярні треки та релізи виконавця.
 artist-about-open = Перейти до виконавця
@@ -207,3 +194,4 @@ tags-composer = Композитор
 tags-publisher = Видавець
 tags-isrc = ISRC
 tags-comment = Коментар
+tags-keep-dates = Зберегти дату файлу

@@ -91,7 +91,6 @@ artist-filter-singles = Đĩa đơn
 artist-filter-eps = EP
 artist-appears-on = Xuất hiện trong
 album-also-like = Có thể bạn cũng thích
-album-tab-artists = Nghệ sĩ
 album-label = ℗ { $label }
 
 # user profile page
@@ -102,8 +101,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] Đang theo dõi { $value }
 }
-user-playlists = Danh sách phát công khai
-user-playlists-empty = Chưa có danh sách phát công khai nào
 
 # home page
 home-quick-picks = Lựa chọn nhanh
@@ -133,7 +130,6 @@ search-best-match = Kết quả phù hợp nhất
 search-no-matches = Không có kết quả phù hợp
 search-results = Kết quả
 search-artists = Nghệ sĩ
-search-albums-playlists = Album và danh sách phát
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -143,28 +139,15 @@ search-saved =
 # song page
 song-eyebrow = Bài hát
 song-view-album = Xem album
-song-about = Giới thiệu bài hát
-song-album = Album
 song-album-artist = Nghệ sĩ album
-song-released = Phát hành
-song-streams = Lượt phát
 song-position = Vị trí
 song-label = Hãng đĩa
-song-popularity = Mức độ phổ biến
-song-disc-track = Đĩa { $disc }, bài { $track }
-song-track = Bài { $track }
 song-credits = Ghi công
 song-performed-by = Trình bày bởi
-song-details = Thể loại và chi tiết
-song-genres = Thể loại
 song-tempo = Nhịp độ
-song-moods = Tâm trạng
-song-tags = Thẻ
 song-language = Ngôn ngữ
-song-content = Nội dung
 song-explicit = Tục tĩu
 song-local = Tệp cục bộ
-song-clean = Không tục tĩu
 artist-about = Giới thiệu nghệ sĩ
 artist-about-fallback = Khám phá các bài hát và bản phát hành nổi bật của nghệ sĩ.
 artist-about-open = Chuyển đến nghệ sĩ
@@ -193,3 +176,4 @@ tags-composer = Nhà soạn nhạc
 tags-publisher = Nhà phát hành
 tags-isrc = ISRC
 tags-comment = Ghi chú
+tags-keep-dates = Giữ ngày của tệp

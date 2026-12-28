@@ -10,10 +10,12 @@ use gpui::{Context, Entity, Pixels, Render, SharedString, Window, div, px, svg};
 use i18n::t;
 use music::Contributor;
 use music::connect::JamMember;
-use state::{Devices, Listening, Sonora};
-use ui::{ActiveTheme as _, Button, Glowing as _, Text, eyebrow, snapped, vacant};
+use router::Link as _;
+use state::{Devices, Listening, Shelf, Sonora, member_account};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Smooth as _, Text, snapped};
 
 use crate::chrome::{jam, session};
+use crate::shared::account::account_page;
 
 /// How many faces the summary shows before it counts the rest.
 const FACES: usize = 6;
@@ -79,28 +81,25 @@ impl Members {
 
     /// The buttons under the faces: the session's code to copy and the way out, or the Jam's.
     fn actions(&self, gathering: Gathering) -> Vec<Button> {
+        let action = |id, icon, label| Button::new(id).ghost().small().icon(icon).label(label);
         match gathering {
             Gathering::Session { code, hosting, .. } => {
                 let listening = self.listening.clone();
                 vec![
-                    Button::new("members-code")
-                        .ghost()
-                        .small()
-                        .icon("icons/copy.svg")
-                        // the code itself stays off screen, where anyone looking could read it
-                        .label(t!("devices-session-copy"))
+                    // the code itself stays off screen, where anyone looking could read it
+                    action("members-code", "icons/copy.svg", t!("devices-session-copy"))
                         .on_click(move |_, _, cx| session::copy_code(&code, cx)),
-                    Button::new("members-leave")
-                        .ghost()
-                        .small()
-                        .icon("icons/log-out.svg")
-                        .label(match hosting {
+                    action(
+                        "members-leave",
+                        "icons/log-out.svg",
+                        match hosting {
                             true => t!("devices-session-end"),
                             false => t!("devices-session-leave"),
-                        })
-                        .on_click(move |_, _, cx| {
-                            listening.update(cx, |listening, cx| listening.leave(cx))
-                        }),
+                        },
+                    )
+                    .on_click(move |_, _, cx| {
+                        listening.update(cx, |listening, cx| listening.leave(cx))
+                    }),
                 ]
             }
             Gathering::Jam { owner, link } => {
@@ -108,26 +107,20 @@ impl Members {
                 let mut actions = Vec::new();
                 if let Some(link) = link {
                     actions.push(
-                        Button::new("members-jam-copy")
-                            .ghost()
-                            .small()
-                            .icon("icons/copy.svg")
-                            .label(t!("devices-jam-copy"))
+                        action("members-jam-copy", "icons/copy.svg", t!("devices-jam-copy"))
                             .on_click(move |_, _, cx| jam::copy_link(&link, cx)),
                     );
                 }
                 actions.push(
-                    Button::new("members-jam-leave")
-                        .ghost()
-                        .small()
-                        .icon("icons/log-out.svg")
-                        .label(match owner {
+                    action(
+                        "members-jam-leave",
+                        "icons/log-out.svg",
+                        match owner {
                             true => t!("devices-jam-end"),
                             false => t!("devices-jam-leave"),
-                        })
-                        .on_click(move |_, _, cx| {
-                            devices.update(cx, |devices, cx| devices.leave(cx))
-                        }),
+                        },
+                    )
+                    .on_click(move |_, _, cx| devices.update(cx, |devices, cx| devices.leave(cx))),
                 );
                 actions
             }
@@ -146,7 +139,7 @@ impl Render for Members {
             // The title starts where the queue's section labels do.
             .pl_4()
             .pr_2()
-            .child(eyebrow(t!("members-title"), cx));
+            .child(Label::new(t!("members-title")).eyebrow());
         let root = div()
             .id("members")
             .role(Role::Complementary)
@@ -160,10 +153,9 @@ impl Render for Members {
 
         let Some((gathering, people)) = self.gathering(cx) else {
             return root.child(
-                vacant(t!("members-empty"), cx)
-                    .id("members-empty")
-                    .role(Role::Label)
-                    .aria_value(t!("members-empty"))
+                Label::new(t!("members-empty"))
+                    .vacant()
+                    .spoken("members-empty")
                     .flex_1(),
             );
         };
@@ -190,19 +182,40 @@ impl Render for Members {
         let ring = snapped(PICK_RING, window);
         let ring_gap = snapped(PICK_GAP, window);
         let rows = people.iter().enumerate().map(|(index, member)| {
-            let picked = picker.as_deref() == Some(member.id.as_str());
+            let picked = picker.as_deref() == Some(member_account(member));
             let id = member.id.clone();
             // the listener reads as "You", the way the list in a Jam names them
             let shown: SharedString = match member.you {
                 true => t!("devices-jam-you"),
                 false => SharedString::from(jam::name(member).to_owned()),
             };
+            // the mark on the face is read out with the name
+            let spoken = match member.provider.as_deref() {
+                Some(slug) => {
+                    let service = Sonora::global(cx)
+                        .session
+                        .read(cx)
+                        .account(slug)
+                        .map_or(slug, |(name, _)| name);
+                    t!(
+                        "members-listens-on",
+                        name = shown.as_ref(),
+                        service = service
+                    )
+                }
+                None => shown.clone(),
+            };
+            // a Sonora Session names people by ids of its own, which lead to no account
+            let page = match session {
+                true => None,
+                false => account_page(member_account(member), Shelf::Streaming, cx),
+            };
             let devices = devices.clone();
             let listening = listening.clone();
             div()
                 .id(SharedString::from(format!("member-{}", member.id)))
                 .role(Role::ListItem)
-                .aria_label(shown.clone())
+                .aria_label(spoken)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(count)
                 .when(picked, |this| this.aria_description(t!("members-picked")))
@@ -211,7 +224,7 @@ impl Render for Members {
                 .gap_2()
                 .h(theme.metrics.row)
                 .px_2()
-                .rounded(theme.radius)
+                .smooth(theme.radius)
                 .child(
                     div()
                         .flex_none()
@@ -222,9 +235,34 @@ impl Render for Members {
                             true => theme.primary,
                             false => gpui::transparent_black(),
                         })
-                        .child(jam::face(member, theme.metrics.control_small)),
+                        .child(
+                            div()
+                                .relative()
+                                .child(jam::face(member, theme.metrics.control_small))
+                                .when_some(member.provider.as_deref(), |this, slug| {
+                                    this.child(jam::mark(
+                                        slug,
+                                        theme.metrics.control_small,
+                                        theme.sidebar,
+                                        window,
+                                        cx,
+                                    ))
+                                }),
+                        ),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(shown))
+                .child(
+                    div().flex().flex_1().min_w_0().child(
+                        div()
+                            .id("member-name")
+                            .min_w_0()
+                            .when_some(page, |this, page| {
+                                this.aria_label(shown.clone())
+                                    .hover(|style| style.underline())
+                                    .link(page)
+                            })
+                            .child(ui::ClippedText::new("name", shown)),
+                    ),
+                )
                 .when(picked, |this| {
                     this.child(
                         svg()
@@ -287,10 +325,10 @@ impl Render for Members {
                         .child(
                             div()
                                 .max_w_full()
-                                .truncate()
+                                .min_w_0()
                                 .text_size(theme.text(Text::Small))
                                 .text_color(theme.muted_foreground)
-                                .child(status),
+                                .child(ui::ClippedText::new("status", status)),
                         ),
                 )
                 .child(

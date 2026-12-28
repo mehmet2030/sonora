@@ -23,12 +23,12 @@
 //! entity, since its field div carries the role itself.
 //!
 //! The same goes for the nodes nested below a primitive's own: the named
-//! trigger of a `Popover` face, the Tab buttons of a `TabBar`, the positions of
-//! menu items, the Link and Label items of `InlineLinks`, the two Slider
-//! handles of a `RangeScrubber`, the window control and rail arrow buttons, and
-//! the sort state and focused row of a `Table`. `InfoCard`, `Fact`, `Notice`,
-//! `Vacancy` and `Kbd` return an `AnyElement` once `spoken` gives them an id,
-//! so they are manual passes too.
+//! trigger of a `Popover` face, the two named Button halves of a `SplitButton`,
+//! the Tab buttons of a `TabBar`, the positions of menu items, the Link and Label items of `InlineLinks`, the two Slider
+//! handles of a `RangeScrubber`, the named Tab dots of a `PageDots`, the window
+//! control and rail arrow buttons, and the sort state and focused row of a
+//! `Table`. `InfoCard`, `Fact`, `Notice`, `Vacancy` and `Kbd` return an
+//! `AnyElement` once `spoken` gives them an id, so they are manual passes too.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -36,12 +36,12 @@ use gpui::{
     App, AppContext as _, Context, Element, InteractiveElement as _, IntoElement, Render,
     RenderOnce, StatefulInteractiveElement as _, TestAppContext, Window,
     accesskit::{Action, Node, Role},
-    div,
+    div, px,
 };
 use ui::{
-    Button, Card, Checkbox, DraggedPin, Field, Form, Glowing as _, Input, OptionCard, OtpInput,
-    Pin, PinKind, Pinnable as _, Radio, RangeScrubber, RangeState, Scrubber, ScrubberState, Spot,
-    Theme, Toast,
+    Button, Card, Checkbox, DraggedPin, Field, Form, Glowing as _, Hint, Input, Label, Menu,
+    MenuItem, OptionCard, OtpInput, PageDots, Pin, PinKind, Pinnable as _, Popovers, Radio,
+    RangeScrubber, RangeState, Scrubber, ScrubberState, SplitButton, Spot, Swell, Theme, Toast,
 };
 
 /// Formats what the frame builder would put in the tree for `element`.
@@ -189,6 +189,27 @@ async fn named_button_reads_its_label_as_description(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn hint_reads_as_image_named_by_its_words(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Hint::new("subsonic", "For Navidrome")
+            .render(window, cx)
+            .into_element();
+        snapshot("hint", &element)
+    });
+    let lines = rendered(&lines, "hint");
+    assert!(
+        lines.iter().any(|line| line.contains("role=Image")),
+        "hint exposes no Role::Image, screen readers skip it: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("name=Some(\"For Navidrome\")")),
+        "hint is not named by its words, screen readers announce nothing: {lines:?}"
+    );
+}
+
+#[gpui::test]
 async fn checkbox_advertises_role_and_state(cx: &mut TestAppContext) {
     let lines = open_probe(cx, |window, cx| {
         let element = Checkbox::new("shuffle", true)
@@ -223,6 +244,45 @@ async fn scrubber_advertises_role_and_value(cx: &mut TestAppContext) {
     assert!(
         lines.iter().any(|line| line.contains("0.5")),
         "scrubber exposes no numeric value, screen readers cannot announce position: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn swelling_scrubber_stays_a_slider(cx: &mut TestAppContext) {
+    let state = ScrubberState::new("seek");
+    let lines = open_probe(cx, move |window, cx| {
+        let element = Scrubber::new(&state, 0.5)
+            .swells(Swell::Slim)
+            .name("Song position")
+            .on_move(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        snapshot("swelling-scrubber", &element)
+    });
+    let lines = rendered(&lines, "swelling-scrubber");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Slider") && line.contains("step=true")),
+        "a scrubber without a thumb is no slider a screen reader can step: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn page_dots_advertise_what_they_page(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = PageDots::new("pages", 4, 1.)
+            .name("Pages of Recently played")
+            .on_pick(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        snapshot("page-dots", &element)
+    });
+    let lines = rendered(&lines, "page-dots");
+    assert!(
+        lines.iter().any(|line| line.contains("role=TabList")
+            && line.contains("name=Some(\"Pages of Recently played\")")),
+        "page dots do not say what they page: {lines:?}"
     );
 }
 
@@ -358,9 +418,33 @@ async fn labelled_field_reads_as_a_group_named_for_its_label(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+async fn required_field_says_so_beside_its_label(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let control = cx.new(|cx| Input::new("common-search", cx));
+        let element = Field::new(&control, cx)
+            .label("Server address")
+            .required(true)
+            .render(window, cx)
+            .into_element();
+        snapshot("required", &element)
+    });
+    let lines = rendered(&lines, "required");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("name=Some(\"Server address\")")
+                && line.contains("description=Some(\"Required\")")),
+        "required field never tells screen readers it is required: {lines:?}"
+    );
+}
+
+#[gpui::test]
 async fn spoken_text_names_itself_from_its_value(cx: &mut TestAppContext) {
-    let lines = open_probe(cx, |_, _| {
-        let element = ui::spoken("version", "0.45.0").into_element();
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("0.45.0")
+            .spoken("version")
+            .render(window, cx)
+            .into_element();
         snapshot("spoken", &element)
     });
     let lines = rendered(&lines, "spoken");
@@ -376,10 +460,34 @@ async fn spoken_text_names_itself_from_its_value(cx: &mut TestAppContext) {
     );
 }
 
+/// The text of a label cut short is drawn by an element screen readers know nothing of, so the
+/// label itself has to say it.
+#[gpui::test]
+async fn label_cut_short_reads_whole(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("A song name with no room for its end")
+            .truncate()
+            .spoken("song-name")
+            .render(window, cx)
+            .into_element();
+        snapshot("cut-label", &element)
+    });
+    let lines = rendered(&lines, "cut-label");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Label") && line.contains("no room for its end")),
+        "a label cut short is not read whole: {lines:?}"
+    );
+}
+
 #[gpui::test]
 async fn steady_text_speaks_only_its_value(cx: &mut TestAppContext) {
-    let lines = open_probe(cx, |_, _| {
-        let element = ui::spoken_steady("rate", "48 kHz", ["44.1 kHz".into(), "192 kHz".into()])
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("48 kHz")
+            .steady(["44.1 kHz".into(), "192 kHz".into()])
+            .spoken("rate")
+            .render(window, cx)
             .into_element();
         snapshot("spoken-steady", &element)
     });
@@ -393,6 +501,25 @@ async fn steady_text_speaks_only_its_value(cx: &mut TestAppContext) {
     assert!(
         !lines.iter().any(|line| line.contains("192 kHz")),
         "steady text announces the widths it only measures: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn said_text_speaks_in_place_of_what_it_shows(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("-3:21")
+            .spoken("left")
+            .said("3 minutes 21 seconds left")
+            .render(window, cx)
+            .into_element();
+        snapshot("spoken-said", &element)
+    });
+    let lines = rendered(&lines, "spoken-said");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("name=Some(\"3 minutes 21 seconds left\")")),
+        "said text is not what screen readers hear: {lines:?}"
     );
 }
 
@@ -477,6 +604,34 @@ async fn button_advertises_expanded_and_toggled_state(cx: &mut TestAppContext) {
             .iter()
             .any(|line| line.contains("expanded=Some(false)")),
         "menu button does not say whether its menu is open: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn split_button_groups_its_halves_only_while_split(cx: &mut TestAppContext) {
+    let split = |menu: Option<Menu>| {
+        move |window: &mut Window, cx: &mut App| {
+            let action = Button::new("resume").label("Resume").primary();
+            let button = SplitButton::new("play", &Popovers::default(), action);
+            let button = match menu {
+                Some(menu) => button.menu("common-more", menu),
+                None => button,
+            };
+            snapshot("split-button", &button.render(window, cx).into_element())
+        }
+    };
+    let menu = Menu::new("ways").item(MenuItem::new("shuffle", "Shuffle"));
+    let lines = rendered(&open_probe(cx, split(Some(menu))), "split-button");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Group") && line.contains("Resume")),
+        "split button does not group its two halves: {lines:?}"
+    );
+    let lines = rendered(&open_probe(cx, split(None)), "split-button");
+    assert!(
+        lines.iter().all(|line| line.contains("NO NODE")),
+        "a plain action reads as a group of one: {lines:?}"
     );
 }
 
@@ -573,6 +728,26 @@ async fn card_reads_its_description_and_choice(cx: &mut TestAppContext) {
             .iter()
             .any(|line| line.contains("selected=Some(true)")),
         "card does not say it is the chosen one: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn plate_reads_as_a_button_named_after_its_title(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Card::new("genre", "Electronic")
+            .plate()
+            .tile(px(186.))
+            .press(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        snapshot("plate", &element)
+    });
+    let lines = rendered(&lines, "plate");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Button") && line.contains("name=Some(\"Electronic\")")),
+        "a genre on its ground is no named button: {lines:?}"
     );
 }
 
@@ -702,8 +877,12 @@ async fn named_input_reads_its_hint_as_placeholder(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn spoken_heading_lists_among_headings(cx: &mut TestAppContext) {
-    let lines = open_probe(cx, |_, cx| {
-        let element = ui::spoken_heading("about", "About", 2, cx).into_element();
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("About")
+            .title()
+            .heading("about", 2)
+            .render(window, cx)
+            .into_element();
         snapshot("spoken-heading", &element)
     });
     let lines = rendered(&lines, "spoken-heading");
@@ -725,8 +904,12 @@ async fn spoken_heading_lists_among_headings(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn spoken_eyebrow_reads_as_written(cx: &mut TestAppContext) {
-    let lines = open_probe(cx, |_, cx| {
-        let element = ui::spoken_eyebrow("pinned", "Pinned", cx).into_element();
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("Pinned")
+            .eyebrow()
+            .spoken("pinned")
+            .render(window, cx)
+            .into_element();
         snapshot("spoken-eyebrow", &element)
     });
     let lines = rendered(&lines, "spoken-eyebrow");
@@ -740,8 +923,12 @@ async fn spoken_eyebrow_reads_as_written(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn spoken_vacant_names_itself_from_its_value(cx: &mut TestAppContext) {
-    let lines = open_probe(cx, |_, cx| {
-        let element = ui::spoken_vacant("empty", "Nothing here yet", cx).into_element();
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("Nothing here yet")
+            .vacant()
+            .spoken("empty")
+            .render(window, cx)
+            .into_element();
         snapshot("spoken-vacant", &element)
     });
     let lines = rendered(&lines, "spoken-vacant");
@@ -750,6 +937,29 @@ async fn spoken_vacant_names_itself_from_its_value(cx: &mut TestAppContext) {
             .iter()
             .any(|line| line.contains("name=Some(\"Nothing here yet\")")),
         "spoken vacancy is announced as nothing: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn status_vacant_announces_itself(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("No matches")
+            .vacant()
+            .status("no-matches")
+            .render(window, cx)
+            .into_element();
+        snapshot("status-vacant", &element)
+    });
+    let lines = rendered(&lines, "status-vacant");
+    assert!(
+        lines.iter().any(|line| line.contains("role=Status")),
+        "status vacancy exposes no Role::Status, screen readers miss it: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("name=Some(\"No matches\")")),
+        "status vacancy is announced as nothing: {lines:?}"
     );
 }
 
@@ -843,7 +1053,30 @@ async fn movable_row_keeps_its_role_name_and_place(cx: &mut TestAppContext) {
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("place=Some(3) of=Some(5)")),
+            .any(|line| line.contains("place=Some(2) of=Some(5)")),
         "a row that can be dragged into a new order loses its place in the list: {lines:?}"
+    );
+}
+
+/// A button turned off with a reason announces it, so a screen reader hears why it cannot be
+/// pressed the way a pointer reads it off the tooltip.
+#[gpui::test]
+async fn disabled_button_reads_its_reason_as_description(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Button::new("play-pause")
+            .icon("icons/play.svg")
+            .tooltip("play")
+            .disabled(true)
+            .reason("Waiting until the Session moves on")
+            .render(window, cx)
+            .into_element();
+        snapshot("held-button", &element)
+    });
+    let lines = rendered(&lines, "held-button");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("description=Some(\"Waiting until the Session moves on\")")),
+        "a button turned off drops its reason, so why it is off goes unheard: {lines:?}"
     );
 }

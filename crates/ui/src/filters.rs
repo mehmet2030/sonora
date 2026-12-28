@@ -50,6 +50,14 @@ impl Filter {
             Self::Flag(axis) => axis.on,
         }
     }
+
+    /// Whether the menu leaves the filter out, see `FlagAxis::idle`.
+    pub fn idle(&self) -> bool {
+        match self {
+            Self::Range(_) => false,
+            Self::Flag(axis) => axis.idle,
+        }
+    }
 }
 
 pub enum FilterChange {
@@ -139,6 +147,9 @@ pub struct FlagAxis {
     pub key: &'static str,
     pub label: SharedString,
     pub on: bool,
+    /// Whether turning the filter on would drop nothing, so the menu leaves it out. The axis is
+    /// listed all the same, which keeps its stored setting in step.
+    pub idle: bool,
 }
 
 #[derive(Clone)]
@@ -146,6 +157,8 @@ pub struct SortAxis {
     pub key: &'static str,
     pub label: SharedString,
     pub order: Option<Sort>,
+    /// Whether the order has a direction worth showing, which a shuffle has not.
+    pub directed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

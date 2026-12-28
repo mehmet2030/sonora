@@ -13,11 +13,11 @@ use gpui::{
 use i18n::t;
 use music::{Encoding, Normalisation};
 use state::{Following, SignalPath};
-use ui::{ActiveTheme as _, Text, tabular};
+use ui::{ActiveTheme as _, Label, Smooth as _, Text, tabular};
 
 use crate::screens::settings::SettingsView;
 use crate::shared::equalizer::sound_name;
-use crate::shared::{provider_brand, provider_logo};
+use crate::shared::marks::ProviderMark;
 
 /// How large a step's icon draws, and the chevron between two steps.
 const ICON: Pixels = px(16.);
@@ -92,20 +92,19 @@ pub(in crate::screens::settings) fn preview(
         .playback
         .read(cx)
         .track()
-        .and_then(|track| track.id.as_deref())
-        .and_then(|id| session.slug_for(id))
+        .and_then(|track| track.id.as_ref())
+        .and_then(|id| session.track_slug(id))
         .or_else(|| session.provider_slug());
     let name = view
         .playback
         .read(cx)
         .track()
-        .and_then(|track| track.id.as_deref())
+        .and_then(|track| track.id.as_ref())
         .and_then(|id| session.provider_for(id))
         .map(|provider| provider.name())
         .or_else(|| session.provider_name());
 
-    // Soloist plays Spotify to the system itself, so the path ends with it rather than with
-    // Sonora's equalizer, resampler and device
+    // Soloist plays Spotify on its own, so the path skips Sonora's equalizer and resampler
     let direct = match &track {
         Some(track) => track.direct,
         None => view.soloist_plays(cx),
@@ -113,8 +112,8 @@ pub(in crate::screens::settings) fn preview(
 
     let mut steps = Vec::new();
     steps.push(Step {
-        icon: slug.map_or("icons/music.svg", provider_logo),
-        tint: slug.map(|slug| provider_brand(slug, cx)),
+        icon: slug.map_or("icons/music.svg", |slug| ProviderMark::of(slug).logo()),
+        tint: slug.map(|slug| ProviderMark::of(slug).brand(cx)),
         label: name.map_or_else(|| t!("settings-signal-source"), SharedString::from),
         detail: Some(track.as_ref().map_or_else(
             || t!("settings-output-idle"),
@@ -160,18 +159,11 @@ pub(in crate::screens::settings) fn preview(
     }
     let outputs = view.outputs.read(cx);
     let device = outputs.current().filter(|_| !direct);
+    let label = outputs.label(direct);
     steps.push(Step {
         icon: "icons/speaker.svg",
         tint: None,
-        label: device
-            .map(|device| {
-                outputs
-                    .devices()
-                    .iter()
-                    .find(|option| option.id == device.id)
-                    .map_or_else(|| device.name.clone(), |option| option.label.clone())
-            })
-            .map_or_else(|| t!("settings-output-device-system"), SharedString::from),
+        label: label.map_or_else(|| t!("settings-output-device-system"), SharedString::from),
         detail: device.map(|device| rate(device.format.rate)),
     });
     let perfect = path
@@ -227,10 +219,10 @@ pub(in crate::screens::settings) fn preview(
                                 .size(theme.text(Text::Tiny))
                                 .text_color(theme.primary),
                         )
-                        .child(ui::spoken(
-                            "signal-bit-perfect",
-                            t!("equalizer-status-bit-perfect"),
-                        )),
+                        .child(
+                            Label::new(t!("equalizer-status-bit-perfect"))
+                                .spoken("signal-bit-perfect"),
+                        ),
                 )
             })
             .into_any_element(),
@@ -262,7 +254,7 @@ fn node(step: Step, (index, count): (usize, usize), cx: &gpui::App) -> Stateful<
         .gap_1()
         .py_3()
         .px_2()
-        .rounded(theme.radius)
+        .smooth(theme.radius)
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -276,40 +268,33 @@ fn node(step: Step, (index, count): (usize, usize), cx: &gpui::App) -> Stateful<
         .child(
             div()
                 .max_w_full()
-                .truncate()
                 .text_size(theme.text(Text::Small))
                 .font_weight(FontWeight::MEDIUM)
-                .child(step.label),
+                .child(ui::ClippedText::new("label", step.label)),
         )
         .when_some(step.detail, |tile, detail| {
             tile.child(
                 div()
                     .max_w_full()
-                    .truncate()
                     .text_size(theme.text(Text::Tiny))
                     .text_color(theme.muted_foreground)
                     .font_features(tabular())
-                    .child(detail),
+                    .child(ui::ClippedText::new("detail", detail)),
             )
         })
 }
 
 /// What the source step says of the track playing: its rate, then the bit rate a lossy stream
 /// comes at or the bit depth of a lossless one, as "44.1 kHz · 256 kbps". The rate stands alone
-/// when the engine reports no encoding.
+/// when nothing says either.
 fn source(rate_hz: u32, encoding: Option<Encoding>) -> SharedString {
-    let quality = match encoding {
-        Some(
-            Encoding::Aac { kbps }
-            | Encoding::Vorbis { kbps }
-            | Encoding::Mp3 { kbps }
-            | Encoding::Opus { kbps },
-        ) => Some(t!("unit-kbps", value = i64::from(kbps))),
-        Some(Encoding::Flac { depth, .. } | Encoding::Alac { depth } | Encoding::Pcm { depth }) => {
-            Some(t!("settings-signal-bits", depth = i64::from(depth)))
-        }
-        Some(Encoding::Other) | None => None,
-    };
+    let lossy = encoding
+        .and_then(Encoding::kbps)
+        .map(|kbps| t!("unit-kbps", value = i64::from(kbps)));
+    let lossless = encoding
+        .and_then(Encoding::depth)
+        .map(|depth| t!("settings-signal-bits", depth = i64::from(depth)));
+    let quality = lossy.or(lossless);
     match quality {
         Some(quality) => t!(
             "settings-signal-source-detail",

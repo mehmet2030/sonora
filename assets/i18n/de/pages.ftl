@@ -94,11 +94,11 @@ artist-filter-singles = Singles
 artist-filter-eps = EPs
 artist-appears-on = Enthalten auf
 album-also-like = Das könnte dir auch gefallen
-album-tab-artists = Künstler
 album-label = ℗ { $label }
 
-# user profile page
+# account pages
 user-eyebrow = Profil
+user-handle = @{ $handle }
 user-followers = { $count ->
     [one] { $value } Follower
    *[other] { $value } Follower
@@ -106,12 +106,34 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] Folgt { $value }
 }
-user-playlists = Öffentliche Playlists
-user-playlists-empty = Noch keine öffentlichen Playlists
+user-follow = Folgen
+user-followed = Gefolgt
+user-artist = Zum Künstler
+user-about = Über dieses Konto
+user-uploads = Uploads
+user-top-tracks = Top-Songs
+user-recent-tracks = Kürzlich gespielte Songs
+user-liked-tracks = Lieblingssongs
+user-reposts = Reposts
+user-saved-playlists = Gespeicherte Playlists
+user-top-playlists = Top-Playlists
+user-top-albums = Top-Alben
+user-recent-albums = Kürzlich gespielte Alben
+user-top-artists = Top-Künstler
+user-recent-artists = Kürzlich gespielte Künstler
+user-empty = Noch nichts öffentlich
+user-empty-detail = Dieses Konto teilt keine Songs oder Playlists.
+user-empty-own = Hier erscheint, was dein Dienst in deinem Profil anzeigt.
+people-sides = Personen rund um dieses Konto
+people-followers = Follower
+people-following = Folgt
+people-followers-empty = Noch keine Follower
+people-following-empty = Folgt noch niemandem
 
 # home page
 home-quick-picks = Schnellauswahl
 home-quick-picks-empty = Markiere ein paar Songs als Favoriten, dann erscheinen sie hier
+home-stations = Sender
 home-recently-added = Kürzlich hinzugefügt
 home-newest-releases = Neueste Veröffentlichungen
 home-recently-played = Kürzlich gespielt
@@ -133,11 +155,12 @@ search-open-link = Link in Sonora öffnen
 search-recent = Letzte Suchen
 search-forget = Aus dem Verlauf entfernen
 genre-empty = Hier gibt es noch nichts zu sehen
+genre-featured = Im Fokus
 search-best-match = Beste Übereinstimmung
 search-no-matches = Keine Treffer
 search-results = Ergebnisse
 search-artists = Künstler
-search-albums-playlists = Alben & Playlists
+search-stations = Radiosender
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -148,28 +171,15 @@ search-saved =
 # song page
 song-eyebrow = Song
 song-view-album = Album anzeigen
-song-about = Über diesen Song
-song-album = Album
 song-album-artist = Album-Künstler
-song-released = Veröffentlicht
-song-streams = Streams
 song-position = Position
 song-label = Label
-song-popularity = Beliebtheit
-song-disc-track = CD { $disc }, Titel { $track }
-song-track = Titel { $track }
 song-credits = Mitwirkende
 song-performed-by = Interpretiert von
-song-details = Genres & Details
-song-genres = Genres
 song-tempo = Tempo
-song-moods = Stimmungen
-song-tags = Tags
 song-language = Sprache
-song-content = Inhalt
 song-explicit = Explizit
 song-local = Lokale Datei
-song-clean = Jugendfrei
 artist-about = Über den Künstler
 artist-about-fallback = Entdecke die beliebten Songs und Veröffentlichungen des Künstlers.
 artist-about-open = Zum Künstler
@@ -198,3 +208,158 @@ tags-composer = Komponist
 tags-publisher = Label
 tags-isrc = ISRC
 tags-comment = Kommentar
+tags-keep-dates = Dateidatum beibehalten
+
+# New releases
+releases-eyebrow = Von Künstlern, denen du folgst
+releases-checking = Prüfe { $done } von { $total } Künstlern
+releases-filters = Veröffentlichungsarten
+releases-filter-albums = Alben
+releases-filter-singles = Singles und EPs
+releases-filter-compilations = Kompilationen
+releases-filter-appears-on = Enthalten auf
+releases-empty = Keine Veröffentlichungen deiner Künstler in diesem Zeitraum.
+releases-no-artists = Folge Künstlern, um ihre Neuerscheinungen hier zu sehen.
+releases-filtered = Keine Veröffentlichungen dieser Arten.
+releases-not-loaded = Die Neuerscheinungen konnten nicht geladen werden.
+releases-load-more = Mehr laden
+releases-this-week = Diese Woche
+releases-last-week = Letzte Woche
+releases-month = { $month ->
+    [1] Januar
+    [2] Februar
+    [3] März
+    [4] April
+    [5] Mai
+    [6] Juni
+    [7] Juli
+    [8] August
+    [9] September
+    [10] Oktober
+    [11] November
+   *[12] Dezember
+}
+releases-month-year = { releases-month } { $year }
+releases-unsupported = Dieser Dienst unterstützt Neuerscheinungen noch nicht.
+releases-guest = Neuerscheinungen gibt es im Gastmodus nicht. Ohne angemeldetes Konto sieht Sonora nicht, welchen Künstlern du folgst.
+releases-offline = Verbinde dich wieder, um die Neuerscheinungen fertig zu laden.
+releases-incomplete = Die Veröffentlichungen einiger Künstler konnten nicht geladen werden.
+
+# album / artist / folder
+album-disc = Disc { $number }
+album-disc-work = Disc { $number } · { $work }
+album-more-by = Mehr von { $artist }
+album-other-tracks = Weitere Titel
+album-similar-artists = Ähnliche Künstler
+artist-playlists = Playlists
+challenge-window-title = Zeige { $provider }, dass du kein Roboter bist
+folder-empty = Dieser Ordner ist leer
+folder-missing = Dieser Ordner ist nicht mehr in deiner Bibliothek
+
+# login / members / queue
+login-connection-name = Name
+login-connection-name-hint = Heimserver
+login-password-keep = Leer lassen, um das aktuelle Passwort zu behalten.
+login-server-edit-title = Server bearbeiten
+login-subsonic-hint = Für Navidrome, Gonic und jeden anderen OpenSubsonic-Server.
+members-listens-on = { $name }, hört auf { $service }
+powerbar-queue = Warteschlange
+
+# release countdown
+release-countdown-heading = Release-Countdown
+release-countdown-days = { $count ->
+        [one] Tag
+       *[other] Tage
+    }
+release-countdown-hours = { $count ->
+        [one] Stunde
+       *[other] Stunden
+    }
+release-countdown-minutes = { $count ->
+        [one] Minute
+       *[other] Minuten
+    }
+release-countdown-seconds = { $count ->
+        [one] Sekunde
+       *[other] Sekunden
+    }
+release-countdown-left =
+    Erscheint in { $days ->
+        [one] { $days } Tag
+       *[other] { $days } Tagen
+    }, { $hours ->
+        [one] { $hours } Stunde
+       *[other] { $hours } Stunden
+    }, { $minutes ->
+        [one] { $minutes } Minute
+       *[other] { $minutes } Minuten
+    } und { $seconds ->
+        [one] { $seconds } Sekunde
+       *[other] { $seconds } Sekunden
+    }
+
+# song
+song-credits-performance = Interpreten
+song-credits-production = Produktion & Technik
+song-credits-sources = Quellen
+song-credits-writing = Komposition & Text
+song-description = Beschreibung
+song-fan-plays = { $count ->
+    [one] { $shown } Wiedergabe
+   *[other] { $shown } Wiedergaben
+}
+song-fans = Fans
+song-fans-boards = Fan-Rangliste
+song-fans-first = Erste
+song-fans-first-caption = { $days ->
+    [one] Am ersten Tag am häufigsten gespielt
+   *[other] In den ersten { $days } Tagen am häufigsten gespielt
+}
+song-fans-top = Top
+song-fans-top-caption = Am häufigsten gespielt
+song-on-album = Auf { $album }
+song-role-actor = Schauspieler
+song-role-arranger = Arrangeur
+song-role-assistant-engineer = Assistenz-Toningenieur
+song-role-background-vocalist = Background-Gesang
+song-role-choir = Chor
+song-role-chorus-master = Chorleiter
+song-role-co-producer = Co-Produzent
+song-role-composer = Komponist
+song-role-concertmaster = Konzertmeister
+song-role-conductor = Dirigent
+song-role-engineer = Toningenieur
+song-role-executive-producer = Executive Producer
+song-role-featured-artist = Featuring
+song-role-lyricist = Texter
+song-role-main-artist = Hauptkünstler
+song-role-mastering-engineer = Mastering-Ingenieur
+song-role-mixing-engineer = Mixing-Ingenieur
+song-role-orchestra = Orchester
+song-role-performer = Interpret
+song-role-producer = Produzent
+song-role-programmer = Programmierung
+song-role-publisher = Verlag
+song-role-recording-engineer = Aufnahmeingenieur
+song-role-remixer = Remixer
+song-role-soloist = Solist
+song-role-vocalist = Gesang
+song-role-writer = Autor
+song-show-in-folder = Im Ordner anzeigen
+song-similar = Mehr davon
+song-streams-count = { $count ->
+    [one] { $shown } Stream
+   *[other] { $shown } Streams
+}
+song-waveform = Wellenform
+song-yours = Deins
+song-yours-liked = Am { $date } favorisiert
+song-yours-playlists = { $count ->
+    [one] In deiner Playlist
+   *[other] In deinen Playlists
+}
+song-yours-plays = { $count ->
+    [one] Einmal abgespielt
+   *[other] { $count }-mal abgespielt
+}
+tags-album-artists = Album-Künstler
