@@ -2548,6 +2548,7 @@ impl HeldAnswer {
             artist: self.artist,
             album: self.album,
             duration: self.duration,
+            isrc: None,
             writers: self.writers,
             attribution: self.attribution,
         })

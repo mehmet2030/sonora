@@ -147,9 +147,8 @@ pub use settings::{
     AccountIcon, AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
     FullscreenControlsAutohide, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT,
     SeekBarStyle, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, TranslationKeyState,
-    VisualizerScreens,
-    equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,
-    window_placement,
+    VisualizerScreens, equalizer_profile_label, mini_player_placement, remember_mini_player,
+    remember_window, window_placement,
 };
 pub use signal::{Following, Signal};
 pub use smart::{is_smart, smart_playlist, smart_playlists, smart_tracks};
