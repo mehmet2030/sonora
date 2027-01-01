@@ -441,7 +441,7 @@ mod tests {
                 if place % columns == 0 {
                     assert_eq!(lead, Pixels::ZERO, "card {place} starts a row");
                 } else {
-                    assert!(lead >= CARD_GAP, "card {place} touches its neighbour");
+                    assert!(lead >= CARDS.gap, "card {place} touches its neighbour");
                 }
             }
         }
