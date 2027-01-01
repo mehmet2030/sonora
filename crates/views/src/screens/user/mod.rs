@@ -14,7 +14,7 @@ use gpui::{AnyElement, Context, Entity, Render, ScrollHandle, SharedString, Wind
 use i18n::t;
 use music::GenreSection;
 use router::trail;
-use state::{Playback, Profile, Shelf};
+use state::{Playback, Profile, Shelf, Sonora};
 use ui::{ActiveTheme as _, Mode, Scrollbar, Steady, Vacancy};
 
 pub(crate) use self::people::PeopleView;
@@ -121,7 +121,7 @@ impl UserView {
             true => shelves.pending(width, window, cx),
             false => {
                 shelves.whole(sections.len() <= SPARSE);
-                vec![shelves.render(sections, Mode::Grid, width, window, cx)]
+                vec![shelves.render(sections, Mode::Grid, Sonora::global(cx).settings.read(cx).bento(), width, window, cx)]
             }
         })
     }

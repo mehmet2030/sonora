@@ -1267,7 +1267,7 @@ impl LibraryView {
     fn smart_strip(&self, window: &Window, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
-        let room = Page::framed_width(window, cx);
+        let room = Page::inset_width(window, cx);
         let layout = CardGrid::layout(room, window, cx);
         let playback = self.playback.clone();
         let cards = state::smart_playlists(cx).into_iter().map(|playlist| {
@@ -1278,7 +1278,7 @@ impl LibraryView {
             let id = SharedString::from(format!("library-smart-{}", playlist.id));
             Card::new(id, SharedString::from(playlist.name.clone()))
                 .cover(playlist.cover.clone())
-                .weight(FontWeight::SEMIBOLD)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .underline()
                 .meta(t!("count-songs", count = playlist.track_count))
                 .play(playing, move |_, _, cx| {
