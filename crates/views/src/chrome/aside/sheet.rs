@@ -40,9 +40,9 @@ use super::verse::{
     Drag, Haze as _, LANE_GAP_REM, LaidRows, RowSlot, Wrapped, active_instrumental,
     active_lyrics_row, active_verse_size, adrift, anchored_lyrics_offset, elapsed,
     fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
-    karaoke_lane, lag_spring, lanes_room, letter_rise, lyric_row_count,
-    lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, plain_lyrics, primary_karaoke_visible,
-    ramp, reads_right_to_left, secondary_lyrics_lane, selected_translation, stepped, stepped_size,
+    karaoke_lane, lag_spring, lanes_room, letter_rise, lyric_row_count, lyrics_frame_scale,
+    lyrics_parts, lyrics_wrap_rows, plain_lyrics, primary_karaoke_visible, ramp,
+    reads_right_to_left, secondary_lyrics_lane, selected_translation, stepped, stepped_size,
     sung_line, translation_lyrics_lane, under_lyrics_lane, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};

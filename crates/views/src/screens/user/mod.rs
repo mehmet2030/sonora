@@ -121,7 +121,14 @@ impl UserView {
             true => shelves.pending(width, window, cx),
             false => {
                 shelves.whole(sections.len() <= SPARSE);
-                vec![shelves.render(sections, Mode::Grid, Sonora::global(cx).settings.read(cx).bento(), width, window, cx)]
+                vec![shelves.render(
+                    sections,
+                    Mode::Grid,
+                    Sonora::global(cx).settings.read(cx).bento(),
+                    width,
+                    window,
+                    cx,
+                )]
             }
         })
     }
