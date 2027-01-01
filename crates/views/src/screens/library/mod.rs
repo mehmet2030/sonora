@@ -1278,7 +1278,7 @@ impl LibraryView {
             let id = SharedString::from(format!("library-smart-{}", playlist.id));
             Card::new(id, SharedString::from(playlist.name.clone()))
                 .cover(playlist.cover.clone())
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .emphasis(Emphasis::Name)
                 .underline()
                 .meta(t!("count-songs", count = playlist.track_count))
                 .play(playing, move |_, _, cx| {

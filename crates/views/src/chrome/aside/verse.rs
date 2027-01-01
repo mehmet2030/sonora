@@ -333,7 +333,7 @@ pub(super) fn plain_lyrics(
                             lane(translated, sung.lane, FontWeight::NORMAL)
                                 .text_size(sung.lane)
                                 .text_color(quiet(&sung.theme))
-                                .font_weight(FontWeight::NORMAL),
+                                .emphasis(Emphasis::Plain),
                         )
                     })
             })),
@@ -1172,7 +1172,7 @@ pub(super) fn translation_lyrics_lane(
     let lane = div()
         .text_size(size)
         .text_color(quiet(theme))
-        .font_weight(FontWeight::NORMAL);
+        .emphasis(Emphasis::Plain);
     match rows {
         Some(rows) => lane.flex().flex_col().children(rows.iter().map(|row| {
             div()
