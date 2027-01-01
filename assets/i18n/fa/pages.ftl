@@ -3,6 +3,49 @@ members-empty = برای دیدن افرادی که با شما گوش می‌د
 members-picked = آهنگ در حال پخش در صف قرار گرفت
 members-listens-on = { $name }، در { $service } گوش می‌دهد
 
+# friends
+friends-title = دوستان
+friends-signed-out = برای دیدن اینکه دوستانتان به چه گوش می‌دهند و دعوت آن‌ها به جلسه، وارد حساب Sonora خود شوید
+friends-empty = ببینید دوستانتان به چه گوش می‌دهند و آن‌ها را به جلسه دعوت کنید.
+friends-failed = دوستان شما بارگذاری نشدند
+friends-add = افزودن دوست
+friends-add-hint = نام یا پیوند پروفایل
+friends-send = ارسال درخواست
+friends-suggestions = پیشنهادها
+friends-already = شما همین حالا هم دوست هستید
+friends-unknown = کاربر پیدا نشد
+friends-add-self = این نام خود شماست
+friends-add-failed = درخواست ارسال نشد. بعداً دوباره تلاش کنید
+friends-own-name = نام شما: { $name }
+friends-copy-name = کپی کردن نام شما
+friends-listens = { $name } به { $song } از { $artist } گوش می‌دهد
+friends-invitation = دعوت به جلسه
+friends-invites-you = شما را به جلسه دعوت می‌کند
+friends-join = پیوستن
+friends-not-now = فعلاً نه
+friends-asks = می‌خواهد دوست شما شود
+friends-asking = درخواست‌های دوستی
+friends-accept = پذیرفتن
+friends-decline = رد کردن
+friends-asked = درخواست‌های ارسال‌شده
+friends-take-back = لغو درخواست
+friends-invite = دعوت به جلسه
+friends-invite-menu = دعوت دوستان
+friends-invite-send = دعوت
+friends-invite-person = دعوت { $name } به جلسه
+friends-invited = دعوت‌شده
+friends-invite-nobody = هیچ‌کدام از دوستانتان از برنامهٔ Sonora استفاده نمی‌کنند.
+friends-page = مشاهدهٔ پروفایل کامل
+friends-profile = مشاهدهٔ پروفایل
+friends-private = پروفایل خصوصی
+friends-page-failed = پروفایل بارگذاری نشد
+friends-past = اخیراً پخش‌شده
+friends-age-minutes = { $count } دقیقه
+friends-age-hours = { $count } ساعت
+friends-age-days = { $count } روز
+friends-age-weeks = { $count } هفته
+friends-remove = حذف از دوستان
+
 # login
 login-authorizing = در انتظار تأیید در مرورگر شما…
 login-browser-confirmed = ورود کامل شد. می‌توانید به Sonora برگردید.
@@ -24,7 +67,7 @@ login-connect-cookies = چسباندن دستی کوکی‌ها
 login-cookie-open = باز کردن { $provider }
 login-cookie-submit = ادامه
 login-cookie-hint = سربرگ درخواست Cookie را اینجا بچسبانید
-login-cookie-step-1 = music.youtube.com را باز کنید و مطمئن شوید وارد شده‌اید. پنجره ناشناس بهترین گزینه است.
+login-cookie-step-1 = music.youtube.com را در پنجرهٔ خصوصی Firefox باز کنید و وارد شوید. در Windows و macOS، کوکی‌های Chrome یا Edge ظرف چند ساعت از کار می‌افتند.
 login-cookie-step-2 = F12 را بزنید، زبانه Network را باز کنید و صفحه را دوباره بارگذاری کنید.
 login-cookie-step-3 = هر درخواستی با نام «browse» یا «next» را انتخاب کنید.
 login-cookie-step-4 = در بخش Headers، Cookie را زیر Request Headers پیدا کنید، روی آن راست‌کلیک کنید و مقدارش را کپی کنید.
@@ -132,6 +175,7 @@ artist-filter-singles = تک‌آهنگ‌ها
 artist-filter-eps = ئی‌پی‌ها
 artist-playlists = لیست‌های پخش
 artist-appears-on = حضور در
+album-versions = نسخه‌های دیگر
 album-also-like = شاید این‌ها را هم بپسندید
 album-more-by = بیشتر از ⁨{ $artist }⁩
 album-similar-artists = هنرمندان مشابه
@@ -142,6 +186,7 @@ album-other-tracks = آهنگ‌های دیگر
 
 # user profile page
 user-eyebrow = پروفایل
+user-handle = @{ $handle }
 user-followers = { $count ->
     [one] { $value } دنبال‌کننده
    *[other] { $value } دنبال‌کننده
@@ -149,10 +194,34 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } دنبال‌شونده
 }
+user-follow = دنبال کردن
+user-followed = دنبال‌شده
+user-artist = رفتن به هنرمند
+user-about = دربارهٔ این حساب
+user-uploads = بارگذاری‌ها
+user-top-tracks = برترین آهنگ‌ها
+user-recent-tracks = آهنگ‌های اخیراً پخش‌شده
+user-liked-tracks = آهنگ‌های پسندیده‌شده
+user-reposts = بازنشرها
+user-saved-playlists = لیست‌های پخش ذخیره‌شده
+user-top-playlists = برترین لیست‌های پخش
+user-top-albums = برترین آلبوم‌ها
+user-recent-albums = آلبوم‌های اخیراً پخش‌شده
+user-top-artists = برترین هنرمندان
+user-recent-artists = هنرمندان اخیراً پخش‌شده
+user-empty = هنوز چیز عمومی‌ای نیست
+user-empty-detail = این حساب هیچ آهنگ یا لیست پخشی را به اشتراک نمی‌گذارد.
+user-empty-own = آنچه سرویس شما روی پروفایلتان می‌گذارد اینجا نشان داده می‌شود.
+people-sides = افراد پیرامون این حساب
+people-followers = دنبال‌کنندگان
+people-following = دنبال‌شوندگان
+people-followers-empty = هنوز دنبال‌کننده‌ای نیست
+people-following-empty = هنوز کسی را دنبال نمی‌کند
 
 # home page
 home-quick-picks = انتخاب‌های سریع
 home-quick-picks-empty = چند آهنگ را پسند کنید تا اینجا نمایش داده شوند
+home-stations = ایستگاه‌ها
 home-recently-added = اخیراً اضافه‌شده
 home-newest-releases = تازه‌ترین انتشارها
 home-recently-played = اخیراً پخش‌شده
@@ -180,6 +249,7 @@ search-best-match = بهترین نتیجه
 search-no-matches = نتیجه‌ای نیست
 search-results = نتایج
 search-artists = هنرمندان
+search-stations = ایستگاه‌های رادیویی
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -191,6 +261,7 @@ search-saved =
 song-eyebrow = آهنگ
 song-view-album = مشاهده آلبوم
 song-on-album = در آلبوم ⁨{ $album }⁩
+song-show-full-album = نمایش آلبوم کامل
 song-similar = آهنگ‌های مشابه
 song-waveform = شکل موج
 song-yours = مال شما
@@ -249,7 +320,7 @@ song-tempo = تمپو
 song-language = زبان
 song-explicit = صریح
 song-local = فایل محلی
-artist-about = درباره هنرمند
+artist-about = درباره
 artist-about-fallback = آهنگ‌های محبوب و آثار این هنرمند را بشناسید.
 artist-about-open = رفتن به هنرمند
 song-copyright = © { $notice }
@@ -327,3 +398,44 @@ song-fan-plays = { $count ->
     [one] { $shown } پخش
    *[other] { $shown } پخش
 }
+
+# onboarding
+onboarding-service-title = یک سرویس موسیقی انتخاب کنید
+onboarding-service-detail = بعداً می‌توانید در تنظیمات سرویس‌های بیشتری اضافه کنید.
+onboarding-account-title = وارد حساب Sonora خود شوید
+onboarding-account-detail = برای همهٔ سرویس‌ها و دستگاه‌هایتان یک تاریخچهٔ گوش دادن نگه دارید.
+onboarding-account-friends = ببینید دوستانتان به چه گوش می‌دهند
+onboarding-account-devices = Sonora را روی دستگاه‌های دیگرتان کنترل کنید
+onboarding-account-profile = در sono.rs پروفایل بگیرید
+onboarding-account-in = واردشده به‌عنوان { $name }
+onboarding-bar-title = یک نوار پخش انتخاب کنید
+onboarding-bar-detail = بعداً می‌توانید آن را در تنظیمات تغییر دهید.
+onboarding-panels-title = سفارشی‌کردن پنل‌ها
+onboarding-panels-detail = دکمه‌های هر پنل را اضافه، حذف و جابه‌جا کنید.
+onboarding-panels-step-1 = روی نوار عنوان راست‌کلیک کنید
+onboarding-panels-step-2 = «سفارشی‌کردن پنل‌ها» را انتخاب کنید
+onboarding-panels-step-3 = دکمه‌ها را به جایی که می‌خواهید بکشید
+onboarding-panels-try = همین حالا امتحان کنید
+onboarding-sessions-title = در جلسه با هم گوش دهید
+onboarding-sessions-detail = همه یک آهنگ را می‌شنوند، هرکس روی سرویس موسیقی خودش.
+onboarding-sessions-step-1 = در نوار پخش «دستگاه‌ها» را انتخاب کنید
+onboarding-sessions-step-2 = یک جلسه شروع کنید
+onboarding-sessions-step-3 = کد را با دوستان به اشتراک بگذارید
+onboarding-more-title = قابلیت‌های بیشتر
+onboarding-more-detail = هر وقت بخواهید می‌توانید آن‌ها را باز کنید.
+onboarding-search-title = جست‌وجوی سریع
+onboarding-search-detail = برای پیدا کردن آهنگ‌ها، صفحه‌ها و تنظیمات { $keys } را بزنید.
+onboarding-mini-title = پخش‌کنندهٔ کوچک
+onboarding-mini-detail = پخش‌کننده‌ای کوچک که روی پنجره‌های دیگر می‌ماند.
+onboarding-themes-title = پوسته‌ها
+onboarding-themes-detail = رنگ‌ها، گوشه‌ها و آیکون‌ها را در تنظیمات تغییر دهید.
+onboarding-back = بازگشت
+onboarding-next = بعدی
+onboarding-skip = رد کردن
+onboarding-skip-guide = رد کردن راهنما
+onboarding-finish = شروع گوش دادن
+onboarding-step = گام { $step } از { $total }
+onboarding-picture-friends = دوستان و آهنگ‌هایی که پخش می‌کنند
+onboarding-picture-bar = Sonora با نوار پخشی که انتخاب کرده‌اید
+onboarding-picture-panels = یک نشانگر «جست‌وجو» را به نوار عنوان و دکمه‌های دیگر را به جاهای تازه می‌برد
+onboarding-picture-session = یک نشانگر در نوار پخش «دستگاه‌ها» را انتخاب می‌کند، جلسه‌ای شروع می‌کند و کدش را به اشتراک می‌گذارد. سه دوست می‌پیوندند

@@ -39,6 +39,8 @@ range-from = از
 range-to = تا
 rail-back = پیمایش به عقب
 rail-forward = پیمایش به جلو
+page-dots-page = صفحهٔ { $page } از { $pages }
+page-dots-of = صفحه‌های { $name }
 number-group = { "٬" }
 
 # units
@@ -155,6 +157,7 @@ tray-pause = مکث
 # table columns
 column-played-at = زمان پخش
 column-index = #
+column-cover = جلد
 column-title = عنوان
 column-artist = هنرمند
 column-album = آلبوم
@@ -180,9 +183,11 @@ stations-empty = ایستگاهی را با نشانی پخش آن اضافه ک
 stations-not-loaded = ایستگاه‌های رادیویی بارگذاری نشدند.
 history-clear = پاک کردن تاریخچه
 history-clear-title = پاک کردن تاریخچه گوش دادن
+history-clear-confirm-account = این کار همهٔ آنچه را روی هر دستگاه و سرویس پخش کرده‌اید حذف می‌کند. قابل بازگشت نیست.
 history-clear-confirm = همه پخش‌ها از این دستگاه حذف می‌شوند. این کار قابل بازگشت نیست.
 filter-library = پالایش کتابخانه شما
 filter-album = پالایش آهنگ‌های آلبوم
+filter-artist-songs = پالایش آهنگ‌های این هنرمند
 filter-reset = بازنشانی پالایش‌ها
 filter-duration = مدت زمان
 filter-year = سال
@@ -191,6 +196,7 @@ filter-hide-explicit = پنهان کردن محتوای صریح
 filter-favorites = فقط علاقه‌مندی‌ها
 filter-downloaded = دانلودشده
 filter-owned = از شما
+filter-smart = لیست‌های پخش هوشمند
 filter-local-only = فقط محلی
 filter-streaming-only = فقط آنلاین
 
@@ -250,6 +256,16 @@ count-tracks =
     { $count ->
         [one] { $count } قطعه
        *[other] { $count } قطعه
+    }
+count-albums =
+    { $count ->
+        [one] { $count } آلبوم
+       *[other] { $count } آلبوم
+    }
+count-artists =
+    { $count ->
+        [one] { $count } هنرمند
+       *[other] { $count } هنرمند
     }
 count-stations =
     { $count ->
