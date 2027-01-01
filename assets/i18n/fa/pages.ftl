@@ -395,6 +395,9 @@ song-fans-first-caption = در { $days ->
 song-fan-plays = { $count ->
     [one] { $shown } پخش
    *[other] { $shown } پخش
+}
+
+# onboarding
 onboarding-service-title = یک سرویس موسیقی انتخاب کنید
 onboarding-service-detail = بعداً می‌توانید در تنظیمات سرویس‌های بیشتری اضافه کنید.
 onboarding-account-title = وارد حساب Sonora خود شوید
