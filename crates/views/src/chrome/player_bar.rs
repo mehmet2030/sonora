@@ -21,7 +21,7 @@ use ui::{
 };
 
 use crate::chrome::Chrome;
-use crate::chrome::panels;
+use crate::chrome::panels::{self, Rests as _};
 use crate::chrome::sessions_button::SessionsButton;
 use crate::chrome::timeline::{Released, Timeline};
 use crate::chrome::{jam, members};
@@ -29,7 +29,6 @@ use crate::shared::ahead::LinkAhead as _;
 use crate::shared::menus::ItemMenu;
 use crate::shared::now_playing::track_details;
 use crate::shared::pins::Pinned as _;
-use crate::shared::seek::moved;
 use crate::shared::shell_swap::{COVER_FLIGHT, Phase, ShellSwap};
 use crate::shared::transport::Transport;
 use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume, volume_slider};
@@ -38,7 +37,7 @@ const SEEK_MAX: f32 = 560.;
 const VOLUME_WIDTH: f32 = 110.;
 /// The least a volume slider that gives way to the seek bar shrinks to.
 const VOLUME_TIGHT: f32 = 72.;
-/// How wide a small icon button draws: `SMALL_INSET` on each side of a 16 px icon. Every button
+/// How wide `Button::barred` draws: `SMALL_INSET` on each side of a 16 px icon. Every button
 /// on the classic bar's right side is one, the sessions picker included.
 const ICON_BUTTON: f32 = 32.;
 /// The icon inside one of those buttons.
@@ -134,7 +133,6 @@ pub(crate) struct PlayerBar {
     /// The mute memory and the drag both volume controls share, and the slider that rises
     /// over the button where the bar has no room for one beside it.
     rising: RisingVolume,
-    over_volume: Option<f32>,
     /// How far the slim seek line has opened on its spring, 0 shut and 1 open with a
     /// little swing past either end, and whether it is headed for open. It opens once the pointer
     /// has rested on the line and shuts when it leaves.
@@ -178,20 +176,22 @@ impl PlayerBar {
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<ShellSwap>(|_, cx| cx.notify()).detach();
         // The bar's buttons turn into tiles while the customize page shows, and any item it holds
-        // shows or lights as stations, sessions, listening along and comments come and go.
+        // shows or lights as stations, sessions, listening along, comments and friends come and go.
         cx.observe(&router::trail(cx), |_, _, cx| cx.notify())
             .detach();
         let sonora = Sonora::global(cx);
-        let (stations, session, listening, comments) = (
+        let (stations, session, listening, comments, friends) = (
             sonora.radio_stations.clone(),
             sonora.session.clone(),
             sonora.listening.clone(),
             sonora.comments.clone(),
+            sonora.friends.clone(),
         );
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        cx.observe(&friends, |_, _, cx| cx.notify()).detach();
 
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
@@ -213,7 +213,6 @@ impl PlayerBar {
             context_menu: None,
             timeline,
             volume: ScrubberState::new("volume"),
-            over_volume: None,
             rising: RisingVolume::new("volume-rise"),
             seek_open: Sprung::at(0.),
             opening: false,
@@ -271,7 +270,7 @@ impl PlayerBar {
             return;
         }
         self.dwell = None;
-        if self.opening && !self.timeline.read(cx).dragging() {
+        if self.opening && !self.timeline.read(cx).dragging(cx) {
             self.opening = false;
             cx.notify();
         }
@@ -298,34 +297,29 @@ impl PlayerBar {
     }
 
     fn hover(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let pad = cx.theme().metrics.pad;
         self.timeline
             .update(cx, |timeline, cx| timeline.hover(event.position, cx));
         let on_seek = Self::slim(window, cx) && self.timeline.read(cx).over_seek();
         self.aim_seek(on_seek, cx);
-        let volume = self.volume.hovered(event.position, pad);
-
-        if moved(self.over_volume, volume) {
-            self.over_volume = volume;
-            cx.notify();
-        }
     }
 
     /// The volume control, drawn the way `volume` says.
     fn sound(&self, volume: Volume, cx: &mut Context<Self>) -> AnyElement {
-        match volume {
-            Volume::Slider(width) => volume_slider(
-                &self.volume,
-                self.over_volume,
-                self.rising.held,
-                width,
-                &self.playback,
-                cx,
-            )
-            .into_any_element(),
+        let control = match volume {
+            Volume::Slider(width) => {
+                volume_slider(&self.volume, width, &self.playback, cx).into_any_element()
+            }
             Volume::Rising => {
                 rising_volume(&self.rising, &self.playback, false, cx).into_any_element()
             }
+        };
+        match panels::Trial::of(cx) {
+            panels::Trial::Off => control,
+            _ => div()
+                .flex_none()
+                .child(control)
+                .rests(cx)
+                .into_any_element(),
         }
     }
 
@@ -349,8 +343,9 @@ impl PlayerBar {
             .into_iter()
             .map(|item| {
                 let element = match item {
-                    Item::Sessions => panels::present(item, window, cx)
-                        .then(|| self.sessions.clone().into_any_element()),
+                    Item::Sessions => {
+                        SessionsButton::in_slot(&self.sessions, slot, Variant::Compact, window, cx)
+                    }
                     Item::Fullscreen => Some(self.fullscreen_button(slot, cx)),
                     item => panels::control(item, slot, Variant::Compact, window, cx),
                 };
@@ -369,6 +364,7 @@ impl PlayerBar {
         let button = Button::new("toggle-fullscreen")
             .ghost()
             .small()
+            .barred()
             .icon("icons/maximize.svg")
             .when(slot.muted(), |button| button.tint(muted))
             .tooltip_above("player-fullscreen")
@@ -413,6 +409,7 @@ impl PlayerBar {
                 window,
             ))
             .when(room, |this| this.child(self.details(cx)))
+            .rests(cx)
     }
 
     /// The title and artist block beside the cover.
@@ -442,7 +439,7 @@ impl PlayerBar {
                 true => theme.popover,
                 false => theme.secondary,
             };
-            jam::stamp("now-playing-adder", &added, artwork, ring, window)
+            jam::stamp("now-playing-adder", &added, artwork, ring, window, cx)
         });
         div()
             .id("now-playing-artwork")
@@ -469,7 +466,7 @@ impl PlayerBar {
                     "now-playing-cover",
                     div()
                         .when(away, |this| this.invisible())
-                        .child(Artwork::new(cover).size(artwork)),
+                        .child(Artwork::new(cover).size(artwork).animated(true)),
                 )
                 .seen_as(COVER_FLIGHT)
                 // The island rides along with the sheet as a sidebar slides, and a cover that flew
@@ -752,15 +749,15 @@ impl PlayerBar {
         }
     }
 
-    /// Whether the bar shows its Sessions picker.
+    /// Whether a bar shows the Sessions picker.
     fn picker_shown(cx: &App) -> bool {
         Sonora::global(cx).settings.read(cx).sessions_button()
             && (Sonora::global(cx).devices.read(cx).available()
                 || Sonora::global(cx).listening.read(cx).available(cx))
     }
 
-    /// The tools for a view below `Room::Wide` that copies the bar's layout: `sessions` where the
-    /// bar shows its picker. The bar has no panel buttons there, and its tools take their place
+    /// The tools for a view below `Room::Wide` that copies the bar's layout: `sessions` where any
+    /// bar shows the picker. The bar has no panel buttons there, and its tools take their place
     /// in the row even when they draw nothing, so the copy's do too and its seek bar ends where
     /// the bar's does.
     pub(crate) fn tools_like(sessions: Entity<SessionsButton>, cx: &App) -> Div {
@@ -1119,9 +1116,11 @@ impl Render for PlayerBar {
         };
         // The compact row is too low for the seek bar's bubble to stand its usual height over it.
         let low = layout == PlayerBarLayout::Compact && !stacked;
-        self.timeline
-            .update(cx, |timeline, cx| timeline.spread(opened, low, cx));
-        let seek = self.timeline.clone();
+        let seek = Timeline::in_bar(&self.timeline, opened, low, window, cx);
+        let seek = match panels::Trial::of(cx) {
+            panels::Trial::Off => seek.into_any_element(),
+            _ => div().w_full().child(seek).rests(cx).into_any_element(),
+        };
 
         let base = Self::surface(
             div()
@@ -1182,7 +1181,8 @@ impl Render for PlayerBar {
                         .items_center()
                         .gap_3()
                         .child(self.artwork(window, cx))
-                        .child(Transport::new(&self.playback)),
+                        .child(Transport::new(&self.playback))
+                        .rests(cx),
                 )
                 .child(
                     div()
@@ -1214,6 +1214,7 @@ impl Render for PlayerBar {
                                 true => under_line(details.gap_0(), opened),
                                 false => details,
                             }
+                            .rests(cx)
                         })
                         .child(match floating {
                             true => Self::slim_line(seek, cx),
@@ -1240,7 +1241,12 @@ impl Render for PlayerBar {
                 let shown = self.playback.read(cx).shown_track(cx);
                 base.items_center()
                     .gap(rems(MINIMAL_GAP))
-                    .child(div().flex_none().child(Transport::new(&self.playback)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(Transport::new(&self.playback))
+                            .rests(cx),
+                    )
                     .child(
                         // The seek bar runs under the cover and the title both. Opening
                         // it fades them out and puts its clocks in their place.
@@ -1271,7 +1277,8 @@ impl Render for PlayerBar {
                                     .gap_0()
                                     .flex_1()
                                     .min_w_0(),
-                                ),
+                                )
+                                .rests(cx),
                             )
                             .child(Self::slim_line(seek, cx)),
                     )
@@ -1297,8 +1304,9 @@ impl Render for PlayerBar {
                         .flex()
                         .items_center()
                         .child(Transport::new(&self.playback))
+                        .rests(cx)
                         .into_any_element(),
-                    seek: seek.into_any_element(),
+                    seek,
                     tools: Some(buttons.into_any_element()),
                     sound: self.sound(
                         island_volume.unwrap_or_else(|| Self::volume_in(row, window, cx)),

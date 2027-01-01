@@ -3,10 +3,8 @@ members-empty = 发起或加入一起听，即可看到谁在和你一起收听
 members-picked = 将正在播放的歌曲加入了播放队列
 
 # login
-login-restoring = 正在检查已保存的会话…
 login-authorizing = 正在浏览器中等待授权…
 login-browser-confirmed = 登录完成。你可以返回 Sonora 了。
-login-signed-in = 已登录为 { $name }
 login-failed-title = 登录失败
 login-window-title = 登录 { $provider }
 login-problem-region = Spotify 不会从你所在的国家/地区开启会话。请从你的居住国家/地区登录，或更改 Spotify 账户上的国家/地区。
@@ -62,10 +60,6 @@ login-library-title = 选择音乐库
 login-library-detail = 此服务器有多个音乐库。请选择 Sonora 应显示的音乐库。
 login-choose-title = 登录 { $provider }
 login-choose-detail = 选择登录 { $provider } 的方式。
-login-providers = 音乐服务
-login-welcome-title = 欢迎使用 Sonora
-login-welcome-detail = 你之后可以在设置中添加更多服务。
-login-or = 或
 login-offline-title = 离线
 login-offline-use = 离线继续
 
@@ -103,8 +97,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 正在关注 { $value } 人
 }
-user-playlists = 公开播放列表
-user-playlists-empty = 还没有公开播放列表
 
 # home page
 home-quick-picks = 快速推荐
@@ -134,7 +126,6 @@ search-best-match = 最佳匹配
 search-no-matches = 无匹配结果
 search-results = 结果
 search-artists = 歌手
-search-albums-playlists = 专辑和播放列表
 search-tag = { $kind } ·
 search-saved =
     { $count ->

@@ -1,18 +1,17 @@
 use gpui::prelude::*;
-use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
+use gpui::{App, ElementId, Entity, SharedString, div};
 use i18n::t;
 use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Station, Track,
 };
 use router::{Destination, navigate};
-use state::{Folder, Origin, Peek, Playback, Sonora};
-use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
+use state::{Folder, Origin, Peek, Playback, PlaybackStatus, Sonora};
+use ui::{ActiveTheme as _, Card, Emphasis, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
 use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
 use crate::shared::pins::Pinned as _;
-use crate::shared::tracks::track_playback;
 
 const BULLET: SharedString = SharedString::new_static("·");
 /// How many of a release's credits a card lists. Anything past this is clipped by the card's
@@ -32,7 +31,7 @@ pub(crate) fn album_card(
 
 /// Whether `album` is the one playing, as its card shows it.
 pub(crate) fn album_playing(album: &Album, playback: &Entity<Playback>, cx: &App) -> bool {
-    playback.read(cx).engaged(&album_origin(album), cx)
+    PlaybackStatus::of(playback.read(cx), cx).engaged(&album_origin(album))
 }
 
 /// The card `album_card` builds, told whether the album is playing rather than reading
@@ -51,21 +50,13 @@ pub(crate) fn told_album_card(
 
     Card::new(id, SharedString::from(album.name.clone()))
         .aria_description(spoken_caption([
-            year_label(album.year, Some(album.release_type)).unwrap_or_default(),
+            year_label(album),
             SharedString::from(album.artists.clone()),
         ]))
         .cover(cover)
-        .weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Name)
         .underline()
-        .hint()
-        .bare_meta(released(
-            SharedString::new_static("album-card-artist"),
-            album.year,
-            Some(album.release_type),
-            &album.artist_refs,
-            album.artists.clone(),
-            cx.theme(),
-        ))
+        .bare_meta(released(album, cx.theme()))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Album(opened.clone()), cx))
         .reads_ahead(Peek::Album(album.id.clone()))
@@ -83,7 +74,7 @@ pub(crate) fn playlist_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let pin = playlist.pin();
     let opened = SharedString::from(playlist.id.text());
 
@@ -95,7 +86,7 @@ pub(crate) fn playlist_card(
                 .clone()
                 .or_else(|| library_cover(&playlist.id, cx)),
         )
-        .weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Name)
         .underline()
         .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
         .map(|card| playable(card, origin, playing, playback))
@@ -117,7 +108,7 @@ pub(crate) fn station_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::station(station.id.clone()).named(station.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let (pressed, toggled) = (origin.clone(), playback.clone());
     let kind = t!("kind-provider-station");
 
@@ -125,7 +116,7 @@ pub(crate) fn station_card(
         .aria_description(kind.clone())
         .cover(station.cover.clone())
         .fallback(PinKind::Station.icon())
-        .weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Name)
         .meta(ui::ClippedText::new("meta", kind))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| {
@@ -155,9 +146,9 @@ pub(crate) fn folder_card(
         .cover(pin.cover.clone())
         .fallback(PinKind::Folder.icon())
         .when(covered, |card| card.glyph(PinKind::Folder.icon()))
-        .weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Name)
         .underline()
-        .meta(holding(folder))
+        .meta(ui::ClippedText::new("meta", holding(folder)))
         .press(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
         .menu(CardMenu::opener(
             Item::Folder(pin.clone()),
@@ -215,7 +206,6 @@ pub(crate) fn track_card(
         .aria_description(track_caption(None, track))
         .cover(track.cover.as_deref().map(str::to_owned))
         .tint(tint)
-        .hint()
         .when(track.explicit, Card::explicit)
         .menu(CardMenu::opener(
             Item::Track(track.clone()),
@@ -226,10 +216,13 @@ pub(crate) fn track_card(
 
 /// Whether the track is the one in the player, and whether its play button shows pause.
 pub(crate) fn track_status(track: &Track, playback: &Entity<Playback>, cx: &App) -> (bool, bool) {
-    let (playing, control) = track_playback(playback.read(cx), cx);
-    let current = track.id.is_some() && playing == track.id;
+    let status = PlaybackStatus::of(playback.read(cx), cx);
+    let id = track.id.as_ref();
 
-    (current, current && control == Some(true))
+    (
+        id.is_some_and(|id| status.holds(id)),
+        id.is_some_and(|id| status.plays(id)),
+    )
 }
 
 /// The artists of a track as the small muted links under its name.
@@ -274,7 +267,7 @@ pub(crate) fn item_card(
             let restarted = track.clone();
 
             track_card(id, track, playback, cx)
-                .weight(FontWeight::SEMIBOLD)
+                .emphasis(Emphasis::Name)
                 .bare_meta(track_artists(
                     SharedString::new_static("item-card-artist"),
                     track,
@@ -291,13 +284,15 @@ pub(crate) fn item_card(
     }
 }
 
+/// A genre as a plate: its name on its picture, or on a light of its own when it has none. It
+/// opens its page.
 pub(crate) fn genre_card(id: impl Into<ElementId>, genre: &Genre) -> Card {
     let opened = SharedString::from(genre.id.text());
 
     Card::new(id, SharedString::from(genre.name.clone()))
         .cover(genre.cover.clone())
-        .fallback("icons/music.svg")
-        .weight(FontWeight::SEMIBOLD)
+        .plate()
+        .emphasis(Emphasis::Name)
         .press(move |_, _, cx| navigate(Destination::Genre(opened.clone()), cx))
 }
 
@@ -354,8 +349,8 @@ pub(crate) fn release_filters(
 }
 
 /// A shelf item as one row of a list, at the plain weight of a listed row. Tracks, releases
-/// and playlists say what they are under their name, as in "Song · Artist", "EP · 2023 ·
-/// Artist" or "Playlist · Made for you · 50 songs".
+/// and playlists say what they are under their name, as in "Song · Artist", "EP · Artist" or
+/// "Playlist · Made for you · 50 songs".
 pub(crate) fn listed(
     id: impl Into<ElementId>,
     item: &GenreItem,
@@ -363,7 +358,7 @@ pub(crate) fn listed(
     cx: &App,
 ) -> Card {
     let theme = *cx.theme();
-    let card = item_card(id, item, playback, cx).weight(FontWeight::NORMAL);
+    let card = item_card(id, item, playback, cx).emphasis(Emphasis::Plain);
 
     match item {
         GenreItem::Track(track) => card
@@ -373,24 +368,21 @@ pub(crate) fn listed(
                 track_artists(SharedString::new_static("listed-artist"), track, &theme),
                 &theme,
             )),
-        GenreItem::Album(album) => card
-            .aria_description(spoken_caption([
-                i18n::lookup(release_key(album.release_type), None),
-                year_label(album.year, None).unwrap_or_default(),
+        GenreItem::Album(album) => {
+            let kind = i18n::lookup(release_key(album.release_type), None);
+            let card = card.aria_description(spoken_caption([
+                kind.clone(),
                 SharedString::from(album.artists.clone()),
-            ]))
-            .bare_meta(tagged(
-                i18n::lookup(release_key(album.release_type), None),
-                released(
-                    SharedString::new_static("listed-artist"),
-                    album.year,
-                    None,
-                    &album.artist_refs,
-                    album.artists.clone(),
+            ]));
+            match credited(album) {
+                true => card.bare_meta(tagged(
+                    kind,
+                    album_artists(SharedString::new_static("listed-artist"), album, &theme),
                     &theme,
-                ),
-                &theme,
-            )),
+                )),
+                false => card.meta(kind),
+            }
+        }
         GenreItem::Playlist(playlist) => card
             .aria_description(spoken_caption([
                 t!("kind-playlist"),
@@ -406,7 +398,11 @@ pub(crate) fn listed(
 }
 
 /// A caption led by what kind of thing it captions: "Song · " and then the rest.
-fn tagged(kind: SharedString, rest: impl IntoElement, theme: &Theme) -> impl IntoElement {
+pub(crate) fn tagged(
+    kind: SharedString,
+    rest: impl IntoElement,
+    theme: &Theme,
+) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -415,7 +411,7 @@ fn tagged(kind: SharedString, rest: impl IntoElement, theme: &Theme) -> impl Int
         .text_size(theme.text(Text::Small))
         .text_color(theme.muted_foreground)
         .child(div().flex_none().child(format!("{kind} {BULLET}")))
-        .child(div().min_w_0().truncate().child(rest))
+        .child(div().min_w_0().child(rest))
 }
 
 /// The line under a playlist on a shelf: who it is by, and how many songs when that is known,
@@ -445,47 +441,52 @@ pub(crate) fn release_key(kind: ReleaseType) -> &'static str {
     }
 }
 
-/// The line under a release's title: its year, or its kind when the year is unknown, then
-/// who it is credited to, up to `CARD_LINKS` of them. The bullet between the two is left out
-/// when the release credits no one. The line is clipped to the card's width, so a
-/// compilation's twentieth credit could never be read anyway, while every name past the
-/// first few costs the grid an interactive element and a string on every frame a scroll
-/// asks for.
-pub(crate) fn released(
-    id: impl Into<SharedString>,
-    year: i32,
-    kind: Option<ReleaseType>,
-    artists: &[ArtistRef],
-    fallback: impl Into<SharedString>,
-    theme: &Theme,
-) -> impl IntoElement {
-    let small = theme.text(Text::Small);
-    let muted = theme.muted_foreground;
-    let year = year_label(year, kind);
-    let fallback = fallback.into();
-    let credited: Vec<ArtistRef> = artists
+/// Whether a release names anyone it is by.
+fn credited(album: &Album) -> bool {
+    !album.artists.is_empty()
+        || album
+            .artist_refs
+            .iter()
+            .any(|artist| !artist.name.is_empty())
+}
+
+/// Who a release is credited to as small muted links, up to `CARD_LINKS` of them. The line is
+/// clipped to the card's width, so a compilation's twentieth credit could never be read anyway,
+/// while every name past the first few costs the grid an interactive element and a string on
+/// every frame a scroll asks for.
+fn album_artists(id: impl Into<SharedString>, album: &Album, theme: &Theme) -> InlineLinks {
+    let artists: Vec<ArtistRef> = album
+        .artist_refs
         .iter()
         .filter(|artist| !artist.name.is_empty())
         .take(CARD_LINKS)
         .cloned()
         .collect();
-    let named = !credited.is_empty() || !fallback.is_empty();
-    let artists = InlineLinks::artists(id, &credited, fallback, muted)
-        .text_size(small)
-        .truncate();
 
+    InlineLinks::artists(id, &artists, album.artists.clone(), theme.muted_foreground)
+        .text_size(theme.text(Text::Small))
+        .truncate()
+}
+
+/// The line under a release's title: its year, or its kind when the year is unknown, then who
+/// it is credited to. The bullet between the two is left out when the release credits no one.
+fn released(album: &Album, theme: &Theme) -> impl IntoElement {
     div()
         .flex()
         .items_center()
         .gap_1()
         .min_w_0()
-        .text_size(small)
-        .text_color(muted)
-        .when_some(year, |this, year| {
-            this.child(div().flex_none().child(year))
-                .when(named, |this| this.child(div().flex_none().child(BULLET)))
+        .text_size(theme.text(Text::Small))
+        .text_color(theme.muted_foreground)
+        .child(div().flex_none().child(year_label(album)))
+        .when(credited(album), |this| {
+            this.child(div().flex_none().child(BULLET))
         })
-        .child(artists)
+        .child(album_artists(
+            SharedString::new_static("album-card-artist"),
+            album,
+            theme,
+        ))
 }
 
 /// The origin playing an album starts from.
@@ -494,10 +495,10 @@ fn album_origin(album: &Album) -> Origin {
 }
 
 /// What a release's caption leads with: its year, or its kind when the year is unknown.
-fn year_label(year: i32, kind: Option<ReleaseType>) -> Option<SharedString> {
-    match year {
-        0 => kind.map(|kind| i18n::lookup(release_key(kind), None)),
-        year => Some(SharedString::from(year.to_string())),
+fn year_label(album: &Album) -> SharedString {
+    match album.year {
+        0 => i18n::lookup(release_key(album.release_type), None),
+        year => SharedString::from(year.to_string()),
     }
 }
 
@@ -540,7 +541,7 @@ pub(crate) fn imported_playlist_card(
 
     playlist_card(id, playlist, playback, cx)
         .aria_description(count.clone())
-        .meta(count)
+        .meta(ui::ClippedText::new("meta", count))
 }
 
 pub(crate) fn artist_card(
@@ -550,7 +551,7 @@ pub(crate) fn artist_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::artist(artist.id.clone()).named(artist.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let pin = artist.pin();
     let opened = SharedString::from(artist.id.text());
 
@@ -559,9 +560,12 @@ pub(crate) fn artist_card(
         .fallback(ui::PinKind::Artist.icon())
         .aria_description(i18n::lookup("artist-eyebrow", None))
         .circle()
-        .weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Name)
         .underline()
-        .meta(i18n::lookup("artist-eyebrow", None))
+        .meta(ui::ClippedText::new(
+            "meta",
+            i18n::lookup("artist-eyebrow", None),
+        ))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Artist(opened.clone()), cx))
         .reads_ahead(Peek::Artist(artist.id.clone()))

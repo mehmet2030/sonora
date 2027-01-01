@@ -1,12 +1,14 @@
 //! Universal links on sono.rs. A universal link names a song, an album or an artist on a page
 //! that lists it on every service, so whoever opens it plays it on their own.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::Result;
+use reqwest::StatusCode;
 use serde::Deserialize;
 
-use crate::{Isrc, SongRef, tls};
+use crate::{Isrc, SongRef};
 
 const PAGE: &str = "https://sono.rs";
 const API: &str = "https://api.sono.rs";
@@ -64,6 +66,38 @@ pub async fn resolve(lookup: Lookup, address: Option<String>) -> Result<String> 
         }
         (found, _) => found,
     }
+}
+
+/// The address of `song` on `service`, the slug of a public service, or `None` when sono.rs does not
+/// know the song there.
+pub async fn address_on(song: &SongRef, service: &str) -> Result<Option<String>> {
+    #[derive(Deserialize)]
+    struct Found {
+        links: HashMap<String, Page>,
+    }
+    #[derive(Deserialize)]
+    struct Page {
+        url: String,
+    }
+    let (route, query) = match &song.isrc {
+        Some(isrc) => (format!("t/{}", isrc.as_str()), Vec::new()),
+        None => (
+            "t".to_owned(),
+            vec![("title", song.title.as_str()), ("artist", song.artist())],
+        ),
+    };
+    let answer = tls::client()
+        .get(format!("{API}/{route}"))
+        .timeout(TIMEOUT)
+        .query(&query)
+        .query(&[("services", service)])
+        .send()
+        .await?;
+    if answer.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let mut found: Found = answer.error_for_status()?.json().await?;
+    Ok(found.links.remove(service).map(|page| page.url))
 }
 
 /// Has sono.rs look up what `link`, a universal link, shows on every service, so the page is ready

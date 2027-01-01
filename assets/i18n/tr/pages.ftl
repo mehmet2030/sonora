@@ -4,10 +4,8 @@ members-picked = Şu an çalan şarkıyı sıraya ekledi
 members-listens-on = { $name }, { $service } üzerinden dinliyor
 
 # login
-login-restoring = Kayıtlı oturumun denetleniyor…
 login-authorizing = Tarayıcında izin verilmesi bekleniyor…
 login-browser-confirmed = Oturum açıldı. Sonora'ya dönebilirsin.
-login-signed-in = { $name } olarak oturum açıldı
 login-failed-title = Oturum açılamadı
 login-window-title = { $provider } oturumu aç
 challenge-window-title = { $provider } servisine robot olmadığını göster
@@ -65,10 +63,6 @@ login-library-title = Bir müzik kitaplığı seç
 login-library-detail = Bu sunucuda birden fazla müzik kitaplığı var. Sonora'nın göstereceği kitaplığı seç.
 login-choose-title = { $provider } oturumu aç
 login-choose-detail = { $provider } için oturum açma yolunu seç.
-login-providers = Müzik servisleri
-login-welcome-title = Sonora'ya hoş geldin
-login-welcome-detail = Daha sonra Ayarlar'dan başka servisler ekleyebilirsin.
-login-or = veya
 login-offline-title = Çevrimdışı
 login-offline-use = Çevrimdışı sürdür
 
@@ -150,8 +144,6 @@ user-following =
     { $count ->
        *[other] { $value } takip ediliyor
     }
-user-playlists = Herkese açık çalma listeleri
-user-playlists-empty = Henüz herkese açık çalma listesi yok
 
 # home page
 home-quick-picks = Hızlı seçimler
@@ -183,8 +175,6 @@ search-best-match = En iyi eşleşme
 search-no-matches = Eşleşme yok
 search-results = Sonuçlar
 search-artists = Sanatçılar
-search-albums-playlists = Albümler ve çalma listeleri
-search-songs-stations = Şarkılar ve radyo istasyonları
 search-tag = { $kind } ·
 search-saved =
     { $count ->

@@ -7,8 +7,11 @@ use i18n::t;
 use music::drm::Origin;
 use music::features::{AiMarks, SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
-use state::{CdmState, Shelf, Sleep, SoloistState};
-use ui::{ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
+use state::{CdmState, Shelf, Sleep, SoloistState, Sonora};
+use ui::{
+    ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Scrubber, Smooth as _, Switch,
+    Text,
+};
 
 use super::Row;
 use super::rows::{Announced as _, grid};
@@ -64,6 +67,9 @@ impl SettingsView {
             groups.push(Group::new("settings-group-soloist").rows([Slot::Soloist]));
         }
         groups.extend(self.sessions_groups(cx));
+        if Sonora::global(cx).account.read(cx).member().is_some() {
+            groups.push(Group::new("settings-group-sonora-remote").rows([Slot::SonoraRemote]));
+        }
         groups.extend(self.connect_groups(cx));
         groups
     }
@@ -278,7 +284,6 @@ impl SettingsView {
     }
 
     pub(super) fn stream_bitrate_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = *cx.theme();
         let transcode = self.playback.read(cx).transcode();
 
         let picker = Picker::new(
@@ -286,7 +291,7 @@ impl SettingsView {
             &self.popovers,
             bitrate_label(transcode.bitrate),
         )
-        .width(Picker::REGULAR)
+        .width(Picker::WIDE)
         .items(
             std::iter::once(None)
                 .chain(Transcode::BITRATES.map(Some))
@@ -294,12 +299,7 @@ impl SettingsView {
                     let id = bitrate.map_or_else(|| "unlimited".into(), |kbps| kbps.to_string());
                     MenuItem::new(SharedString::from(id), bitrate_label(bitrate))
                         .selected(bitrate == transcode.bitrate)
-                        .detail(
-                            div()
-                                .text_color(theme.muted_foreground)
-                                .text_size(theme.text(Text::Small))
-                                .child(bitrate_detail(bitrate)),
-                        )
+                        .detail(bitrate_detail(bitrate))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.playback.update(cx, |playback, cx| {
                                 playback.set_transcode(
@@ -419,7 +419,7 @@ impl SettingsView {
                     Button::new("fetch-widevine")
                         .label(t!("settings-widevine-fetch"))
                         .small()
-                        .outline()
+                        .secondary()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.drm.update(cx, |drm, cx| drm.download(cx));
                         })),
@@ -490,7 +490,7 @@ impl SettingsView {
                     Button::new("setup-soloist")
                         .label(t!("settings-soloist-setup"))
                         .small()
-                        .outline()
+                        .secondary()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.soloist.update(cx, |soloist, cx| soloist.begin(cx));
                         })),
@@ -709,7 +709,7 @@ fn signal(rank: usize, steps: usize, cx: &App) -> Div {
             div()
                 .w(theme.metrics.pad)
                 .h(relative(0.2 + 0.5 * (step + 1) as f32 / steps as f32))
-                .rounded(theme.metrics.pad / 4.)
+                .smooth(theme.metrics.pad / 4.)
                 .bg(match step <= rank {
                     true => theme.foreground,
                     false => theme.muted,

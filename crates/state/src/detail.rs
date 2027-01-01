@@ -56,6 +56,8 @@ pub struct Detail {
     withheld: Withheld,
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
+    /// The other versions of the page's album, plainest first.
+    versions: Vec<Album>,
     also_like: Vec<Album>,
     more_by: bool,
     similar: Vec<SavedArtist>,
@@ -263,6 +265,7 @@ impl Detail {
             withheld: Withheld::default(),
             continuation: None,
             playlist_revision: None,
+            versions: Vec::new(),
             also_like: Vec::new(),
             more_by: false,
             similar: Vec::new(),
@@ -308,8 +311,20 @@ impl Detail {
         self.playlist.as_ref()
     }
 
+    /// Whether the listener may change the tracks of the playlist on the page. Someone else's
+    /// playlist and one its provider fills by rules only play.
+    pub fn takes_tracks(&self) -> bool {
+        self.playlist.as_ref().is_some_and(Playlist::takes_tracks)
+    }
+
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// The other versions of the page's album, such as a deluxe edition or a remaster, plainest
+    /// first, filled in behind the tracks.
+    pub fn versions(&self) -> &[Album] {
+        &self.versions
     }
 
     /// What the provider lists as related to the page's album, with more from the same
@@ -491,12 +506,17 @@ impl Detail {
         if crate::smart::is_smart(playlist_id.as_str()) {
             return;
         }
-        if self
-            .playlist
-            .as_ref()
-            .is_some_and(|playlist| playlist.read_only)
-        {
-            Toasts::show(Outcome::Info, "toast-playlist-ruled", cx);
+        if !self.takes_tracks() {
+            // A server may mark someone else's playlist read-only too, so whose it is comes first.
+            let ruled = self
+                .playlist
+                .as_ref()
+                .is_some_and(|playlist| playlist.owned || playlist.collaborative);
+            let reason = match ruled {
+                true => "toast-playlist-ruled",
+                false => "toast-playlist-not-yours",
+            };
+            Toasts::show(Outcome::Info, reason, cx);
             return;
         }
         if !self.playlist_tracks_complete() {
@@ -1070,6 +1090,7 @@ impl Detail {
         self.withheld = Withheld::default();
         self.continuation = None;
         self.playlist_revision = None;
+        self.versions.clear();
         self.also_like.clear();
         self.more_by = false;
         self.similar.clear();
@@ -1137,6 +1158,9 @@ impl Detail {
     fn absorb(&mut self, catalogue: &AlbumCatalogue) {
         if catalogue.is_empty() {
             return;
+        }
+        if !catalogue.versions.is_empty() {
+            self.versions = catalogue.versions.clone();
         }
         if !catalogue.also_like.is_empty() {
             self.also_like = catalogue.also_like.clone();

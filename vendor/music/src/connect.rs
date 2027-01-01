@@ -5,6 +5,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// Spotify Connect's conventional history window. Local history can be longer.
@@ -13,7 +14,8 @@ pub const RECENT_QUEUE_LIMIT: usize = 10;
 pub const UPCOMING_QUEUE_LIMIT: usize = 80;
 
 /// The collection a track plays from, as far as the remote end needs to know it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Collection {
     Album(String),
     Playlist(String),
@@ -25,7 +27,7 @@ pub enum Collection {
     CollectionRadio(crate::RadioSeed, String),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Repeat {
     #[default]
@@ -34,8 +36,17 @@ pub enum Repeat {
     One,
 }
 
+impl Repeat {
+    /// Whether the queue ever runs out, which leaves room for similar songs behind it. Repeating all of it
+    /// would never loop back to its start with them there.
+    pub fn runs_out(self) -> bool {
+        self != Self::All
+    }
+}
+
 /// How a queue shuffles. Smart shuffle is a kind of shuffle, so switching shuffle off ends it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Shuffle {
     #[default]
     Off,
@@ -76,18 +87,23 @@ pub enum Naming {
 }
 
 /// A particular occurrence of a provider track in the queue, stable as it moves through playback.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedTrack {
     /// The provider's own id. The queue report leaves files and stations out, so no other id
     /// reaches a provider here.
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub uid: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
     /// Whether the provider or the app picked the track itself, to follow what the listener
     /// chose once that runs out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suggested: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<String>,
     /// Whether the provider mixed this track in as a recommendation, as smart shuffle does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recommended: bool,
 }
 
@@ -114,7 +130,8 @@ pub struct QueueWindow {
 
 /// What the app is playing, including the recent and upcoming queue windows. Track IDs belong
 /// to the provider; history is chronological and each occurrence keeps its own provenance.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Snapshot {
     pub track: Option<QueuedTrack>,
     /// Recent tracks in chronological order, with the most recent last.
@@ -130,7 +147,12 @@ pub struct Snapshot {
     pub volume: f32,
     pub shuffle: Option<Shuffle>,
     pub repeat: Option<Repeat>,
-    /// The wall-clock time at which `position` was measured, absent for play commands.
+    /// Whether similar songs follow the queue. `None` for a device that does not let others switch them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autoplay: Option<bool>,
+    /// The wall-clock time at which `position` was measured, absent for play commands. Another
+    /// device's clock may differ, so it is not written out.
+    #[serde(skip)]
     pub stamp: Option<SystemTime>,
 }
 
@@ -159,6 +181,7 @@ impl Snapshot {
             () if self.duration != before.duration => "duration",
             () if self.shuffle != before.shuffle => "shuffle",
             () if self.repeat != before.repeat => "repeat",
+            () if self.autoplay != before.autoplay => "autoplay",
             () if self.position.abs_diff(before.live_position()) > Duration::from_secs(2) => {
                 "position"
             }
@@ -225,6 +248,8 @@ pub enum Command {
     Volume(f32),
     Shuffle(Shuffle),
     Repeat(Repeat),
+    /// Switches the similar songs behind the queue, on a device whose snapshot tells of them.
+    Autoplay(bool),
     /// Adds a track to the end of the hand-made queue, with the id of whoever queued it when
     /// the provider says who that is. Sent to another device, `added_by` is left out. The id is
     /// the provider's own, since a file or a station never goes to another device.
@@ -260,6 +285,8 @@ pub enum DeviceKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
     pub id: String,
+    /// The id the app itself goes by there, on a network that lists it under another one.
+    pub unit: Option<String>,
     pub name: String,
     pub kind: DeviceKind,
     /// From 0 to 1.

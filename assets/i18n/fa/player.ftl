@@ -37,7 +37,12 @@ mini-player-main = نمایش پنجرهٔ اصلی
 player-time-left = -{ $time }
 player-time-left-spoken = { $time } باقی مانده است
 devices-this-computer = این رایانه
+devices-playing = در حال پخش از این دستگاه
 devices-connecting = در حال اتصال…
+devices-sonora = Sonora
+devices-signed-out = وارد { $provider } نشده‌اید
+devices-other-account = حساب { $provider } دیگری
+devices-fixed = این آهنگ جابه‌جا نمی‌شود
 devices-jam-join = پیوستن به Jam…
 devices-jam-join-title = پیوستن به Jam
 devices-jam-join-detail = پیوندی را که دوستتان برای شما فرستاده است، جای‌گذاری کنید
@@ -67,7 +72,7 @@ devices-jam-invite-detail =
        *[other] { $count } نفر هم‌اکنون در این Jam هستند.
     }
 devices-jam-invite-join = پیوستن
-player-sessions = نشست‌ها
+player-devices = دستگاه‌ها
 devices-spotify-jams = Jamهای Spotify
 devices-session-start = شروع جلسه
 devices-session-join = پیوستن به جلسه…

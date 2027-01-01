@@ -4,10 +4,8 @@ members-picked = 將正在播放的歌曲加入了播放佇列
 members-listens-on = { $name }，正在用 { $service } 聆聽
 
 # login
-login-restoring = 正在檢查已儲存的工作階段…
 login-authorizing = 正在瀏覽器中等待授權…
 login-browser-confirmed = 登入完成。你可以返回 Sonora 了。
-login-signed-in = 已登入為 { $name }
 login-failed-title = 登入失敗
 login-window-title = 登入 { $provider }
 challenge-window-title = 向 { $provider } 證明你不是機器人
@@ -65,10 +63,6 @@ login-library-title = 選擇音樂資料庫
 login-library-detail = 此伺服器有多個音樂資料庫。請選擇 Sonora 應顯示的音樂資料庫。
 login-choose-title = 登入 { $provider }
 login-choose-detail = 選擇登入 { $provider } 的方式。
-login-providers = 音樂服務
-login-welcome-title = 歡迎使用 Sonora
-login-welcome-detail = 你之後可以在設定中新增更多服務。
-login-or = 或
 login-offline-title = 離線
 login-offline-use = 離線繼續
 folder-empty = 這個資料夾是空的
@@ -109,8 +103,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 正在追蹤 { $value } 人
 }
-user-playlists = 公開播放清單
-user-playlists-empty = 還沒有公開播放清單
 
 # home page
 home-quick-picks = 快速推薦
@@ -141,7 +133,6 @@ search-best-match = 最相符的結果
 search-no-matches = 沒有相符的結果
 search-results = 結果
 search-artists = 藝人
-search-albums-playlists = 專輯和播放清單
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -243,7 +234,6 @@ album-disc = 第 { $number } 張光碟
 album-disc-work = 第 { $number } 張 · { $work }
 album-other-tracks = 其他曲目
 powerbar-queue = 播放佇列
-search-songs-stations = 歌曲與電台
 tags-album-artists = 專輯藝人
 releases-eyebrow = 來自你追蹤的藝人
 releases-checking = 正在檢查藝人…{ $done } / { $total }

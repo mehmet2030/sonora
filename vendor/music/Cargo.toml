@@ -21,11 +21,10 @@ log = "0.4"
 percent-encoding = "2.3"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "brotli", "deflate", "form", "gzip", "json", "query", "rustls-no-provider", "http2", "socks"] }
 ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-rustls-platform-verifier = "0.7"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
-sound = { git = "https://github.com/sonorahq/sonora-core", rev = "2af4bb22964c08fe05663b257f266e4142f8ee7c" }
+tls = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
+sound = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
 tempfile = "3.27"
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "fs", "io-util", "macros", "process", "sync", "time"] }
-widevine = { git = "https://github.com/sonorahq/sonora-core", rev = "2af4bb22964c08fe05663b257f266e4142f8ee7c" }
+widevine = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }

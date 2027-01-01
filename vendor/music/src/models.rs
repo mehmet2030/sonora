@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ItemId, ReleaseDate, TrackId};
+use crate::{Isrc, ItemId, ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,21 +19,16 @@ pub enum CoverSize {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UserProfile {
+    /// What the listening history and other data kept for the account are filed under, so it
+    /// never changes for an account.
     pub id: String,
+    /// The id [`crate::features::Profiles`] opens the account's own page by, which is also the one
+    /// its playlists and comments carry. `None` for an account that has no page.
+    pub page: Option<String>,
     pub display_name: String,
     /// A picture for the account, when the provider hands one out. `None` falls back to the
     /// initials of `display_name`.
     pub avatar: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UserDetail {
-    pub id: String,
-    pub name: String,
-    pub avatar: Option<String>,
-    pub followers: Option<u64>,
-    pub following: Option<u64>,
-    pub playlists: Vec<Playlist>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +338,10 @@ pub struct TrackMeta {
     /// The MusicBrainz release the file's tags name. Left out of a stored row when unknown.
     #[serde(skip_serializing_if = "MusicBrainzRelease::is_empty")]
     pub musicbrainz: MusicBrainzRelease,
+    /// The other ids a favorite was made under. YouTube Music lists a liked video as the song it
+    /// is of, and the video still counts as liked. Left out of a stored row when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<TrackId>,
 }
 
 /// The MusicBrainz release and release group a track's tags name, each empty when they name
@@ -374,6 +373,7 @@ static NO_META: TrackMeta = TrackMeta {
         release: String::new(),
         group: String::new(),
     },
+    aliases: Vec::new(),
 };
 
 impl TrackMeta {
@@ -439,6 +439,11 @@ impl<'de> Deserialize<'de> for Meta {
 }
 
 impl Track {
+    /// Whether the track goes by `id`, as its own id or as one its favorite was made under.
+    pub fn goes_by(&self, id: &TrackId) -> bool {
+        self.id.as_ref() == Some(id) || self.meta.aliases.contains(id)
+    }
+
     /// The id the signed-in provider knows the song by, or `None` for a file or a station.
     pub fn provider_id(&self) -> Option<&str> {
         self.id.as_ref().and_then(TrackId::provider)
@@ -448,6 +453,13 @@ impl Track {
     /// names it.
     pub fn has_id(&self, id: &str) -> bool {
         self.id.as_ref().is_some_and(|own| own == id)
+    }
+
+    /// True when both tracks credit one artist, or name their artists in the same words. A service may
+    /// list one artist under two ids, and some tracks carry no separate credits.
+    pub fn shares_artist(&self, other: &Track) -> bool {
+        share_artist(&self.artist_refs, &other.artist_refs)
+            || !self.artists.is_empty() && self.artists.eq_ignore_ascii_case(&other.artists)
     }
 
     /// The name split into the title and its subtitle, with the space between them left on the
@@ -517,6 +529,15 @@ fn share<T: Eq + Hash + ?Sized>(seen: &mut HashSet<Arc<T>>, value: &mut Arc<T>) 
     }
 }
 
+/// The longest a track may claim to be, 30 days. A server or another listener can name any length, and
+/// adding or converting a few absurd ones overflows.
+pub const LONGEST_TRACK: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// `claimed` as the length of a track, held to [`LONGEST_TRACK`].
+pub fn length(claimed: Duration) -> Duration {
+    claimed.min(LONGEST_TRACK)
+}
+
 /// An internet radio station: a name and the address of a stream that never ends. Sonora keeps
 /// stations of its own, and a server such as Navidrome can list more.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -549,6 +570,7 @@ impl RadioStation {
             playable: true,
             ..Track::default()
         }
+        .fitted()
     }
 
     /// The picture to draw for the station: the listener's own, else the server's.
@@ -611,6 +633,9 @@ pub struct Playlist {
     /// The provider chooses the tracks itself, as for a Navidrome smart playlist, so none can
     /// be added, removed or moved by hand even by its owner.
     pub read_only: bool,
+    /// The provider fills the playlist from rules, as Navidrome and Plex do. A playlist can be
+    /// read-only without them, such as another user's.
+    pub smart: bool,
     /// Revision of the provider snapshot used to build this playlist.
     #[serde(skip)]
     pub revision: Option<Vec<u8>>,
@@ -754,6 +779,8 @@ pub struct Album {
     pub release_type: ReleaseType,
     pub year: i32,
     pub track_count: u32,
+    /// Whether the provider marks the release as explicit. False where it does not say.
+    pub explicit: bool,
     #[serde(deserialize_with = "crate::calendar::lenient")]
     pub release_date: Option<ReleaseDate>,
     pub label: String,
@@ -805,16 +832,19 @@ impl Album {
     /// True when this album credits at least one artist `other` credits. Two credits with
     /// ids match by id, and a credit without one matches by name, ignoring case.
     pub fn shares_artist(&self, other: &Album) -> bool {
-        self.artist_refs.iter().any(|mine| {
-            other
-                .artist_refs
-                .iter()
-                .any(|theirs| match (&mine.id, &theirs.id) {
-                    (Some(mine), Some(theirs)) => mine == theirs,
-                    _ => !mine.name.is_empty() && mine.name.eq_ignore_ascii_case(&theirs.name),
-                })
-        })
+        share_artist(&self.artist_refs, &other.artist_refs)
     }
+}
+
+/// Whether the two lists credit one artist, by id where both credits have one and by name, ignoring
+/// case, where one has none.
+fn share_artist(ours: &[ArtistRef], others: &[ArtistRef]) -> bool {
+    ours.iter().any(|mine| {
+        others.iter().any(|theirs| match (&mine.id, &theirs.id) {
+            (Some(mine), Some(theirs)) => mine == theirs,
+            _ => !mine.name.is_empty() && mine.name.eq_ignore_ascii_case(&theirs.name),
+        })
+    })
 }
 
 /// The label MusicBrainz tags a release with when it has none.
@@ -853,13 +883,16 @@ impl AlbumDetail {
 /// part alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AlbumCatalogue {
+    /// The other versions of the album, such as a deluxe edition or a remaster, plainest first, as
+    /// [`crate::editions::versions`] orders them. The lists below hold none of them.
+    pub versions: Vec<Album>,
     pub also_like: Vec<Album>,
     pub similar: Vec<SavedArtist>,
 }
 
 impl AlbumCatalogue {
     pub fn is_empty(&self) -> bool {
-        self.also_like.is_empty() && self.similar.is_empty()
+        self.versions.is_empty() && self.also_like.is_empty() && self.similar.is_empty()
     }
 }
 
@@ -1238,6 +1271,14 @@ impl Lyrics {
         }
     }
 
+    /// Whether the sheet tells a second singer's lines apart from the lead's.
+    pub fn duet(&self) -> bool {
+        match self {
+            Self::Plain { .. } => false,
+            Self::Synced { lines } => lines.iter().any(|line| !line.voice.lead()),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         match self {
             Self::Plain { text, .. } => text.trim().is_empty(),
@@ -1407,6 +1448,8 @@ pub struct LyricsQuery {
     pub artist: String,
     pub album: Option<String>,
     pub duration: Duration,
+    /// The recording's code, which a source that knows it answers for whatever the song is called.
+    pub isrc: Option<Isrc>,
     pub track: Option<TrackKey>,
 }
 
@@ -1431,6 +1474,13 @@ impl LyricsQuery {
             && self.album == other.album
             && self.track == other.track
             && self.fits_length(other.duration)
+            && self.fits_recording(other.isrc.as_ref())
+    }
+
+    /// Whether a song listed with `isrc` is the recording asked about. A listing that leaves the
+    /// code out still is, while a code learned where none was known is a new question.
+    pub fn fits_recording(&self, isrc: Option<&Isrc>) -> bool {
+        isrc.is_none() || self.isrc.as_ref() == isrc
     }
 
     /// Whether a song of `duration` is as long as the one asked about, give or take the rounding
@@ -1455,6 +1505,8 @@ pub struct LyricsHit {
     pub artist: String,
     pub album: Option<String>,
     pub duration: Option<Duration>,
+    /// The recording the source keeps the sheet under, where it says.
+    pub isrc: Option<Isrc>,
     pub writers: Vec<String>,
     /// The page and submitter a community source asks to be credited with for this one sheet,
     /// on top of its own name.
@@ -1646,6 +1698,7 @@ mod tests {
                 work: None,
                 ai: false,
                 musicbrainz: MusicBrainzRelease::default(),
+                aliases: Vec::new(),
             }
             .into(),
         }
@@ -1802,5 +1855,12 @@ mod tests {
             ..listed.clone()
         };
         assert!(!unlisted.asks_same(&listed));
+        // so is a recording code, while a listing that drops the code asks nothing new
+        let coded = LyricsQuery {
+            isrc: Isrc::read("GBAAP0300011"),
+            ..listed.clone()
+        };
+        assert!(!listed.asks_same(&coded));
+        assert!(coded.asks_same(&listed));
     }
 }

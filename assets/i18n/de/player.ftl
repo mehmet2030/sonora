@@ -18,6 +18,8 @@ queue-return-playing = Zurück zur Wiedergabe
 # player bar
 player-nothing-playing = Nichts wird abgespielt
 player-shuffle = Zufallswiedergabe
+player-shuffle-on = Zufallswiedergabe an
+player-shuffle-smart = Smart Shuffle
 player-repeat = Wiederholen
 player-repeat-all = Alle wiederholen
 player-repeat-one = Titel wiederholen
@@ -60,7 +62,7 @@ devices-jam-invite-detail = { $count ->
    *[other] { $count } Personen sind schon in dieser Jam.
 }
 devices-jam-invite-join = Beitreten
-player-sessions = Sessions
+player-devices = Geräte
 devices-spotify-jams = Spotify Jams
 devices-session-start = Session starten
 devices-session-join = Einer Session beitreten…

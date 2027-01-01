@@ -12,7 +12,10 @@ use gpui::{
 use i18n::t;
 use input::{CloseWindow, ShowMainWindow, ShowMembers, WORKSPACE_CONTEXT};
 use state::{Cover, Playback, SideTab, Sonora};
-use ui::{ActiveTheme as _, Artwork, Button, Entrance, Springs, Sprung, TabBar, Text, Veiled as _};
+use ui::{
+    ActiveTheme as _, Artwork, Button, ClippedText, Entrance, Springs, Sprung, TabBar, Text,
+    Veiled as _,
+};
 
 use crate::chrome::{Aside, PlayerBar, Released, SessionsButton, Timeline};
 use crate::root::ui_font;
@@ -85,6 +88,7 @@ impl MiniPlayer {
         let settings = sonora.settings.clone();
         let devices = sonora.devices.clone();
         let listening = sonora.listening.clone();
+        let friends = sonora.friends.clone();
         let library = sonora.library.clone();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
@@ -98,6 +102,8 @@ impl MiniPlayer {
         cx.observe(&devices, |this, _, cx| this.follow_dialogs(cx))
             .detach();
         cx.observe(&listening, |this, _, cx| this.follow_dialogs(cx))
+            .detach();
+        cx.observe(&friends, |this, _, cx| this.follow_dialogs(cx))
             .detach();
         // The heart follows the library.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
@@ -170,13 +176,13 @@ impl MiniPlayer {
 
     /// Whether something the pointer holds keeps the controls awake.
     fn busy(&self, cx: &App) -> bool {
-        self.timeline.read(cx).dragging()
+        self.timeline.read(cx).dragging(cx)
             || self.grabbed
             || self.volume.open()
             || self.sessions.read(cx).open()
     }
 
-    /// Whether a Session or Jam code or join dialog is up.
+    /// Whether a Session or Jam code, join or invite dialog is up.
     fn dialog_asked(&self, cx: &App) -> bool {
         let sonora = Sonora::global(cx);
         let devices = sonora.devices.read(cx);
@@ -185,6 +191,7 @@ impl MiniPlayer {
             || devices.join_shown()
             || listening.code_shown()
             || listening.join_shown()
+            || sonora.friends.read(cx).invite_shown()
     }
 
     /// Brings the main window back once the Sessions menu asks for a dialog, since only the main
@@ -269,14 +276,13 @@ impl MiniPlayer {
             .flex()
             .flex_col()
             .min_w_0()
-            .child(div().truncate().child(title))
+            .child(ClippedText::new("title", title).marquee())
             .when_some(track, |this, track| {
                 this.child(
                     div()
-                        .truncate()
                         .text_size(theme.text(Text::Small))
                         .text_color(theme.muted_foreground)
-                        .child(SharedString::from(track.artists)),
+                        .child(ClippedText::new("artists", track.artists).marquee()),
                 )
             })
     }
@@ -316,6 +322,7 @@ impl MiniPlayer {
                 Button::new("mini-close")
                     .ghost()
                     .small()
+                    .barred()
                     .icon("icons/x.svg")
                     .tooltip("app-close-window")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowMainWindow), cx)),
@@ -333,7 +340,6 @@ impl MiniPlayer {
                 .icon(icon)
                 .tooltip_above(hint)
                 .selected(selected)
-                .rounded(theme.radius)
                 .tint(match selected {
                     true => theme.foreground,
                     false => theme.muted_foreground,
@@ -343,7 +349,6 @@ impl MiniPlayer {
         div().flex().flex_none().justify_center().p_2().child(
             TabBar::new("mini-modes")
                 .name(t!("fullscreen-panels"))
-                .rounded(theme.radius + theme.metrics.pad * 0.25)
                 .items(
                     [
                         Some(tab(
@@ -423,9 +428,10 @@ impl MiniPlayer {
                 Artwork::new(self.cover_url(cx))
                     .size(side)
                     .flex_none()
+                    .animated(true)
                     // One decode at the size it fills, so growing never loads it afresh.
                     .sampled_at(fill)
-                    .corner_radius(Artwork::rounding(cx) * (1. - grown)),
+                    .corner_radius(theme.cover_radius(framed) * (1. - grown)),
             ),
         )
     }

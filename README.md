@@ -29,15 +29,15 @@ Stream from your favorite services and play local files — all in one **native*
     <table>
       <tr>
         <td colspan="2">
-          <img width="1660" height="1030" alt="Fullscreen lyrics of The Emptiness Machine" src="./.github/screenshots/now-playing.png" />
+          <img width="1650" height="964" alt="Fullscreen lyrics of bad luck by We Came As Romans" src="./.github/screenshots/now-playing.png" />
         </td>
       </tr>
       <tr>
         <td width="50%">
-          <img width="1660" height="1030" alt="The Eternal Blue album with the queue open" src="./.github/screenshots/album.png" />
+          <img width="1650" height="964" alt="The A Beautiful Place To Drown album with lyrics open" src="./.github/screenshots/album.png" />
         </td>
         <td width="50%">
-          <img width="1660" height="1030" alt="The Kinokoteikoku artist page with romanized lyrics" src="./.github/screenshots/artist.png" />
+          <img width="1650" height="964" alt="The A Day To Remember artist page with lyrics open" src="./.github/screenshots/artist.png" />
         </td>
       </tr>
     </table>
@@ -195,27 +195,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1774/1774 | 100% |
-| Deutsch (`de`) | 1427/1774 | 80% |
-| Español (`es`) | 1673/1774 | 94% |
-| Català (`ca`) | 1432/1774 | 81% |
-| Français (`fr`) | 1399/1774 | 79% |
-| Italiano (`it`) | 1399/1774 | 79% |
-| Bahasa Indonesia (`id`) | 1685/1774 | 95% |
-| 日本語 (`ja`) | 1399/1774 | 79% |
-| 한국어 (`ko`) | 1724/1774 | 97% |
-| Русский (`ru`) | 1478/1774 | 83% |
-| Українська (`uk`) | 1418/1774 | 80% |
-| Polski (`pl`) | 1399/1774 | 79% |
-| Čeština (`cs`) | 1500/1774 | 85% |
-| Português (Brasil) (`pt-BR`) | 1399/1774 | 79% |
-| Português (Portugal) (`pt-PT`) | 1399/1774 | 79% |
-| 简体中文 (`zh-CN`) | 1399/1774 | 79% |
-| 繁體中文 (`zh-TW`) | 1670/1774 | 94% |
-| Türkçe (`tr`) | 1691/1774 | 95% |
-| Shqip (`sq`) | 1399/1774 | 79% |
-| Tiếng Việt (`vi`) | 1399/1774 | 79% |
-| فارسی (`fa`) | 1774/1774 | 100% |
+| English (`en-US`) | 1947/1947 | 100% |
+| Deutsch (`de`) | 1748/1947 | 90% |
+| Español (`es`) | 1661/1947 | 85% |
+| Català (`ca`) | 1421/1947 | 73% |
+| Français (`fr`) | 1388/1947 | 71% |
+| Italiano (`it`) | 1388/1947 | 71% |
+| Bahasa Indonesia (`id`) | 1673/1947 | 86% |
+| 日本語 (`ja`) | 1777/1947 | 91% |
+| 한국어 (`ko`) | 1777/1947 | 91% |
+| Русский (`ru`) | 1511/1947 | 78% |
+| Українська (`uk`) | 1490/1947 | 77% |
+| Polski (`pl`) | 1388/1947 | 71% |
+| Čeština (`cs`) | 1488/1947 | 76% |
+| Português (Brasil) (`pt-BR`) | 1388/1947 | 71% |
+| Português (Portugal) (`pt-PT`) | 1388/1947 | 71% |
+| 简体中文 (`zh-CN`) | 1388/1947 | 71% |
+| 繁體中文 (`zh-TW`) | 1658/1947 | 85% |
+| Türkçe (`tr`) | 1679/1947 | 86% |
+| Shqip (`sq`) | 1388/1947 | 71% |
+| Tiếng Việt (`vi`) | 1388/1947 | 71% |
+| فارسی (`fa`) | 1947/1947 | 100% |
 
 <!-- i18n:end -->
 
@@ -238,15 +238,15 @@ Sonora is built with the help of some incredible open-source projects, including
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-The Windows executable and installer are built by GitHub Actions from this repository and signed
-through SignPath. The macOS app and disk image are built the same way, signed with Sonora's
-Developer ID certificate and notarized by Apple.
+The Windows executable and installer are built by GitHub Actions from this repository and are not
+signed yet. The macOS app and disk image are built the same way, signed with Sonora's Developer ID
+certificate and notarized by Apple.
 
-- Reviewers: members of sonorahq
-- Approvers: [@nolight132](https://github.com/nolight132)
+- Authors: [members of sonorahq](https://github.com/orgs/sonorahq/people)
+- Reviewers: [members of sonorahq](https://github.com/orgs/sonorahq/people)
+- Approver: [@nolight132](https://github.com/nolight132)
 
 What Sonora sends over the network, and to whom, is described in the
 [privacy policy](docs/PRIVACY.md).

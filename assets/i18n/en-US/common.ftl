@@ -39,6 +39,8 @@ range-from = From
 range-to = To
 rail-back = Scroll back
 rail-forward = Scroll forward
+page-dots-page = Page { $page } of { $pages }
+page-dots-of = Pages of { $name }
 number-group = { "," }
 
 # units
@@ -77,7 +79,6 @@ nav-back = Back
 nav-forward = Forward
 nav-trail = Navigation history
 nav-sidebar = Toggle sidebar
-nav-sidebar-right = Show or hide lyrics and queue
 nav-pinned = Pinned
 nav-unpin = Unpin
 nav-pin-hint = Drop here to pin
@@ -156,6 +157,7 @@ tray-pause = Pause
 # table columns
 column-played-at = Played
 column-index = #
+column-cover = Cover
 column-title = Title
 column-artist = Artist
 column-album = Album
@@ -181,9 +183,11 @@ stations-empty = Add a station by its stream address, or import a playlist of st
 stations-not-loaded = Radio stations could not be loaded.
 history-clear = Clear history
 history-clear-title = Clear listening history
+history-clear-confirm-account = This removes everything you played on every device and service. It cannot be undone.
 history-clear-confirm = Every play is removed from this device. This cannot be undone.
 filter-library = Filter your library
 filter-album = Filter album tracks
+filter-artist-songs = Filter this artist's songs
 filter-reset = Reset filters
 filter-duration = Duration
 filter-year = Year
@@ -192,6 +196,7 @@ filter-hide-explicit = Hide explicit
 filter-favorites = Favorites only
 filter-downloaded = Downloaded
 filter-owned = By you
+filter-smart = Smart playlists
 filter-local-only = Local only
 filter-streaming-only = Streaming only
 
@@ -251,6 +256,16 @@ count-tracks =
     { $count ->
         [one] { $count } track
        *[other] { $count } tracks
+    }
+count-albums =
+    { $count ->
+        [one] { $count } album
+       *[other] { $count } albums
+    }
+count-artists =
+    { $count ->
+        [one] { $count } artist
+       *[other] { $count } artists
     }
 count-stations =
     { $count ->

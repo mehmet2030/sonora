@@ -1,5 +1,6 @@
 # track menu
 menu-new-playlist = لیست پخش جدید
+menu-new-playlist-more = ساختنی‌های بیشتر
 menu-new-folder = پوشهٔ جدید
 menu-import-playlist = وارد کردن لیست پخش یا پوشه…
 menu-playlist-from-folder = لیست پخش از پوشه…
@@ -30,8 +31,8 @@ menu-move-to-folder = انتقال به پوشه
 menu-folder-top = بدون پوشه
 menu-view-details = مشاهده جزئیات
 menu-copy-link = کپی کردن پیوند
-menu-copy-link-universal = Sonora
-menu-copy-link-universal-hint = با sono.rs در هر سرویسی باز می‌شود
+menu-copy-link-universal = sono.rs
+menu-copy-link-universal-hint = در هر سرویسی باز می‌شود
 menu-copy-local-path = مسیر محلی
 menu-select-all = انتخاب همه
 menu-remove-from-queue = حذف از صف پخش
@@ -196,6 +197,8 @@ confirm-remove-downloads = همه آهنگ‌هایی که دانلود کرده
 confirm-delete-named = «{ $name }» حذف شود؟ این کار قابل بازگشت نیست.
 confirm-delete-comment-title = این نظر حذف شود؟
 confirm-delete-comment = برای همه از روی آهنگ برداشته می‌شود و این کار قابل بازگشت نیست.
+confirm-remove-friend-title = { $name } از دوستان حذف شود؟
+confirm-remove-friend = شما و { $name } دیگر همدیگر را در دوستان نمی‌بینید. هر کسی همچنان می‌تواند نمایهٔ عمومی را ببیند. برای دوباره دوست شدن، یکی از شما باید درخواست تازه‌ای بفرستد.
 confirm-open-website-title = یک وب‌سایت باز شود؟
 confirm-open-website = این { $url } را در مرورگر شما باز می‌کند.
 confirm-continue = ادامه

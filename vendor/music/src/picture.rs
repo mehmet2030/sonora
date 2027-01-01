@@ -13,14 +13,18 @@ use reqwest::header::{AUTHORIZATION, COOKIE, LOCATION};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Request, Response, StatusCode, Url};
 
-use crate::tls;
-
 /// How many redirects a picture may take, the same as reqwest's default policy.
 const REDIRECTS: usize = 10;
 /// The longest address taken from another listener, the same as the session server's limit.
 pub(crate) const LONGEST: usize = 2048;
 /// How long this machine may take to look a name up before the proxy is left to do it.
 const LOOKUP: Duration = Duration::from_secs(3);
+/// The most bytes a picture may take. The body can come from a stranger's server and never end.
+const LARGEST: usize = 32 * 1024 * 1024;
+/// The same for a picture another listener picked. A whole queue of them arrives unasked.
+const LARGEST_SENT: usize = 8 * 1024 * 1024;
+/// How long the bytes of one picture may take to arrive.
+const PATIENCE: Duration = Duration::from_secs(5 * 60);
 /// The variables reqwest reads a proxy from.
 const PROXY_VARIABLES: [&str; 6] = [
     "HTTP_PROXY",
@@ -33,6 +37,8 @@ const PROXY_VARIABLES: [&str; 6] = [
 
 /// The origins of the servers the listener signed in to.
 static SERVERS: RwLock<Vec<String>> = RwLock::new(Vec::new());
+/// The folders [`share`] was told of, each ending in a slash.
+static SHARED: RwLock<Vec<String>> = RwLock::new(Vec::new());
 /// The hosts of the pictures somebody else picked.
 static DISTRUSTED: LazyLock<RwLock<HashSet<String>>> = LazyLock::new(RwLock::default);
 /// The hosts of the proxies the environment names, in lower case.
@@ -46,7 +52,7 @@ static PROXIES: LazyLock<Vec<String>> = LazyLock::new(|| {
 /// Connects anywhere, for the listener's own servers. `None` when it cannot be built, since a
 /// default client would follow redirects unchecked.
 static OPEN: LazyLock<Option<Client>> = LazyLock::new(|| {
-    tls::preconfigure(Client::builder())
+    tls::builder()
         .redirect(Policy::none())
         .build()
         .inspect_err(|error| log::error!("picture: cannot build the client: {error}"))
@@ -55,7 +61,7 @@ static OPEN: LazyLock<Option<Client>> = LazyLock::new(|| {
 /// Connects only to public addresses. `None` when it cannot be built, since a client without the
 /// resolver would connect anywhere.
 static GUARDED: LazyLock<Option<Client>> = LazyLock::new(|| {
-    tls::preconfigure(Client::builder())
+    tls::builder()
         .redirect(Policy::none())
         .dns_resolver(Arc::new(PublicOnly))
         .build()
@@ -102,6 +108,31 @@ pub fn trust(server: &str) {
     }
 }
 
+/// Lets other listeners name the pictures in `folder`, an address ending in a slash on a server the
+/// listener signed in to. Only names made of hexadecimal digits count, so nobody can have this app
+/// ask that server for anything else.
+pub fn share(folder: &str) {
+    let mut shared = SHARED.write().unwrap_or_else(PoisonError::into_inner);
+    if !shared.iter().any(|known| known == folder) {
+        shared.push(folder.to_owned());
+    }
+}
+
+/// Whether `url` is a picture in a folder [`share`] was told of.
+fn is_shared(url: &Url) -> bool {
+    SHARED
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter_map(|folder| url.as_str().strip_prefix(folder.as_str()))
+        .any(|name| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+/// Whether `address` lies on a server [`trust`] was told of.
+pub(crate) fn is_own(address: &str) -> bool {
+    Url::parse(address).is_ok_and(|url| is_trusted(&origin(&url)))
+}
+
 /// Notes that somebody else picked the picture at `address`. A proxy looks names up itself, so
 /// behind one the names of such a host are looked up here first. Pictures from a provider are spared
 /// that, since some networks answer the names of the services they block with private addresses.
@@ -126,11 +157,20 @@ pub fn is_distrusted(address: &str) -> bool {
     })
 }
 
+/// Whether `address` is one on the web. Anything else can name a file, a device or a share on the network,
+/// so what a server says of a picture has to pass this before it is drawn.
+pub fn is_web(address: &str) -> bool {
+    Url::parse(address).is_ok_and(|url| on_web(&url))
+}
+
 /// Whether a picture address another listener sent may be used at all. It has to be a short https
-/// one that names neither a private address nor a server of this listener's own.
+/// one that names neither a private address nor a server of this listener's own, except for the
+/// pictures [`share`] opened there.
 pub fn accepts(address: &str) -> bool {
     address.len() <= LONGEST
-        && Url::parse(address).is_ok_and(|url| url.scheme() == "https" && is_foreign(&url))
+        && Url::parse(address).is_ok_and(|url| {
+            url.scheme() == "https" && check(&url).is_ok() && (!is_own(address) || is_shared(&url))
+        })
 }
 
 /// Whether an app that loads pictures through its system may follow a redirect from the picture at
@@ -145,19 +185,32 @@ pub fn may_redirect(from: &str, to: &str) -> bool {
     stays || is_foreign(&to)
 }
 
-/// Fetches the picture at `address`, giving up after `timeout`. An answer that is not a success is
-/// an error, and no error names the address, which can carry credentials.
+/// Fetches the picture at `address`, giving up after `timeout`, or past [`LARGEST_SENT`] for one another
+/// listener picked. An answer that is not a success is an error, and no error names the address, which can
+/// carry credentials.
 pub async fn get(address: &str, timeout: Duration) -> Result<Vec<u8>> {
     let url = Url::parse(address).context("cannot read the picture address")?;
+    let most = match is_distrusted(address) {
+        true => LARGEST_SENT,
+        false => LARGEST,
+    };
     let fetch = async {
         let answer = send(Request::new(Method::GET, url))
             .await?
             .error_for_status()
             .map_err(reqwest::Error::without_url)?;
-        let bytes = answer.bytes().await.map_err(reqwest::Error::without_url)?;
-        Ok(bytes.to_vec())
+        crate::answer::within(answer, most).await
     };
     tokio::time::timeout(timeout, fetch)
+        .await
+        .context("the picture did not arrive in time")?
+}
+
+/// Reads the body of a picture's `answer`, giving up on one larger than [`LARGEST`] or slower than
+/// [`PATIENCE`]. A connection lost on the way is a `reqwest::Error` at the root of the error, without
+/// the address.
+pub async fn read(answer: Response) -> Result<Vec<u8>> {
+    tokio::time::timeout(PATIENCE, crate::answer::within(answer, LARGEST))
         .await
         .context("the picture did not arrive in time")?
 }
@@ -202,9 +255,14 @@ pub(crate) async fn follow(
         let (Some(to), Some(mut next)) = (redirect(&from, &answer), again) else {
             return Ok(answer);
         };
+        let stays = on_web(&to) && to.host_str() == from.host_str();
+        let known = is_trusted(&origin(&to));
+        // only the listener asks their servers for a picture, never another host
+        if known && !stays {
+            bail!("the address redirects to a server of the listener's own");
+        }
         // a server moving a picture to another port or to https on its own host stays trusted
-        let own =
-            is_trusted(&origin(&to)) || trusted && on_web(&to) && to.host_str() == from.host_str();
+        let own = known || trusted && stays;
         // where a server of the listener's own sends a picture is the server's pick
         strict |= trusted && !own;
         trusted = own;
@@ -440,6 +498,34 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
 
+    #[tokio::test]
+    async fn another_host_cannot_redirect_to_a_server_of_the_listeners_own() {
+        let (port, hits) = serve(picture()).await;
+        let (front, _) = serve(moved(&format!("http://127.0.0.1:{port}/rest/startScan"))).await;
+        trust(&format!("http://127.0.0.1:{port}"));
+        let request = Request::new(
+            Method::GET,
+            Url::parse(&format!("http://localhost:{front}/")).unwrap(),
+        );
+        trust(&format!("http://localhost:{front}"));
+        assert!(send(request).await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_picture_past_its_limit_is_given_up() {
+        let (port, _) = serve(picture()).await;
+        let ask = || async {
+            let url = format!("http://127.0.0.1:{port}/");
+            OPEN.as_ref().unwrap().get(url).send().await.unwrap()
+        };
+        assert_eq!(
+            crate::answer::within(ask().await, 5).await.unwrap(),
+            b"image"
+        );
+        assert!(crate::answer::within(ask().await, 4).await.is_err());
+    }
+
     #[test]
     fn a_picture_from_another_listener_is_a_public_https_one() {
         trust("https://music.example.net");
@@ -459,6 +545,23 @@ mod tests {
             "https://music.example.net/rest/deletePlaylist?id=1",
             "/cover.png",
             "",
+        ] {
+            assert!(!accepts(shut), "{shut}");
+        }
+    }
+
+    #[test]
+    fn another_listener_names_only_shared_pictures_on_an_own_server() {
+        trust("https://account.example.net");
+        share("https://account.example.net/api/faces/");
+        assert!(accepts("https://account.example.net/api/faces/00ff12ab"));
+        for shut in [
+            "http://account.example.net/api/faces/00ff12ab",
+            "https://account.example.net/api/faces/",
+            "https://account.example.net/api/faces/../session",
+            "https://account.example.net/api/faces/00ff/12ab",
+            "https://account.example.net/api/faces/00ff?id=1",
+            "https://account.example.net/api/session",
         ] {
             assert!(!accepts(shut), "{shut}");
         }

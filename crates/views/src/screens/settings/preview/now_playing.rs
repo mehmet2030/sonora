@@ -7,9 +7,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, EntityId, FontWeight, Pixels, Render, Window, canvas, div};
+use gpui::{Bounds, Context, EntityId, Pixels, Render, Window, canvas, div};
 use state::Sonora;
-use ui::{ActiveTheme as _, Artwork, Levels, Room, Text, Visualizer};
+use ui::{ActiveTheme as _, Artwork, Emphasis, Emphasized as _, Levels, Room, Text, Visualizer};
 
 use super::PreviewFrame;
 use super::Stage;
@@ -226,7 +226,7 @@ impl Render for NowPlayingPreview {
                         .items_center()
                         .justify_center()
                         .gap_1()
-                        .child(Artwork::new(cover).size(side).corner_radius(theme.radius))
+                        .child(Artwork::new(cover).size(side))
                         .child(
                             div()
                                 .relative()
@@ -239,18 +239,16 @@ impl Render for NowPlayingPreview {
                                 .child(
                                     div()
                                         .max_w(width * META)
-                                        .truncate()
                                         .text_size(theme.text(Text::Body))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(sample.title.clone()),
+                                        .emphasis(Emphasis::Title)
+                                        .child(ui::ClippedText::new("title", sample.title.clone())),
                                 )
                                 .child(
                                     div()
                                         .max_w(width * META)
-                                        .truncate()
                                         .text_size(theme.text(Text::Small))
                                         .text_color(theme.muted_foreground)
-                                        .child(sample.artist),
+                                        .child(ui::ClippedText::new("artist", sample.artist)),
                                 ),
                         ),
                 ),

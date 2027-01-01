@@ -15,16 +15,17 @@ use gpui::{
 };
 use lyrics::romanize::{Reading, Stacked, Wording};
 use music::{LyricsLane, LyricsLine, LyricsWord, RomanizedText, Voice};
-use ui::{Motion, Motioned as _, Springs, Text, Vacancy, ease_out_expo, mix, snapped};
+use ui::{Emphasis, Emphasized as _, Motion, Springs, Text, Vacancy, ease_out_expo};
 use unicode_bidi::{BidiClass, Direction};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::shared::{effects, quiet};
 
+use super::lettering::{LetterLook, Lettering};
 use super::sheet::{
     AHEAD, BLUR, INSTRUMENTAL_BREAK, PAST, PIN, Sung, VERSE_PADDING, VERSE_SIDE_PADDING, VerseLook,
 };
-use super::words::{LetterLook, Lettering, Words};
+use super::words::Words;
 
 const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
@@ -119,13 +120,13 @@ const PACE_LAG: Duration = Duration::from_millis(400);
 /// a glyph hanging over the start or end of the row is never clipped.
 const SLICE_BLEED: f32 = 0.5;
 // what a lane row actually takes, plus the gaps between lanes
-const LANE_GAP_REM: f32 = 0.25;
+pub(super) const LANE_GAP_REM: f32 = 0.25;
 const LANE_SLACK: f32 = 0.25;
 /// How much larger than the lane text unsynced lyrics are set, while staying below a synced verse.
 const PLAIN_LYRICS_GROWTH: f32 = 1.15;
 
 /// When something is sung, from its start to its end.
-type Span = (Duration, Duration);
+pub(super) type Span = (Duration, Duration);
 
 /// Puts an element of the lyrics sheet out of focus.
 pub(super) trait Haze: Styled + Sized {
@@ -235,7 +236,7 @@ pub(crate) fn verse(
         })
         .line_height(active_size * ui::LEADING)
         .text_color(tint)
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Lyric)
         .child(
             div()
                 .flex()
@@ -308,7 +309,7 @@ pub(super) fn plain_lyrics(
         .flex_col()
         .gap_1()
         .text_size(size)
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Lyric)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
         .map(|this| match rtl || stacked {
@@ -318,13 +319,13 @@ pub(super) fn plain_lyrics(
                 div()
                     .flex()
                     .flex_col()
-                    .child(lane(line.main.text, size, FontWeight::SEMIBOLD))
+                    .child(lane(line.main.text, size, Emphasis::Lyric.weight()))
                     .when_some(line.under, |this, under| {
                         this.child(
-                            lane(under.text, sung.lane, FontWeight::NORMAL)
+                            lane(under.text, sung.lane, Emphasis::Plain.weight())
                                 .text_size(sung.lane)
                                 .text_color(quiet(&sung.theme))
-                                .font_weight(FontWeight::NORMAL),
+                                .emphasis(Emphasis::Plain),
                         )
                     })
                     .when_some(translated, |this, translated| {
@@ -722,10 +723,8 @@ fn risen_row(
             text: text.clone(),
             // the letter moves away from its anchor by its exact growth rather than by the
             // stepped size it is drawn at, since one size step moves a letter far from its anchor
-            // by a whole pixel or more, and the box reaches `bleed` past the letter on every
-            // side, so nothing it paints is cut
-            near: mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown) - bleed * drawn,
-            span: (width + bleed * 2.) * drawn,
+            // by a whole pixel or more
+            near: mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown),
             drawn,
             size: (drawn != 1.).then(|| sung.size * drawn),
             lift: sung.rise * mark.share + sung.size * BASELINE * (drawn - 1.),
@@ -737,7 +736,7 @@ fn risen_row(
             // a glowing letter lets some of its glow through
             lit: tint.opacity(1. - GLOW_SEE * (glow / GLOW_MOST).min(1.)),
             full,
-            sweep: partly.then(|| ((reached + bleed) * drawn, reveal.soft * drawn)),
+            sweep: partly.then(|| (reached * drawn, reveal.soft * drawn)),
         };
         (mark.word, look)
     });
@@ -856,10 +855,13 @@ fn spoken_units(plan: &Wrapped, windows: &[Span]) -> (Vec<usize>, Vec<Span>) {
 /// least `RISE_LEAST` from the moment the sweep reaches it. It depends only on the position, so a
 /// seek lands every word where it belongs.
 fn rising(start: Duration, end: Duration, position: Duration) -> f32 {
-    let held = end.saturating_sub(start);
-    let span = held.max(Duration::from_secs_f32(RISE_LEAST));
-    let progress = progress_between(start, start + span, position);
+    let progress = progress_between(start, rise_end((start, end)), position);
     1. - (1. - progress) * (1. - progress)
+}
+
+/// When a syllable sung over `sung` has risen all the way.
+fn rise_end((start, end): Span) -> Duration {
+    end.max(start + Duration::from_secs_f32(RISE_LEAST))
 }
 
 /// The opacity at `position` of the glow over a word sung from `start` to `end` whose longest
@@ -871,11 +873,26 @@ pub(super) fn glowing(start: Duration, end: Duration, held: Duration, position: 
         return 0.;
     }
     let sung = end.saturating_sub(start);
-    let fade = sung.div_f32(3.).min(Duration::from_secs_f32(GLOW_FADE));
-    let gone = ease_in_out(progress_between(end, end + fade, position));
+    let gone = ease_in_out(progress_between(
+        end,
+        glow_end((start, end), held),
+        position,
+    ));
     let longer = ease_in_out(((secs - GLOW_LONG) / (GLOW_LONGEST - GLOW_LONG)).clamp(0., 1.));
     let swell = ease_in_out(progress_between(start, start + sung / 2, position));
     (GLOW * weight + (GLOW_MOST - GLOW) * longer * swell) * (1. - gone)
+}
+
+/// When the glow over a word sung over `sung` with a longest syllable of `held` is gone, which is
+/// the word's own end for one too short to glow.
+fn glow_end((start, end): Span, held: Duration) -> Duration {
+    match held.as_secs_f32() > GLOW_SHORT {
+        true => {
+            let sung = end.saturating_sub(start);
+            end + sung.div_f32(3.).min(Duration::from_secs_f32(GLOW_FADE))
+        }
+        false => end,
+    }
 }
 
 /// How much larger the `letter`th of the `letters` of a word sung from `start` to `end` is drawn
@@ -901,13 +918,62 @@ fn swelling(
         from + sung.mul_f32(SWELL_GROW),
         position,
     ));
-    let settle_from = end + Duration::from_secs_f32(SWELL_WAVE * along);
+    let settled = swell_end(end, held, along);
     let settle = ease_in_out(progress_between(
-        settle_from,
-        settle_from + Duration::from_secs_f32(SWELL_SETTLE),
+        settled - Duration::from_secs_f32(SWELL_SETTLE),
+        settled,
         position,
     ));
     SWELL * weight * grow * (1. - settle)
+}
+
+/// When a letter standing `along` a word that ends at `end`, from 0 at its start to 1 at its end,
+/// is back at its own size. A word whose longest syllable `held` is too short never leaves it.
+fn swell_end(end: Duration, held: Duration, along: f32) -> Duration {
+    match held.as_secs_f32() > SWELL_SHORT {
+        true => {
+            end + Duration::from_secs_f32(SWELL_WAVE * along)
+                + Duration::from_secs_f32(SWELL_SETTLE)
+        }
+        false => end,
+    }
+}
+
+/// When the words of a karaoke text move: from the start of each word until its fill has crossed
+/// it, its letters have risen and its glow and swell are gone. The words are told apart as
+/// [`karaoke_lane`] draws them.
+pub(super) fn sung_stretches(
+    parts: &[(String, usize)],
+    line_start: Duration,
+    words: &[LyricsWord],
+    pace: f32,
+) -> Vec<Span> {
+    let windows = (0..words.len())
+        .map(|word| karaoke_window(line_start, words, word))
+        .collect::<Vec<_>>();
+    let windows = paced(windows, words, pace);
+    let (units, moments) = spoken_units(&Wrapped::unmeasured(parts, false), &windows);
+    let fragments = parts
+        .iter()
+        .zip(units)
+        .map(|((text, _), unit)| (text.as_str(), unit))
+        .collect::<Vec<_>>();
+    fragments
+        .chunk_by(|(left, was), (right, now)| was == now || !separable(left, right))
+        .filter_map(|word| {
+            let units = moments.get(word.first()?.1..=word.last()?.1)?;
+            let (&(start, _), &last) = (units.first()?, units.last()?);
+            let held = units
+                .iter()
+                .map(|&(start, end)| end.saturating_sub(start))
+                .max()?;
+            // a word broken over two rows rises in each of them, the last part latest
+            let end = rise_end(last)
+                .max(glow_end((start, last.1), held))
+                .max(swell_end(last.1, held, 1.));
+            Some((start, end))
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1038,7 +1104,6 @@ pub(super) fn secondary_lyrics_lane(
     plans: (Option<&Wrapped>, Option<&Wrapped>),
     line_passed: bool,
     position: Duration,
-    dimming: Option<u64>,
     voice: Voice,
     sung: &Sung,
 ) -> gpui::AnyElement {
@@ -1056,15 +1121,8 @@ pub(super) fn secondary_lyrics_lane(
         (false, false, false) => quiet(theme).opacity(AHEAD),
     };
     let singing = karaoke.then_some(position);
-    let lyrics = still_lyrics_lane(main, plans.0, lane.start, singing, voice, sung);
-    let lyrics = match dimming {
-        Some(departure) => lyrics
-            .motion(("lane-dim", departure as usize), Motion::Quick, {
-                move |this, t| this.text_color(mix(tint, tint, t))
-            })
-            .into_any_element(),
-        None => lyrics.text_color(tint).into_any_element(),
-    };
+    let lyrics =
+        still_lyrics_lane(main, plans.0, lane.start, singing, voice, sung).text_color(tint);
     div()
         .flex()
         .flex_col()
@@ -1431,7 +1489,7 @@ pub(super) fn lyrics_wrap_rows(
     width: Pixels,
     window: &mut Window,
 ) -> Option<Wrapped> {
-    weighted_wrap_rows(parts, font_size, FontWeight::SEMIBOLD, width, window)
+    weighted_wrap_rows(parts, font_size, Emphasis::Lyric.weight(), width, window)
 }
 
 fn weighted_wrap_rows(
@@ -1833,8 +1891,11 @@ pub(super) fn active_lyrics_row(lines: &[LyricsLine], position: Duration) -> Opt
     if let Some(index) = sung_line(lines, position) {
         return Some(line_row(lines, index));
     }
-    let index = active_instrumental(lines, position)?;
-    line_row(lines, index).checked_sub(1)
+    match active_instrumental(lines, position) {
+        Some(index) => line_row(lines, index).checked_sub(1),
+        // nothing is sung yet, and the sheet stands at its first line
+        None => (!lines.is_empty()).then_some(0),
+    }
 }
 
 pub(super) fn sung_line(lines: &[LyricsLine], position: Duration) -> Option<usize> {
@@ -1881,22 +1942,17 @@ pub(super) fn adrift(
     row: impl Styled + IntoElement,
     shift: Pixels,
     margined: bool,
-    window: &Window,
 ) -> gpui::AnyElement {
     if shift == px(0.) && !margined {
         return row.into_any_element();
     }
-    let grid = snapped(shift, window);
 
     div()
         .w_full()
         .flex()
         .flex_col()
         .items_start()
-        .child(
-            row.top(grid)
-                .layer_translate(gpui::point(px(0.), shift - grid)),
-        )
+        .child(row.top(shift))
         .into_any_element()
 }
 
@@ -1911,7 +1967,7 @@ pub(super) struct LaidRows<'a> {
 }
 
 /// Where a row of the sheet stood among the scroller's children: the child it was drawn in, how
-/// far down that child it began, and its own height when the child stood for more rows than it.
+/// far down that child it began, and its height when it was given one rather than measured.
 #[derive(Clone, Copy)]
 pub(super) struct RowSlot {
     pub(super) child: usize,
@@ -2010,6 +2066,8 @@ pub(super) struct Place {
 pub(super) struct Drag {
     pub(super) step: Pixels,
     pub(super) beat: f32,
+    /// How much of the sheet's movement the last row skips.
+    pub(super) trail: f32,
     pub(super) downward: bool,
     pub(super) most: Pixels,
 }
@@ -2045,7 +2103,7 @@ pub(super) fn own_sung_end(line: &LyricsLine) -> Option<Duration> {
 
 /// How long a line keeps its karaoke after its own words end: a paced fill may finish up to
 /// `PACE_LAG` late, and a swollen letter settles after that, before the line is drawn plain.
-fn karaoke_tail() -> Duration {
+pub(super) fn karaoke_tail() -> Duration {
     (PACE_LAG + Duration::from_secs_f32(SWELL_SETTLE + SWELL_WAVE)).max(Motion::Control.span())
 }
 
@@ -2055,7 +2113,8 @@ pub(super) fn primary_karaoke_visible(line: &LyricsLine, active: bool, position:
             && own_sung_end(line).is_some_and(|end| position < end + karaoke_tail()))
 }
 
-fn primary_karaoke_fade(line: &LyricsLine, active: bool, position: Duration) -> f32 {
+/// How far the sung letters of a line have faded, from 0 while it is sung to 1.
+pub(super) fn primary_karaoke_fade(line: &LyricsLine, active: bool, position: Duration) -> f32 {
     if active {
         return 0.;
     }
@@ -2186,6 +2245,9 @@ mod tests {
         spoken_units, word_pieces, wrap_rows,
     };
     use super::{
+        Span, glowing, paced, revealed, rising, separable, sung_stretches, swelling, word_spans,
+    };
+    use super::{
         active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start,
         karaoke_parts, karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row,
         lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
@@ -2215,6 +2277,69 @@ mod tests {
             }]),
             ..line(start, end, text)
         }
+    }
+
+    /// Everything about a sung row that moves with the song, for a line of `words` 10 px wide each.
+    fn pose(parts: &[(String, usize)], words: &[LyricsWord], position: Duration) -> Vec<f32> {
+        let mut plan = Wrapped::unmeasured(parts, false);
+        plan.widths = vec![px(10.); parts.len()];
+        plan.spans = word_spans(&plan.spoken, &plan.widths);
+        plan.rows = std::iter::once(0..parts.len()).collect();
+        let windows: Vec<Span> = (0..words.len())
+            .map(|word| karaoke_window(Duration::ZERO, words, word))
+            .collect();
+        let windows = paced(windows, words, 10.);
+        let reveal = revealed(&plan, 0, &windows, position, px(20.), 1.);
+        let mut pose = vec![reveal.width.unwrap_or_default().as_f32()];
+        for group in parts.chunk_by(|a, b| a.1 == b.1 || !separable(&a.0, &b.0)) {
+            let (first, last) = (group[0].1, group[group.len() - 1].1);
+            let (start, end) = (windows[first].0, windows[last].1);
+            let held = windows[first..=last]
+                .iter()
+                .map(|&(start, end)| end - start)
+                .max()
+                .unwrap();
+            pose.push(rising(start, end, position));
+            pose.push(glowing(start, end, held, position));
+            pose.extend((0..4).map(|at| swelling(start, end, held, position, at, 4)));
+        }
+        pose
+    }
+
+    #[test]
+    fn a_sheet_only_sleeps_while_nothing_of_a_sung_line_moves() {
+        let timed = |text: &str, start: u64, end: u64| LyricsWord {
+            text: text.into(),
+            start: Duration::from_millis(start),
+            end: Duration::from_millis(end),
+        };
+        // a quick word, a rest, a held one, two syllables written together and a rushed end
+        let words = [
+            timed("so ", 500, 700),
+            timed("long ", 3000, 5600),
+            timed("ev", 8000, 8900),
+            timed("er ", 9000, 9100),
+            timed("gone", 12000, 12050),
+        ];
+        let parts = lyrics_parts("so long ever gone", Some(&words));
+        let stretches = sung_stretches(&parts, Duration::ZERO, &words, 10.);
+        let moves = |at: Duration| (stretches.iter()).any(|&(start, end)| start <= at && at <= end);
+        let at = |step: u64| Duration::from_millis(step * 5);
+        let mut slept = 0;
+        for step in 0..3000 {
+            if moves(at(step)) || moves(at(step + 1)) {
+                continue;
+            }
+            slept += 1;
+            let (now, next) = (
+                pose(&parts, &words, at(step)),
+                pose(&parts, &words, at(step + 1)),
+            );
+            // a held fill still rounds a millionth of a pixel apart
+            let moved = now.iter().zip(&next).any(|(a, b)| (a - b).abs() > 1e-3);
+            assert!(!moved, "{now:?} moved to {next:?} at {:?}", at(step));
+        }
+        assert!(slept > 800, "only slept through {slept} of 3000 steps");
     }
 
     #[test]

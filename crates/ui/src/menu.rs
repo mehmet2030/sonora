@@ -8,24 +8,25 @@ use gpui::{
     Div, ElementId, Entity, FocusHandle, Focusable as _, Global, Interactivity, Length,
     MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
     SharedString, Size, Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px,
-    svg,
+    relative, svg,
 };
 
 use crate::Artwork;
+use crate::clipped_text::ClippedText;
 use crate::form::Submit;
 use crate::glass::{Glass as _, blurring, popover_fill};
 use crate::input::{FocusAfterFrame as _, FocusFallback, Input};
-use crate::label::Tails as _;
 use crate::linger::Linger;
-use crate::metrics::snapped;
+use crate::metrics::{LEADING, snapped};
 use crate::motion::{Glow, PRESS_SCALE, Pressing as _, Rising as _, glow_fill};
 use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
 use crate::separator::Separator;
 use crate::shield::Shield;
+use crate::smooth::Smooth as _;
 use crate::table::{SelectNext, SelectPrevious};
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{ClippedText, Perch, Tipped as _};
+use crate::tooltip::{Perch, Tipped as _};
 
 pub const MENU_CONTEXT: &str = "Menu";
 
@@ -51,7 +52,7 @@ type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type StillHeld = Rc<dyn Fn(&App) -> bool>;
 type Shown = Rc<dyn Fn(&mut App)>;
-type Header = Box<dyn FnOnce(Option<MenuPress>) -> AnyElement + 'static>;
+type Header = Box<dyn FnOnce(MenuGrip) -> AnyElement + 'static>;
 
 #[derive(Default)]
 struct Escape(Rc<RefCell<Option<Close>>>);
@@ -428,7 +429,7 @@ struct Submenu {
 pub struct MenuItem {
     id: ElementId,
     label: SharedString,
-    detail: Option<AnyElement>,
+    detail: Option<SharedString>,
     selected: bool,
     /// Whether a keyboard cursor the owner tracks rests on the row. It paints the row like a
     /// selected one but leaves out the check.
@@ -500,8 +501,9 @@ impl MenuItem {
         }
     }
 
-    pub fn detail(mut self, detail: impl IntoElement) -> Self {
-        self.detail = Some(detail.into_any_element());
+    /// Draws `detail` as a small muted line right under the label.
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
         self
     }
 
@@ -516,6 +518,8 @@ impl MenuItem {
         self
     }
 
+    /// Greys the row out and keeps it from being picked. An action that stops applying while its
+    /// menu is open turns disabled rather than leaving, so the rows never move under the pointer.
     pub fn disabled(mut self) -> Self {
         self.disabled = true;
         self
@@ -576,7 +580,7 @@ impl MenuItem {
 }
 
 /// The press that opened a menu, which picks the row it is released over. A header drawn with
-/// `Menu::header_with_press` gets it too, so its own buttons can be picked the same way.
+/// `Menu::header_with` gets it too, so its own buttons can be picked the same way.
 #[derive(Clone)]
 pub struct MenuPress {
     button: MouseButton,
@@ -612,6 +616,31 @@ impl MenuPress {
     }
 }
 
+/// What a header's own buttons need to act like the rows below them.
+#[derive(Clone)]
+pub struct MenuGrip {
+    press: Option<MenuPress>,
+    action: Option<Action>,
+    searches: Rc<[MenuSearch]>,
+}
+
+impl MenuGrip {
+    /// The press that opened the menu, when letting go of it can pick a button.
+    pub fn press(&self) -> Option<&MenuPress> {
+        self.press.as_ref()
+    }
+
+    /// Closes the menu the way picking a row does. A menu that stays open after its rows are
+    /// picked stays open here too.
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        let Some(action) = self.action.as_ref() else {
+            return;
+        };
+        release(&self.searches, window, cx);
+        action(&ClickEvent::default(), window, cx);
+    }
+}
+
 #[derive(IntoElement)]
 pub struct Menu {
     base: Stateful<Div>,
@@ -633,6 +662,8 @@ pub struct Menu {
     above: bool,
     /// How far from its trigger the panel opens when it stands beside it rather than under it.
     beside: Option<Pixels>,
+    /// What the panel lines up with when that is more than its trigger, see [`Menu::along`].
+    along: Option<Bounds<Pixels>>,
     shown: Option<Shown>,
 }
 
@@ -656,6 +687,7 @@ impl Menu {
             pressed: None,
             above: false,
             beside: None,
+            along: None,
             shown: None,
         }
     }
@@ -734,6 +766,13 @@ impl Menu {
         self
     }
 
+    /// Lines the panel up with `bounds` rather than with its trigger, for a trigger that is only
+    /// the end of a wider control.
+    pub(crate) fn along(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.along = Some(bounds);
+        self
+    }
+
     /// Opens the panel to the right of its trigger, `gap` clear of it and level with its top,
     /// rather than under it. The window's edges push it back in where it would not fit. A menu
     /// with no trigger ignores it.
@@ -771,13 +810,13 @@ impl Menu {
         self
     }
 
-    /// Draws the header `build` makes from the press that opened the menu, so a button in it
-    /// can be picked by letting go of that press over it, the way a row can.
-    pub fn header_with_press<E: IntoElement>(
+    /// Draws the header `build` makes from the menu's grip, so a button in it can close the menu
+    /// and can be picked by letting go of the press that opened it, the way a row can.
+    pub fn header_with<E: IntoElement>(
         mut self,
-        build: impl FnOnce(Option<MenuPress>) -> E + 'static,
+        build: impl FnOnce(MenuGrip) -> E + 'static,
     ) -> Self {
-        self.header = Some(Box::new(move |press| build(press).into_any_element()));
+        self.header = Some(Box::new(move |grip| build(grip).into_any_element()));
         self
     }
 
@@ -843,9 +882,9 @@ impl RenderOnce for Menu {
             pressed,
             above,
             beside,
+            along,
             shown,
         } = self;
-        let header = header.map(|header| header(pressed.clone()));
         if let Some(shown) = shown {
             cx.defer(move |cx| shown(cx));
         }
@@ -865,6 +904,13 @@ impl RenderOnce for Menu {
             searches.push(inner.clone());
         }
         let searches: Rc<[MenuSearch]> = searches.into();
+        let header = header.map(|header| {
+            header(MenuGrip {
+                press: pressed.clone(),
+                action: action.clone(),
+                searches: searches.clone(),
+            })
+        });
         let dismiss = dismiss.map(|dismiss| -> Close {
             let searches = searches.clone();
             Rc::new(move |_, window, cx| {
@@ -910,7 +956,7 @@ impl RenderOnce for Menu {
             .filter_map(|item| item.submenu.as_ref().map(|submenu| submenu.state.clone()))
             .collect();
         let viewport_width = window.viewport_size().width;
-        let tucked = crate::metrics::tucked(theme.radius, window);
+        let tucked = crate::metrics::tucked(theme.panel_radius(), window);
 
         let keys = search.map(|search| Keys {
             search,
@@ -977,7 +1023,7 @@ impl RenderOnce for Menu {
             }
             let action = action.clone();
             let press_action = action.clone().filter(|_| !stays);
-            let press = press.map(|press| match stays {
+            let press = press.filter(|_| !disabled).map(|press| match stays {
                 true => press,
                 false => releasing(press, &row_searches),
             });
@@ -985,8 +1031,7 @@ impl RenderOnce for Menu {
             let expanded = submenu.as_ref().map(|submenu| submenu.state.is_open());
             let has_artwork = artwork.is_some();
             let leading = leading.filter(|_| !has_artwork && icon.is_none());
-            let detailed = detail.is_some();
-            let pressable = press.is_some() && !disabled;
+            let pressable = press.is_some();
             let pressed = row_press.clone().filter(|_| !disabled);
             let row_id = id.clone();
             // The row keeps its hover fill for a short fade after the pointer leaves. It feeds the
@@ -1014,10 +1059,11 @@ impl RenderOnce for Menu {
                 // a trailing mark crowd the label.
                 .gap_3()
                 .px_3()
-                .when_else(detailed, |this| this.py_2(), |this| this.py_1())
-                .rounded(tucked)
+                .py_1()
+                .smooth(tucked)
                 .role(gpui::accesskit::Role::MenuItem)
                 .aria_label(label.clone())
+                .when_some(detail.clone(), |this, detail| this.aria_description(detail))
                 .when_some(positions[place], |this, position| {
                     this.aria_position_in_set(position)
                         .aria_size_of_set(choices)
@@ -1034,7 +1080,7 @@ impl RenderOnce for Menu {
                 )
                 .when(marked, |this| this.bg(theme.secondary_active))
                 .when_some(fill, |this, fill| this.bg(fill))
-                // the label column fills the row, so a detail wraps at the menu's width rather
+                // the label column fills the row, so a detail is cut at the menu's width rather
                 // than at the label's
                 .child(
                     div()
@@ -1068,10 +1114,12 @@ impl RenderOnce for Menu {
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
+                                // the two lines read as one entry, so they sit closer together
+                                // than the rows do
+                                .when(detail.is_some(), |this| this.line_height(relative(LEADING)))
                                 .child(
                                     div()
-                                        .truncate()
-                                        .tails()
+                                        .min_w_0()
                                         .when_some(face, |this, family| {
                                             this.font(gpui::font(family))
                                         })
@@ -1080,7 +1128,15 @@ impl RenderOnce for Menu {
                                                 .quiet(tooltip.is_some()),
                                         ),
                                 )
-                                .when_some(detail, |this, detail| this.child(detail)),
+                                .when_some(detail, |this, detail| {
+                                    this.child(
+                                        div()
+                                            .min_w_0()
+                                            .text_size(theme.text(crate::Text::Small))
+                                            .text_color(theme.muted_foreground)
+                                            .child(ClippedText::new("detail", detail)),
+                                    )
+                                }),
                         ),
                 )
                 .when_some(trailing, |this, trailing| {
@@ -1302,23 +1358,23 @@ impl RenderOnce for Menu {
             (true, true) => Anchor::BottomRight,
             (false, true) => Anchor::BottomLeft,
         };
-        let perch =
-            trigger
-                .as_ref()
-                .and_then(|trigger| trigger.bounds())
-                .map(|bounds| match beside {
-                    Some(gap) => (point(bounds.right() + gap, bounds.top()), None),
-                    None => {
-                        let x = match right {
-                            true => bounds.right(),
-                            false => bounds.left(),
-                        };
-                        let position = point(x, bounds.top() - TRIGGER_GAP);
-                        let offset =
-                            point(Pixels::ZERO, bounds.size.height + TRIGGER_GAP + TRIGGER_GAP);
-                        (position, Some(offset))
-                    }
-                });
+        let perch = trigger
+            .as_ref()
+            .and_then(|trigger| trigger.bounds())
+            .map(|bounds| along.unwrap_or(bounds))
+            .map(|bounds| match beside {
+                Some(gap) => (point(bounds.right() + gap, bounds.top()), None),
+                None => {
+                    let x = match right {
+                        true => bounds.right(),
+                        false => bounds.left(),
+                    };
+                    let position = point(x, bounds.top() - TRIGGER_GAP);
+                    let offset =
+                        point(Pixels::ZERO, bounds.size.height + TRIGGER_GAP + TRIGGER_GAP);
+                    (position, Some(offset))
+                }
+            });
         let frosting = blurring(cx);
         let fill = popover_fill(cx);
         let panel_looks = div()
@@ -1348,7 +1404,7 @@ impl RenderOnce for Menu {
             .text_size(theme.text(crate::Text::Body))
             .line_height(phi())
             .p_1()
-            .rounded(theme.radius)
+            .smooth(theme.panel_radius())
             .border_1()
             .gap_1()
             .border_color(theme.border)
@@ -1392,7 +1448,7 @@ impl RenderOnce for Menu {
             div()
                 .relative()
                 .when(frosting, |this| {
-                    this.frost_under(theme.radius, "menu-frost")
+                    this.frost_under(theme.panel_radius(), "menu-frost")
                 })
                 .child(rising),
         )

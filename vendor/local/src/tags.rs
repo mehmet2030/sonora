@@ -6,15 +6,18 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use engine::Loudness;
+use lofty::ape::{APE_PICTURE_TYPES, ApeItem, ApeTag};
 use lofty::config::{ParseOptions, ParsingMode, WriteOptions};
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
 use lofty::mpeg::MpegFile;
+use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::{Accessor, ItemKey};
 use lofty::probe::Probe;
 use lofty::tag::items::Timestamp;
-use lofty::tag::{ItemValue, Tag, TagItem};
+use lofty::tag::{ItemValue, Tag, TagExt as _, TagItem, TagType};
 use lyrics::{lrc, ttml};
+use music::features::CoverChange;
 use music::{Encoding, Lyrics, LyricsLine, LyricsWord, TrackTags, Voice};
 
 use super::wire;
@@ -52,7 +55,7 @@ pub fn read(path: &Path) -> Result<TrackTags> {
         publisher: held(tag, ItemKey::Publisher),
         isrc: held(tag, ItemKey::Isrc),
         comment: text(tag.comment()),
-        lyrics: held(tag, ItemKey::Lyrics),
+        lyrics: held(tag, lyrics_key(tag)),
     })
 }
 
@@ -216,7 +219,9 @@ fn sylt_lines(content: Vec<(u32, String)>) -> Vec<LyricsLine> {
         if let Some(previous) = groups.iter_mut().rev().find_map(|words| words.last_mut()) {
             previous.end = start.max(previous.start);
         }
-        if !open || text.starts_with(BREAKS) {
+        // an empty line takes the next word itself, so a run of breaks never piles up empty lines
+        let filled = groups.last().is_none_or(|words| !words.is_empty());
+        if filled && (!open || text.starts_with(BREAKS)) {
             groups.push(Vec::new());
         }
         open = !text.ends_with(BREAKS);
@@ -259,34 +264,64 @@ fn millis(value: u32) -> Duration {
     Duration::from_millis(u64::from(value))
 }
 
-/// Writes the editor's tags. The date is written only when it differs from the one the editor was
-/// shown, so a more precise date in a secondary tag survives an edit of another field.
-pub fn write(path: &Path, tags: &TrackTags) -> Result<()> {
+/// Writes the editor's tags and cover changes. The date is written only when it differs from
+/// the one the editor was shown, so a more precise date in a secondary tag survives an edit
+/// of another field.
+pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
+    if let CoverChange::Replace(image) = cover
+        && image.len() as u64 > music::cover::MAX_EMBEDDED_COVER
+    {
+        anyhow::bail!("the cover picture is too large")
+    }
     let date_changed = read(path)?.date != tags.date;
-    update(path, |tag| {
-        set(tag, ItemKey::TrackTitle, &tags.title);
+    let cover_changed = cover != &CoverChange::Keep;
+    update(path, cover_changed, |tag| {
+        // Every field is attempted and only the first failure kept, so a field this tag
+        // cannot hold (a composer's in ID3v1) does not stop the supported ones behind it
+        // from being written. `edit_in_place` decides by primary or secondary tag whether
+        // that failure refuses the save.
+        let mut failed = None;
+        for written in [
+            set(tag, ItemKey::TrackTitle, &tags.title),
+            set(tag, ItemKey::AlbumTitle, &tags.album),
+            set(tag, ItemKey::Genre, &tags.genre),
+            set(tag, ItemKey::Composer, &tags.composer),
+            set(tag, ItemKey::Publisher, &tags.publisher),
+            set(tag, ItemKey::Isrc, &tags.isrc),
+            set(tag, ItemKey::Comment, &tags.comment),
+            set(tag, lyrics_key(tag), &tags.lyrics),
+            counted(tag, ItemKey::TrackNumber, &tags.track_number),
+            counted(tag, ItemKey::TrackTotal, &tags.track_total),
+            counted(tag, ItemKey::DiscNumber, &tags.disc_number),
+            counted(tag, ItemKey::DiscTotal, &tags.disc_total),
+        ] {
+            if failed.is_none() {
+                failed = written.err();
+            }
+        }
         set_artists(tag, &tags.artists);
-        set(tag, ItemKey::AlbumTitle, &tags.album);
         set_album_artists(tag, &tags.album_artists);
-        set(tag, ItemKey::Genre, &tags.genre);
-        set(tag, ItemKey::Composer, &tags.composer);
-        set(tag, ItemKey::Publisher, &tags.publisher);
-        set(tag, ItemKey::Isrc, &tags.isrc);
-        set(tag, ItemKey::Comment, &tags.comment);
-        set(tag, ItemKey::Lyrics, &tags.lyrics);
-
-        counted(tag, ItemKey::TrackNumber, &tags.track_number);
-        counted(tag, ItemKey::TrackTotal, &tags.track_total);
-        counted(tag, ItemKey::DiscNumber, &tags.disc_number);
-        counted(tag, ItemKey::DiscTotal, &tags.disc_total);
         if date_changed {
             set_date(tag, &tags.date);
+        }
+
+        match cover {
+            CoverChange::Keep => {}
+            CoverChange::Replace(image) => set_cover(tag, Some(image)),
+            CoverChange::Remove => set_cover(tag, None),
+        }
+        match failed {
+            Some(error) => Err(error),
+            None => Ok(()),
         }
     })
 }
 
 pub fn write_date(path: &Path, value: &str) -> Result<()> {
-    update(path, |tag| set_date(tag, value))
+    update(path, false, |tag| {
+        set_date(tag, value);
+        Ok(())
+    })
 }
 
 /// Runs `write` on the file at `path`. With `keep_dates` the file gets back the access and
@@ -319,11 +354,11 @@ pub fn rewrite(
 /// Applies `change` to a copy of the file and moves the copy over it, so a decoder playing the file
 /// keeps reading the audio it opened rather than bytes the new tag has shifted. A file whose folder
 /// takes no copy, or whose copy cannot replace it, is rewritten in place.
-fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+fn update(path: &Path, cover_changed: bool, change: impl Fn(&mut Tag) -> Result<()>) -> Result<()> {
     let Some(draft) = Draft::beside(path) else {
-        return edit_in_place(path, change);
+        return edit_in_place(path, change, cover_changed);
     };
-    edit_in_place(&draft.path, &change)?;
+    edit_in_place(&draft.path, &change, cover_changed)?;
     match draft.replace() {
         Ok(()) => Ok(()),
         Err(error) => {
@@ -331,7 +366,7 @@ fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
                 "tags: cannot replace {}, rewriting it in place: {error}",
                 path.display()
             );
-            edit_in_place(path, change)
+            edit_in_place(path, change, cover_changed)
         }
     }
 }
@@ -339,7 +374,11 @@ fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
 /// Applies `change` to every tag the file holds, adding its primary tag when it has none, so a
 /// player that reads a secondary tag such as ID3v1 sees the edit too. A leading ID3v2.3 tag is
 /// saved as ID3v2.3 again, since players that cannot read ID3v2.4 fall back to the stale ID3v1.
-fn edit_in_place(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+fn edit_in_place(
+    path: &Path,
+    change: impl Fn(&mut Tag) -> Result<()>,
+    cover_changed: bool,
+) -> Result<()> {
     let mut tagged = Probe::open(path)
         .with_context(|| format!("cannot open {}", path.display()))?
         .read()
@@ -352,21 +391,56 @@ fn edit_in_place(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
     if kinds.is_empty() {
         anyhow::bail!("{} cannot hold tags", path.display());
     }
+    // Only the primary tag's write must succeed. A stacked secondary tag (e.g. ID3v1 under ID3v2)
+    // cannot hold every field, and we shouldn't refuse the whole save because of that.
+    let primary = tagged.primary_tag_type();
     for kind in kinds {
         if let Some(tag) = tagged.tag_mut(kind) {
-            change(tag);
+            let written = change(tag);
+            if kind == primary {
+                written?;
+            }
         }
     }
 
     let stacked = matches!(tagged.file_type(), FileType::Mpeg | FileType::Aac);
     let options = WriteOptions::default().use_id3v23(stacked && leads_with_id3v23(path));
-    tagged
-        .save_to_path(path, options)
-        .with_context(|| format!("cannot save the tags in {}", path.display()))?;
+    // The generic APE writer never writes `Tag::pictures` and preserves the old cover items
+    // in `companion_tag`, so the file's APE tag is taken out and written through the ApeTag
+    // conversion instead, whether it is the primary tag or a secondary one.
+    let ape_tag = tagged.remove(TagType::Ape);
+    if !tagged.tags().is_empty() {
+        tagged
+            .save_to_path(path, options)
+            .with_context(|| format!("cannot save the tags in {}", path.display()))?;
+    }
+    if let Some(tag) = &ape_tag {
+        save_ape(tag, cover_changed, path)?;
+    }
+
     if stacked {
         drop_stacked_id3v2(path)?;
     }
     Ok(())
+}
+
+fn save_ape(tag: &Tag, cover_changed: bool, path: &Path) -> Result<()> {
+    let mut ape = ApeTag::from(tag.clone());
+    if cover_changed {
+        for key in APE_PICTURE_TYPES {
+            ape.remove(key);
+        }
+        for picture in tag.pictures() {
+            if let Some(key) = picture.pic_type().as_ape_key()
+                && let Ok(item) =
+                    ApeItem::new(key.to_string(), ItemValue::Binary(picture.as_ape_bytes()))
+            {
+                ape.insert(item);
+            }
+        }
+    }
+    ape.save_to_path(path, WriteOptions::default())
+        .with_context(|| format!("cannot save the tags in {}", path.display()))
 }
 
 /// A copy of a file in its own folder, which takes the edit and then replaces the file. The copy
@@ -467,6 +541,27 @@ fn set_date(tag: &mut Tag, value: &str) {
     }
 }
 
+fn set_cover(tag: &mut Tag, image: Option<&[u8]>) {
+    while !tag.pictures().is_empty() {
+        tag.remove_picture(0);
+    }
+    if let Some(data) = image {
+        let mut picture =
+            Picture::from_reader(&mut std::io::Cursor::new(data)).unwrap_or_else(|_| {
+                let mut picture = Picture::unchecked(data.to_vec());
+                // The picker only lets through pictures Sonora reads, and WebP is the one
+                // lofty doesn't know. MP4 has no data type for WebP, so it is kept untyped
+                // rather than refused.
+                if tag.tag_type() != TagType::Mp4Ilst {
+                    picture = picture.mime_type(MimeType::from_str("image/webp"));
+                }
+                picture.build()
+            });
+        picture.set_pic_type(PictureType::CoverFront);
+        tag.push_picture(picture);
+    }
+}
+
 fn text(value: Option<std::borrow::Cow<'_, str>>) -> String {
     value
         .map(|value| value.trim().to_owned())
@@ -529,21 +624,35 @@ fn date(value: &str) -> Option<Timestamp> {
     .then_some(date)
 }
 
+/// Which item holds the lyrics in this tag. ID3v2 files (MP3, WAV, AIFF) keep them as
+/// `UnsyncLyrics`, because lofty's `Lyrics` key silently misses that text.
+/// Everything else uses `Lyrics`.
+fn lyrics_key(tag: &Tag) -> ItemKey {
+    match tag.tag_type() {
+        TagType::Id3v2 => ItemKey::UnsyncLyrics,
+        _ => ItemKey::Lyrics,
+    }
+}
+
 /// Writes one field, leaving it alone when it already reads as `value`, so a key the file holds
-/// several values under is not cut down to the first one the editor showed.
-fn set(tag: &mut Tag, key: ItemKey, value: &str) {
+/// several values under is not cut down to the first one the editor showed. A key the file's
+/// format cannot hold is an error rather than a save that quietly drops the value.
+fn set(tag: &mut Tag, key: ItemKey, value: &str) -> Result<()> {
     let value = value.trim();
     if tag.get_string(key).map(str::trim) == Some(value) {
-        return;
+        return Ok(());
     }
     match value.is_empty() {
         true => {
             tag.remove_key(key);
         }
         false => {
-            tag.insert_text(key, value.to_owned());
+            if !tag.insert_text(key, value.to_owned()) {
+                anyhow::bail!("cannot write this tag to the file");
+            }
         }
     }
+    Ok(())
 }
 
 /// Writes one value per artist under both track artist keys. An unchanged list leaves the
@@ -583,7 +692,7 @@ fn names(artists: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn counted(tag: &mut Tag, key: ItemKey, value: &str) {
+fn counted(tag: &mut Tag, key: ItemKey, value: &str) -> Result<()> {
     match value.trim().parse::<u32>().ok().filter(|value| *value > 0) {
         Some(value) => set(tag, key, &value.to_string()),
         None => set(tag, key, ""),
@@ -640,6 +749,15 @@ pub(super) mod tests {
         assert_eq!(lines[1].start, Duration::from_millis(1000));
     }
 
+    #[test]
+    fn a_frame_of_nothing_but_breaks_is_read_at_once() {
+        let started = std::time::Instant::now();
+        let breaks: Vec<(u32, String)> = (0..60_000).map(|at| (at, "\n".to_owned())).collect();
+
+        assert!(sylt_lines(breaks).is_empty());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
     /// Writes a FLAC file holding no audio and the Vorbis comments given, each as `KEY=value`.
     pub(crate) fn flac(path: &Path, comments: &[&str]) {
         let mut info = vec![0x10, 0x00, 0x10, 0x00, 0, 0, 0, 0, 0, 0];
@@ -677,6 +795,116 @@ pub(super) mod tests {
             .expect("a tag")
     }
 
+    /// An MP3 with an ID3v2 tag holding a title and unsynchronised lyrics, over a few
+    /// silent MPEG frames.
+    fn mp3(path: &Path, lyrics: &str) {
+        fn frame(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+            let mut out = id.to_vec();
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            out.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(payload);
+            out
+        }
+
+        let mut uslt = vec![0x00];
+        uslt.extend_from_slice(b"eng");
+        uslt.push(0x00);
+        uslt.extend_from_slice(lyrics.as_bytes());
+        let mut tit2 = vec![0x00];
+        tit2.extend_from_slice(b"Song");
+        let mut body = frame(b"TIT2", &tit2);
+        body.extend(frame(b"USLT", &uslt));
+
+        let size = body.len() as u32;
+        let mut bytes = b"ID3".to_vec();
+        bytes.extend_from_slice(&[0x03, 0x00, 0x00]);
+        bytes.extend_from_slice(&[
+            ((size >> 21) & 0x7f) as u8,
+            ((size >> 14) & 0x7f) as u8,
+            ((size >> 7) & 0x7f) as u8,
+            (size & 0x7f) as u8,
+        ]);
+        bytes.extend_from_slice(&body);
+        for _ in 0..4 {
+            bytes.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+            bytes.extend(std::iter::repeat_n(0, 413));
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn lyrics_round_trip_through_an_mp3s_unsynchronised_frame() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.mp3");
+        mp3(&path, "original lyrics");
+
+        let mut tags = read(&path).unwrap();
+        assert_eq!(tags.lyrics, "original lyrics");
+
+        tags.lyrics = "editor new lyrics".to_owned();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
+        assert_eq!(read(&path).unwrap().lyrics, "editor new lyrics");
+
+        let mut tags = read(&path).unwrap();
+        tags.lyrics.clear();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
+        assert_eq!(read(&path).unwrap().lyrics, "");
+    }
+
+    #[test]
+    fn lyrics_save_despite_a_stacked_id3v1_tag() {
+        use std::io::Write as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.mp3");
+        mp3(&path, "original lyrics");
+        // An ID3v1 tag as the last 128 bytes of the file, under the ID3v2 tag, as older rips carry.
+        let mut id3v1 = b"TAG".to_vec();
+        id3v1.extend_from_slice(b"Song");
+        id3v1.resize(4 + 30, 0);
+        id3v1.extend_from_slice(b"Artist");
+        id3v1.resize(34 + 30, 0);
+        id3v1.resize(128, 0);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&id3v1)
+            .unwrap();
+        let stacked = Probe::open(&path).unwrap().read().unwrap();
+        assert_eq!(stacked.tags().len(), 2);
+
+        let mut tags = read(&path).unwrap();
+        tags.lyrics = "editor new lyrics".to_owned();
+        // A field ID3v1 cannot hold, ahead of ones it can: the save must still land those.
+        tags.composer = "Composer".to_owned();
+        tags.comment = "new comment".to_owned();
+        tags.track_number = "7".to_owned();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
+        assert_eq!(read(&path).unwrap().lyrics, "editor new lyrics");
+
+        let stacked = Probe::open(&path).unwrap().read().unwrap();
+        let secondary = stacked
+            .tags()
+            .iter()
+            .find(|tag| tag.tag_type() == TagType::Id3v1)
+            .expect("id3v1 tag");
+        assert_eq!(secondary.get_string(ItemKey::Comment), Some("new comment"));
+        assert_eq!(secondary.get_string(ItemKey::TrackNumber), Some("7"));
+    }
+
+    #[test]
+    fn a_picture_past_the_embedded_limit_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        flac(&path, &["TITLE=Song"]);
+
+        let tags = read(&path).unwrap();
+        let too_large = vec![0; music::cover::MAX_EMBEDDED_COVER as usize + 1];
+        assert!(write(&path, &tags, &CoverChange::Replace(too_large)).is_err());
+        assert_eq!(read(&path).unwrap().title, "Song");
+    }
+
     #[test]
     fn saving_a_new_title_keeps_every_genre() {
         let root = tempfile::tempdir().unwrap();
@@ -686,7 +914,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         let tag = stored(&path);
         assert_eq!(tag.title().as_deref(), Some("Renamed"));
@@ -705,7 +933,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         assert_eq!(
             stored(&path).get_string(ItemKey::RecordingDate),
@@ -722,7 +950,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.date = "2010".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         assert_eq!(
             stored(&path).get_string(ItemKey::RecordingDate),
@@ -742,7 +970,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "A much longer title than the one the file had".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         let mut seen = Vec::new();
         playing.read_to_end(&mut seen).unwrap();
@@ -765,7 +993,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         assert_eq!(std::fs::read(&other).unwrap(), b"not ours");
         assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
@@ -782,7 +1010,7 @@ pub(super) mod tests {
 
         let mut tags = read(&link).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&link, &tags).unwrap();
+        write(&link, &tags, &CoverChange::Keep).unwrap();
 
         assert!(link.symlink_metadata().unwrap().is_symlink());
         assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));

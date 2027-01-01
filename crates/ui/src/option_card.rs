@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Interactivity, MouseButton, Pixels,
-    SharedString, Stateful, StyleRefinement, Window, div, px, relative, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, Interactivity, MouseButton, Pixels, SharedString,
+    Stateful, StyleRefinement, Window, div, px, relative, svg,
 };
 
 use std::time::Duration;
@@ -9,12 +9,15 @@ use std::time::Duration;
 use i18n::t;
 
 use crate::button::Button;
+use crate::clipped_text::ClippedText;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::menu::Menu;
 use crate::metrics::Text;
 use crate::motion::{HoverFade, mix};
 use crate::popover::{Popover, Popovers};
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{ClippedText, Perch, Tipped as _};
+use crate::tooltip::{Perch, Tipped as _};
 
 /// How thick the ring around the chosen card draws.
 const RING: Pixels = px(2.);
@@ -237,6 +240,11 @@ impl RenderOnce for OptionCard {
             .as_ref()
             .map(|label| t!("option-variants", name = label.to_string()));
 
+        // the ring runs alongside the card, and stays square around a square one
+        let ring = match theme.radius > Pixels::ZERO {
+            true => theme.radius + reach,
+            false => Pixels::ZERO,
+        };
         let frame = div()
             .relative()
             .w_full()
@@ -245,7 +253,8 @@ impl RenderOnce for OptionCard {
                 div()
                     .size_full()
                     .overflow_hidden()
-                    .rounded(theme.radius)
+                    .clip_corners()
+                    .smooth(theme.radius)
                     .border_1()
                     .when(dashed, |this| this.border_dashed())
                     .border_color(mix(theme.border, theme.muted_foreground, lit))
@@ -259,7 +268,7 @@ impl RenderOnce for OptionCard {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(theme.radius)
+                        .smooth(theme.radius)
                         .bg(theme.background.opacity(1. - FADED)),
                 )
             })
@@ -271,7 +280,7 @@ impl RenderOnce for OptionCard {
                         .left(-reach)
                         .right(-reach)
                         .bottom(-reach)
-                        .rounded(theme.radius + reach)
+                        .smooth(ring)
                         .border_2()
                         .border_color(match disabled {
                             true => theme.foreground.opacity(FADED),
@@ -344,11 +353,10 @@ impl RenderOnce for OptionCard {
                             .max_w_full()
                             .text_size(theme.text(Text::Label))
                             .text_color(color)
-                            .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
+                            .when(selected, |this| this.emphasis(Emphasis::Name))
                             .child(
                                 div()
                                     .min_w_0()
-                                    .truncate()
                                     .child(ClippedText::new("label", label).quiet(tipped)),
                             )
                             .when(variants.is_some(), |this| {
@@ -386,7 +394,7 @@ impl RenderOnce for OptionCard {
                         this.child(
                             div()
                                 .max_w_full()
-                                .truncate()
+                                .min_w_0()
                                 .text_size(theme.text(Text::Small))
                                 .text_color(theme.muted_foreground)
                                 .child(ClippedText::new("detail", detail).quiet(tipped)),

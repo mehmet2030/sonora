@@ -25,6 +25,11 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
+# A job that publishes something asks for more itself. The rest run every crate's build script, so
+# they hold a token that can change nothing.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_RELEASE_STRIP: symbols
@@ -44,6 +49,8 @@ jobs:
             os: windows-11-arm
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: name the artifact
         id: meta
@@ -150,6 +157,8 @@ jobs:
             setup: Sonora-Setup-arm64
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: name the artifact
         id: meta
@@ -292,7 +301,7 @@ jobs:
             -f tag_name="$TAG" --jq .body > notes.md
           printf '\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY" >> notes.md
 
-      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: dist/*
           body_path: notes.md
@@ -349,6 +358,7 @@ jobs:
               printf 'Report what breaks in the issues and mention that it is the nightly.\n'
             fi
             printf '\nFor a portable executable, keep sonora-build.json beside it to preserve its nightly version and update channel.\n'
+            printf '\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY"
           } > notes.md
           if gh release view nightly-build > /dev/null 2>&1; then
             gh release upload nightly-build dist/* --clobber

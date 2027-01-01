@@ -10,10 +10,11 @@ use logic::lyrics::found::{
     station_query, unchanged,
 };
 use logic::lyrics::{awaits_better, gather, ordered_with_romanizer, unsynced};
-use lyrics::LOCAL;
 use lyrics::romanize::{Romanizer, Scripts};
+use lyrics::{LOCAL, Preference};
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey};
 
+use crate::account::{Account, AccountNews};
 use crate::translate::{Provider, TranslateRequest, Translation};
 use crate::{
     AppSettings, Io, Outcome, Playback, Queue, QueuePosition, Session, SessionEvent, Toasts, join,
@@ -78,15 +79,18 @@ pub struct Lyrics {
     /// The order of the sources the answer on show was ranked by. A new order looks the track
     /// up again, from what is held, so the source now ranked first is the one shown.
     priority: Vec<String>,
-    /// Whether the answer on show was ranked with word-by-word lyrics ahead of the source order.
-    worded_first: bool,
+    /// The kind of lyrics the answer on show was ranked with ahead of the source order.
+    preference: Preference,
     /// The writing systems the listener reads romanized. Sheets are romanized in these when they
     /// are ranked for the screen, and turning one on romanizes the sheets on screen again.
     scripts: Scripts,
+    /// The source another device shows for this song while the music plays there.
+    there: Option<String>,
     playback: Entity<Playback>,
     queue: Entity<Queue>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
+    account: Entity<Account>,
     io: Io,
     task: Option<Task<()>>,
     ahead: Option<Task<()>>,
@@ -159,12 +163,13 @@ impl Lyrics {
         queue: Entity<Queue>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
+        account: Entity<Account>,
         providers: Vec<Arc<dyn LyricsProvider>>,
-        io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |this, _, cx| {
             this.follow(cx);
+            this.match_there(cx);
             this.prefetch(cx);
         })
         .detach();
@@ -172,10 +177,18 @@ impl Lyrics {
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| {
             this.follow(cx);
+            this.match_there(cx);
             this.prefetch(cx);
         })
         .detach();
         cx.observe(&queue, |this, _, cx| this.prefetch(cx)).detach();
+        cx.subscribe(&account, |this, _, news, cx| {
+            if matches!(news, AccountNews::Devices) {
+                this.match_there(cx);
+            }
+        })
+        .detach();
+        cx.observe_self(|this, cx| this.tell(cx)).detach();
         cx.subscribe(&session, |this, _, event, cx| {
             if !matches!(event, SessionEvent::LocalChanged) {
                 return;
@@ -194,7 +207,7 @@ impl Lyrics {
             let on = settings.lyrics_enabled();
             let enabled = settings.lyrics_providers();
             let priority = settings.lyrics_provider_priority();
-            let worded_first = settings.lyrics_word_synced_first();
+            let preference = settings.lyrics_preference();
             let local_online = settings.lyrics_for_local_files();
             let offline = settings.offline_mode();
             this.translate_offline.store(offline, Ordering::SeqCst);
@@ -212,7 +225,7 @@ impl Lyrics {
             let lyrics_changed = on != this.enabled
                 || enabled != this.enabled_providers
                 || priority != this.priority
-                || worded_first != this.worded_first
+                || preference != this.preference
                 || local_online != this.local_online
                 || offline != this.offline;
             let provider_changed = translation_provider_name != this.translation_provider_name;
@@ -244,7 +257,7 @@ impl Lyrics {
                 this.enabled = on;
                 this.enabled_providers = enabled.to_vec();
                 this.priority = priority;
-                this.worded_first = worded_first;
+                this.preference = preference;
                 this.local_online = local_online;
                 this.offline = offline;
                 this.task = None;
@@ -315,7 +328,7 @@ impl Lyrics {
         let enabled = settings.read(cx).lyrics_enabled();
         let enabled_providers = settings.read(cx).lyrics_providers().to_vec();
         let priority = settings.read(cx).lyrics_provider_priority();
-        let worded_first = settings.read(cx).lyrics_word_synced_first();
+        let preference = settings.read(cx).lyrics_preference();
         let scripts = settings.read(cx).lyrics_reading().scripts;
         let translation_enabled = settings.read(cx).lyrics_translation_enabled();
         let translation_provider = settings.read(cx).translation_provider();
@@ -356,13 +369,15 @@ impl Lyrics {
             local_online: settings.read(cx).lyrics_for_local_files(),
             offline: settings.read(cx).offline_mode(),
             priority,
-            worded_first,
+            preference,
             scripts,
+            there: None,
             playback,
             queue,
             session,
             settings,
-            io,
+            account,
+            io: Io::global(cx),
             task: None,
             ahead: None,
             ahead_of: None,
@@ -435,7 +450,7 @@ impl Lyrics {
 
         let settings = self.settings.read(cx);
         let priority = settings.lyrics_provider_priority();
-        let worded_first = settings.lyrics_word_synced_first();
+        let preference = settings.lyrics_preference();
         let scripts = settings.lyrics_reading().scripts;
         let (enabled, asked) = self.sources(id, cx);
         let cached = match self.recent.iter().find(|(held, _)| held == id) {
@@ -470,7 +485,7 @@ impl Lyrics {
             let instrumental = lyrics::instrumental(&query, &hits);
             let mut romanizer = Romanizer::new(scripts);
             let ranked =
-                ordered_with_romanizer(&query, hits, &priority, worded_first, &mut romanizer);
+                ordered_with_romanizer(&query, hits, &priority, preference, &mut romanizer);
             let state = state_for(&ranked, instrumental);
             if all_failed && state == LyricsState::Missing {
                 return Err(LyricsState::Failed(
@@ -543,6 +558,7 @@ impl Lyrics {
             self.song = self.song.wrapping_add(1);
         }
         self.following = Some(id.clone());
+        self.there = self.source_there(cx);
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
@@ -792,7 +808,7 @@ impl Lyrics {
             query,
             enabled: self.enabled_providers.clone(),
             priority: self.priority.clone(),
-            worded_first: self.worded_first,
+            preference: self.preference,
             scripts: self.scripts,
         }
     }
@@ -802,7 +818,7 @@ impl Lyrics {
     fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &TrackId, cx: &App) -> bool {
         ranking.enabled == self.enabled_providers
             && ranking.priority == self.priority
-            && ranking.worded_first == self.worded_first
+            && ranking.preference == self.preference
             && ranking.scripts == self.scripts
             && asks(
                 &ranking.query,
@@ -1005,6 +1021,7 @@ impl Lyrics {
         self.translate_failed_for = None;
         self.following = None;
         self.following_query = None;
+        self.there = None;
         self.song = self.song.wrapping_add(1);
         self.hits.clear();
         self.chosen = 0;
@@ -1196,7 +1213,7 @@ impl Lyrics {
                         displayed,
                         &pending,
                         &ranking.priority,
-                        ranking.worded_first,
+                        ranking.preference,
                     )
                 });
                 let (painted, anchor) = (ranked.clone(), displayed.clone());
@@ -1287,13 +1304,14 @@ impl Lyrics {
         romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
-        if self.settled {
+        let awaited = self.awaited(&ranked);
+        if self.settled && !awaited {
             return;
         }
         let synced = self
             .prospect(&ranked, displayed)
             .is_some_and(|hit| hit.lyrics.synced());
-        if !synced || (waiting && !self.hits.is_empty()) {
+        if !synced || (waiting && !self.hits.is_empty() && !awaited) {
             return;
         }
         match waiting {
@@ -1320,15 +1338,74 @@ impl Lyrics {
         cx.notify();
     }
 
+    /// The best hit of the source another device shows, while the music plays there.
+    fn of_there<'a>(&self, ranked: &'a [LyricsHit]) -> Option<&'a LyricsHit> {
+        let source = self.there.as_deref()?;
+        ranked.iter().find(|hit| hit.source == source)
+    }
+
+    /// Reads which source the device that plays shows this song's lyrics of.
+    fn source_there(&self, cx: &App) -> Option<String> {
+        let source = self
+            .account
+            .read(cx)
+            .lyrics_there(self.following.as_ref()?)?;
+        self.playback.read(cx).steered(cx)?;
+        Some(source.to_owned())
+    }
+
+    /// Whether `ranked` brings the source another device shows, which is not on screen here yet.
+    fn awaited(&self, ranked: &[LyricsHit]) -> bool {
+        !self.picked
+            && self.of_there(ranked).is_some_and(|there| {
+                self.current()
+                    .is_none_or(|shown| shown.source != there.source)
+            })
+    }
+
+    /// Goes over to the source the device that plays shows, unless the listener picked one here.
+    fn match_there(&mut self, cx: &mut Context<Self>) {
+        let there = self.source_there(cx);
+        if self.there == there {
+            return;
+        }
+        self.there = there;
+        if self.awaited(&self.hits) {
+            let hits = self.hits.clone();
+            self.pin(hits, None);
+            return cx.notify();
+        }
+        // a source that answered after the sheet settled is only in the answer held
+        let held = self
+            .recent
+            .iter()
+            .find(|(id, _)| self.following.as_ref() == Some(id));
+        if self.task.is_none()
+            && let Some(shown) = held.and_then(|(_, found)| found.shown.clone())
+            && self.awaited(&shown.hits)
+        {
+            self.put(&shown, cx);
+        }
+    }
+
+    /// Tells the account which source the settled lyrics are from, for the other devices to show the same.
+    fn tell(&self, cx: &mut Context<Self>) {
+        let shown = self.current().filter(|_| self.settled || self.picked);
+        let lyrics = self.following.clone().zip(shown.map(|hit| hit.source));
+        self.account
+            .update(cx, |account, cx| account.shows_lyrics(lyrics, cx));
+    }
+
     /// The hit a ranking would put on screen.
     fn prospect<'a>(
         &'a self,
         ranked: &'a [LyricsHit],
         displayed: Option<&'a LyricsHit>,
     ) -> Option<&'a LyricsHit> {
+        let there = self.of_there(ranked);
         let anchor = match self.picked {
             true => self.hits.get(self.chosen),
-            false => displayed,
+            false => there.or(displayed),
         };
         anchor
             .and_then(|anchor| ranked.iter().find(|hit| same(hit, anchor)))
@@ -1384,7 +1461,7 @@ impl Lyrics {
         romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
-        if !self.settled {
+        if !self.settled || self.awaited(&ranked) {
             log::debug!("lyrics: settling on the best answer");
             self.settled = true;
             self.pin(ranked, displayed);
@@ -1833,7 +1910,9 @@ impl Lyrics {
         if toasted {
             return;
         }
-        let key = if kind == crate::translate::FailureKind::Status(404) {
+        let key = if kind == crate::translate::FailureKind::WrongLanguage {
+            Some("toast-translation-failed-wrong-language")
+        } else if kind == crate::translate::FailureKind::Status(404) {
             Some("toast-translation-failed-model")
         } else if needs_key && kind.is_key_error() {
             toast_key
@@ -1859,6 +1938,14 @@ impl Lyrics {
         cx: &mut Context<Self>,
     ) {
         let request = self.settings.read(cx).translation_request();
+        // An answer in the wrong language is never kept, in memory or in
+        // the cache, whatever path brought it here.
+        if crate::translate::persian_target(request.target_tag())
+            && crate::translate::wrong_language_for_persian(translation.lines())
+        {
+            log::warn!("lyrics: discarding a translation in the wrong language");
+            return;
+        }
         let key = translation_key(cache_id, &untranslated.lyrics, &request);
         if let Some(row) = translation_row(&untranslated.lyrics, &translation) {
             self.unsaved_translations.push((key, row));
@@ -1977,7 +2064,7 @@ impl Lyrics {
     fn pin(&mut self, ranked: Vec<LyricsHit>, displayed: Option<&LyricsHit>) {
         let anchor = match self.picked {
             true => self.hits.get(self.chosen).cloned(),
-            false => displayed.cloned(),
+            false => self.of_there(&ranked).or(displayed).cloned(),
         };
         let before = self.current().map(|hit| hit.lyrics.clone());
         let mut hits = ranked;
@@ -2225,21 +2312,59 @@ fn stored_translation(
     if PASSING {
         return None;
     }
+    // A translation kept for a Persian target that came back in English
+    // (or Arabic) is discarded, row and all, so it never shows again and
+    // the sheet is translated afresh -- or, for Persian lyrics, left alone
+    // by the same-language guard.
+    let wrong_language = |kept: &KeptTranslation| {
+        crate::translate::persian_target(request.target_tag())
+            && crate::translate::wrong_language_for_persian(&kept.lines)
+    };
     let key = translation_key(id, lyrics, request);
     if let Ok(Some(row)) = cache.lyrics(&key, SHEETS_VERSION)
         && let Some(kept) = read_translation(&row)
-        && let Some(translation) = attachable(lyrics, &kept)
     {
-        return Some(translation);
+        if wrong_language(&kept) {
+            discard_cached_translation(cache, &key);
+        } else if let Some(translation) = attachable(lyrics, &kept) {
+            return Some(translation);
+        }
     }
     let prefix = format!("translation:{id}:");
     let suffix = format!(":{}:{}", request.cache_identity(), request.target_tag());
     let print = fingerprint(lyrics);
-    lyrics_rows(cache, &prefix, &suffix)
-        .into_iter()
-        .filter_map(|(_, row)| read_translation(&row))
-        .find(|kept| kept.print == print)
-        .and_then(|kept| attachable(lyrics, &kept))
+    for (row_key, row) in lyrics_rows(cache, &prefix, &suffix) {
+        let Some(kept) = read_translation(&row) else {
+            continue;
+        };
+        if kept.print != print {
+            continue;
+        }
+        if wrong_language(&kept) {
+            discard_cached_translation(cache, &row_key);
+            continue;
+        }
+        if let Some(translation) = attachable(lyrics, &kept) {
+            return Some(translation);
+        }
+    }
+    None
+}
+
+/// Deletes one kept translation row, so a discarded answer is not read
+/// back on the next play.
+fn discard_cached_translation(cache: &storage::Cache, key: &str) {
+    let dropped = cache.open().and_then(|connection| {
+        connection
+            .execute(
+                "DELETE FROM lyrics WHERE version = ? AND key = ?",
+                rusqlite::params![SHEETS_VERSION, key],
+            )
+            .map_err(anyhow::Error::from)
+    });
+    if let Err(error) = dropped {
+        log::warn!("lyrics: cannot discard a cached translation: {error:#}");
+    }
 }
 
 /// The translation `kept` holds for `lyrics`, when it can stand under its

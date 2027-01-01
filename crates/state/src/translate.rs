@@ -229,6 +229,9 @@ pub enum FailureKind {
     GoogleUnparseable,
     /// The AI provider refused to translate the lyrics, or ran out of output room.
     Blocked,
+    /// The provider answered in a language other than the one asked for, so
+    /// the answer is refused rather than shown or kept.
+    WrongLanguage,
     /// The translation task was cancelled or panicked.
     Cancelled,
     /// The failure could not be classified.
@@ -250,6 +253,7 @@ impl FailureKind {
             Self::UnexpectedShape => "unexpected-shape".to_owned(),
             Self::GoogleUnparseable => "google-unparseable".to_owned(),
             Self::Blocked => "blocked".to_owned(),
+            Self::WrongLanguage => "wrong-language".to_owned(),
             Self::Cancelled => "cancelled".to_owned(),
             Self::Unknown => "unknown".to_owned(),
         }
@@ -411,8 +415,9 @@ fn script_for_tag(tag: &str) -> Option<WritingSystem> {
         "ko" => Some(WritingSystem::Korean),
         // Cyrillic and Arabic scripts are shared by several languages, so the
         // script alone cannot say the lyrics are already in the target
-        // language: Russian lyrics asked for in Ukrainian, or Arabic in
-        // Persian, must still be sent.
+        // language: Russian lyrics asked for in Ukrainian must still be
+        // sent. Persian and Arabic share a script too, but their letters
+        // and common words tell them apart; see `arabic_script_language`.
         "el" => Some(WritingSystem::Greek),
         _ => None,
     }
@@ -550,6 +555,237 @@ fn target_script_dominates(texts: &[String], target: &str) -> bool {
     }
 }
 
+/// Which of Persian and Arabic an Arabic-script sheet is written in, when
+/// its letters and common words settle it. The two share a script, so the
+/// script alone cannot: Arabic lyrics asked for in Persian must be sent,
+/// while Persian lyrics asked for in Persian must not be sent and come
+/// back as formal Persian. Persian-only letters (پ چ گ ژ, and the Persian
+/// forms ک ی), the zero-width non-joiner Persian words are joined with,
+/// and common Persian words count for Persian; Arabic-only letters (ة,
+/// and the Arabic forms ك ي), words carrying the definite article ال, and
+/// common Arabic words count for Arabic. The sheet counts as one of them
+/// only when Arabic-script letters make up most of every letter and that
+/// side's evidence beats the other's; with no evidence either way the
+/// sheet is sent, as before. Urdu and Pashto write in the same script
+/// with letters of their own, so a sheet carrying those is neither.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArabicScriptLanguage {
+    Persian,
+    Arabic,
+}
+
+fn arabic_script_language(texts: &[String]) -> Option<ArabicScriptLanguage> {
+    let (mut total, mut arabic_script) = (0usize, 0usize);
+    let (mut persian, mut arabic) = (0usize, 0usize);
+    for text in texts {
+        for letter in text.chars() {
+            if letter == '\u{200c}' {
+                persian += 2;
+                continue;
+            }
+            if !letter.is_alphabetic() {
+                continue;
+            }
+            total += 1;
+            if system_of(letter) == WritingSystem::Arabic {
+                arabic_script += 1;
+            }
+            match letter {
+                // Persian-only letters, and the Persian forms of kaf/yeh.
+                'پ' | 'چ' | 'گ' | 'ژ' | 'ک' | 'ی' => persian += 2,
+                // Arabic-only teh marbuta, and the Arabic forms of kaf/yeh.
+                'ة' | 'ك' | 'ي' => arabic += 2,
+                // Letters of Urdu and Pashto, which are neither language.
+                'ے' | 'ھ' | 'ٹ' | 'ڈ' | 'ڑ' | 'ښ' | 'ګ' | 'ڼ' | 'ړ' => return None,
+                _ => {}
+            }
+        }
+        for word in text.split(|letter: char| !letter.is_alphabetic()) {
+            if word.is_empty() {
+                continue;
+            }
+            if PERSIAN_WORDS.contains(&word) {
+                persian += 2;
+            } else if ARABIC_WORDS.contains(&word) {
+                arabic += 2;
+            } else if word.starts_with("ال") && word.chars().count() > 3 {
+                // The definite article, which Persian does not carry.
+                arabic += 1;
+            }
+        }
+    }
+    if total == 0 || arabic_script * 2 <= total {
+        return None;
+    }
+    if persian > arabic && persian >= 2 {
+        Some(ArabicScriptLanguage::Persian)
+    } else if arabic > persian && arabic >= 2 {
+        Some(ArabicScriptLanguage::Arabic)
+    } else {
+        None
+    }
+}
+
+/// Common Persian words, formal and colloquial, that Arabic does not use
+/// this way. Words both languages share, such as من, are left out.
+const PERSIAN_WORDS: &[&str] = &[
+    "تو",
+    "اون",
+    "این",
+    "آن",
+    "که",
+    "را",
+    "رو",
+    "به",
+    "از",
+    "در",
+    "با",
+    "برای",
+    "نیست",
+    "هست",
+    "است",
+    "بود",
+    "شد",
+    "میشه",
+    "نمیشه",
+    "می‌شود",
+    "نمی‌شود",
+    "دارم",
+    "داری",
+    "داره",
+    "داریم",
+    "دارن",
+    "میخوام",
+    "میخوای",
+    "میخواد",
+    "می‌خواهم",
+    "نمیتونم",
+    "چیه",
+    "کجا",
+    "چرا",
+    "چطور",
+    "دیگه",
+    "فقط",
+    "هنوز",
+    "همیشه",
+    "هرگز",
+    "شاید",
+    "باید",
+    "اگر",
+    "اگه",
+    "ولی",
+    "چون",
+    "پیش",
+    "خوابم",
+    "دلم",
+    "چشمام",
+    "میکنم",
+    "می‌کنم",
+    "میکنی",
+    "میکنه",
+    "کردم",
+    "کردی",
+    "گفتم",
+    "گفتی",
+    "رفتم",
+    "رفتی",
+    "اومدم",
+    "بیا",
+    "بمون",
+    "نرو",
+    "خداحافظ",
+];
+
+/// Common Arabic words that Persian does not use this way.
+const ARABIC_WORDS: &[&str] = &[
+    "أنا",
+    "أنت",
+    "أنتِ",
+    "هو",
+    "هي",
+    "نحن",
+    "في",
+    "إلى",
+    "على",
+    "لا",
+    "لم",
+    "لن",
+    "كان",
+    "يكون",
+    "هذا",
+    "هذه",
+    "ذلك",
+    "التي",
+    "الذي",
+    "مع",
+    "عن",
+    "بعد",
+    "قبل",
+    "عند",
+    "بين",
+    "كيف",
+    "متى",
+    "أين",
+    "لماذا",
+    "يا",
+    "حبيبي",
+    "قلبي",
+    "مرحبا",
+    "أحبك",
+    "ليلة",
+    "الليل",
+    "الحب",
+    "سلام",
+    "السلام",
+    "شكرا",
+    "نعم",
+    "ماذا",
+    "هناك",
+    "هنا",
+    "أيضا",
+    "جدا",
+    "أبدا",
+];
+
+/// Whether the sheet is already in the target language when that language
+/// is Persian or Arabic, told apart by `arabic_script_language`.
+fn already_persian_or_arabic(texts: &[String], target: &str) -> bool {
+    let wanted = match target.split(['-', '_']).next().unwrap_or_default() {
+        "fa" => ArabicScriptLanguage::Persian,
+        "ar" => ArabicScriptLanguage::Arabic,
+        _ => return false,
+    };
+    arabic_script_language(texts) == Some(wanted)
+}
+
+/// Whether `target` names Persian, however it is tagged.
+pub fn persian_target(target: &str) -> bool {
+    target.split(['-', '_']).next() == Some("fa")
+}
+
+/// Whether an answer asked for in Persian came back in another language:
+/// most of its letters are not Arabic-script at all, as an English answer's
+/// are, or its letters and common words settle it as Arabic. An answer with
+/// no letters, or one whose Arabic script cannot be told apart, stands.
+pub fn wrong_language_for_persian(lines: &[Option<String>]) -> bool {
+    let texts: Vec<String> = lines.iter().flatten().cloned().collect();
+    let (mut total, mut arabic_script) = (0usize, 0usize);
+    for letter in texts.iter().flat_map(|text| text.chars()) {
+        if !letter.is_alphabetic() {
+            continue;
+        }
+        total += 1;
+        if system_of(letter) == WritingSystem::Arabic {
+            arabic_script += 1;
+        }
+    }
+    if total == 0 {
+        return false;
+    }
+    arabic_script * 2 <= total
+        || arabic_script_language(&texts) == Some(ArabicScriptLanguage::Arabic)
+}
+
 /// Common characters written differently in Simplified and Traditional
 /// Chinese; either list appearing settles which one a Han sheet is in.
 const SIMPLIFIED_ONLY: &str = "爱国这为来时过还进远运达选边连个们么对开关闭问间闻阅队阳阴际陆陈随难云电风飞饭饮馆马鸟鱼龙书长门闪闭闲";
@@ -663,6 +899,13 @@ pub async fn translate_lines(
         }
     };
     debug_assert_eq!(answers.len(), wanted.len());
+    // A model asked for Persian sometimes answers in English instead. That
+    // answer is refused whole: showing it would put English under the line
+    // where Persian was asked for, and keeping it would serve the same
+    // English from the cache on every later play.
+    if persian_target(request.target_tag()) && wrong_language_for_persian(&answers) {
+        return Err(KindedError(FailureKind::WrongLanguage, None).into());
+    }
     for ((index, original), answer) in wanted.iter().zip(&answers) {
         translated[*index] = drop_identical(original, answer.clone());
     }
@@ -700,12 +943,15 @@ fn drop_identical(original: &str, answer: Option<String>) -> Option<String> {
 }
 
 /// Whether a sheet is worth sending at all: at least one line holds a letter, and the
-/// target language's own script does not make up most of every letter, which
-/// would mean the lyrics are already in the target language. A target with no script of
+/// lyrics are not already in the target language -- neither by the target
+/// language's own script making up most of every letter, nor, for Persian
+/// and Arabic, by their letters and common words. A target with no script of
 /// its own, such as English, can never be told apart this way, so those sheets are
 /// always sent and an answer that only repeats a line is dropped instead.
 fn translatable_sheet(texts: &[String], target: &str) -> bool {
-    texts.iter().any(|text| translatable(text)) && !target_script_dominates(texts, target)
+    texts.iter().any(|text| translatable(text))
+        && !target_script_dominates(texts, target)
+        && !already_persian_or_arabic(texts, target)
 }
 
 /// Whether a line holds anything worth translating: at least one letter. Empty lines and
@@ -1657,6 +1903,55 @@ mod tests {
     }
 
     #[test]
+    fn persian_and_arabic_are_told_apart() {
+        // Colloquial Persian is not sent for a Persian target, so it cannot
+        // come back as formal Persian, but it is sent for an Arabic one.
+        let persian = vec!["حسرتش تو خوابمه".to_owned(), "هر شب به یاد توام".to_owned()];
+        assert!(!translatable_sheet(&persian, "fa"));
+        assert!(translatable_sheet(&persian, "ar"));
+        // Persian-only letters and the non-joiner settle it too.
+        let persian = vec!["چشم‌های تو پر از گریه است".to_owned()];
+        assert!(!translatable_sheet(&persian, "fa"));
+        assert!(translatable_sheet(&persian, "ar"));
+        // Arabic is sent for a Persian target and left alone for Arabic.
+        let arabic = vec!["مرحبا بالعالم".to_owned(), "هذه أغنية".to_owned()];
+        assert!(translatable_sheet(&arabic, "fa"));
+        assert!(!translatable_sheet(&arabic, "ar"));
+        let arabic = vec!["أنا أحبك يا حبيبي".to_owned()];
+        assert!(translatable_sheet(&arabic, "fa"));
+        assert!(!translatable_sheet(&arabic, "ar"));
+        // A mostly-English sheet with a Persian chorus still translates.
+        let mixed = vec![
+            "We were dancing in the summer rain all night long".to_owned(),
+            "حسرتش تو خوابمه".to_owned(),
+        ];
+        assert!(translatable_sheet(&mixed, "fa"));
+    }
+
+    #[test]
+    fn an_english_answer_to_a_persian_request_is_wrong_language() {
+        let english = vec![
+            Some("I miss you in my dreams".to_owned()),
+            Some("Every night I think of you".to_owned()),
+        ];
+        assert!(wrong_language_for_persian(&english));
+        let arabic = vec![Some("أنا أحبك يا حبيبي".to_owned())];
+        assert!(wrong_language_for_persian(&arabic));
+        let persian = vec![
+            Some("حسرتش تو خوابمه".to_owned()),
+            Some("هر شب به یاد توام".to_owned()),
+        ];
+        assert!(!wrong_language_for_persian(&persian));
+        // A Persian answer naming a song in Latin letters still stands.
+        let mixed = vec![Some("این آهنگ Hello نام دارد و خیلی زیباست".to_owned())];
+        assert!(!wrong_language_for_persian(&mixed));
+        assert!(!wrong_language_for_persian(&[None, Some("♪".to_owned())]));
+        assert!(persian_target("fa"));
+        assert!(persian_target("fa-IR"));
+        assert!(!persian_target("ar"));
+    }
+
+    #[test]
     fn only_lines_with_a_letter_are_translatable() {
         assert!(translatable("Hello world"));
         assert!(translatable("Déjà vu"));
@@ -1705,6 +2000,20 @@ mod tests {
         let mut request = request("fa");
         request.provider = Provider::Gemini;
         assert!(translate_sheet(&lyrics, &request, &http).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn persian_lyrics_come_back_untouched_for_a_persian_target() {
+        let lyrics = Lyrics::Synced {
+            lines: vec![line("حسرتش تو خوابمه"), line("هر شب به یاد توام")].into(),
+        };
+        let http = client();
+        let mut request = request("fa");
+        request.provider = Provider::Gemini;
+        let translated = translate_sheet(&lyrics, &request, &http)
+            .await
+            .expect("skipped sheets do not fail");
+        assert_eq!(translated, Translation::new(vec![None, None]));
     }
 
     #[tokio::test]

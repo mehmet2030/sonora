@@ -3,11 +3,52 @@ members-empty = Start or join a Session to see who is listening with you
 members-picked = Queued the song playing now
 members-listens-on = { $name }, listening on { $service }
 
+# friends
+friends-title = Friends
+friends-signed-out = Sign in to your Sonora account to see what your friends listen to and invite them to a Session
+friends-empty = See what your friends listen to and invite them to a Session.
+friends-failed = Could not load your friends
+friends-add = Add friend
+friends-add-hint = Name or profile link
+friends-send = Send request
+friends-suggestions = Suggestions
+friends-already = You are already friends
+friends-unknown = User not found
+friends-add-self = This is your own name
+friends-add-failed = The request could not be sent. Try again later
+friends-own-name = Your name: { $name }
+friends-copy-name = Copy your name
+friends-listens = { $name } listens to { $song } by { $artist }
+friends-invitation = Session invite
+friends-invites-you = invites you to a Session
+friends-join = Join
+friends-not-now = Not now
+friends-asks = wants to be your friend
+friends-asking = Friend requests
+friends-accept = Accept
+friends-decline = Decline
+friends-asked = Sent requests
+friends-take-back = Cancel request
+friends-invite = Invite to a Session
+friends-invite-menu = Invite friends
+friends-invite-send = Invite
+friends-invite-person = Invite { $name } to the Session
+friends-invited = Invited
+friends-invite-nobody = None of your friends use the Sonora app.
+friends-page = See full profile
+friends-profile = See profile
+friends-private = Private profile
+friends-page-failed = Could not load the profile
+friends-past = Recently played
+friends-age-minutes = { $count }m
+friends-age-hours = { $count }h
+friends-age-days = { $count }d
+friends-age-weeks = { $count }w
+friends-remove = Unfriend
+
 # login
-login-restoring = Checking your saved session…
 login-authorizing = Waiting for authorization in your browser…
 login-browser-confirmed = Sign-in complete. You can return to Sonora.
-login-signed-in = Signed in as { $name }
 login-failed-title = Sign-in failed
 login-window-title = Sign in to { $provider }
 challenge-window-title = Show { $provider } you are not a robot
@@ -26,7 +67,7 @@ login-connect-cookies = Paste cookies manually
 login-cookie-open = Open { $provider }
 login-cookie-submit = Continue
 login-cookie-hint = Paste the Cookie request header here
-login-cookie-step-1 = Open music.youtube.com and make sure you are signed in. An incognito window works best.
+login-cookie-step-1 = Open music.youtube.com in a private Firefox window and sign in. On Windows and macOS, cookies from Chrome or Edge stop working within hours.
 login-cookie-step-2 = Press F12, open the Network tab and reload the page.
 login-cookie-step-3 = Select any request named "browse" or "next".
 login-cookie-step-4 = In Headers, find Cookie under Request Headers, right-click it and copy its value.
@@ -69,10 +110,6 @@ login-library-title = Choose a music library
 login-library-detail = This server has more than one music library. Pick the one Sonora should show.
 login-choose-title = Sign in to { $provider }
 login-choose-detail = Choose how to sign in to { $provider }.
-login-providers = Music services
-login-welcome-title = Welcome to Sonora
-login-welcome-detail = You can add more services later in Settings.
-login-or = or
 login-offline-title = Offline
 login-offline-use = Continue offline
 
@@ -136,6 +173,7 @@ artist-filter-singles = Singles
 artist-filter-eps = EPs
 artist-playlists = Playlists
 artist-appears-on = Appears on
+album-versions = Other versions
 album-also-like = You might also like
 album-more-by = More by { $artist }
 album-similar-artists = Similar artists
@@ -144,8 +182,10 @@ album-disc = Disc { $number }
 album-disc-work = Disc { $number } · { $work }
 album-other-tracks = Other tracks
 
-# user profile page
+# account pages
 user-eyebrow = Profile
+# The unique name others find an account by.
+user-handle = @{ $handle }
 user-followers = { $count ->
     [one] { $value } follower
    *[other] { $value } followers
@@ -153,12 +193,36 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } following
 }
-user-playlists = Public playlists
-user-playlists-empty = No public playlists yet
+# The button that follows an account, and what it says once the listener does.
+user-follow = Follow
+user-followed = Following
+user-artist = Go to artist
+user-about = About this account
+user-uploads = Uploads
+user-top-tracks = Top songs
+user-recent-tracks = Recently played songs
+user-liked-tracks = Liked songs
+user-reposts = Reposts
+user-saved-playlists = Saved playlists
+user-top-playlists = Top playlists
+user-top-albums = Top albums
+user-recent-albums = Recently played albums
+user-top-artists = Top artists
+user-recent-artists = Recently played artists
+user-empty = Nothing public yet
+user-empty-detail = This account shares no songs or playlists.
+user-empty-own = What your service puts on your profile shows here.
+# The two lists around an account, and the switch between them.
+people-sides = People around this account
+people-followers = Followers
+people-following = Following
+people-followers-empty = No followers yet
+people-following-empty = Not following anyone yet
 
 # home page
 home-quick-picks = Quick picks
 home-quick-picks-empty = Like a few songs and they will show up here
+home-stations = Stations
 home-recently-added = Recently added
 home-newest-releases = Newest releases
 home-recently-played = Recently played
@@ -186,8 +250,7 @@ search-best-match = Best match
 search-no-matches = No matches
 search-results = Results
 search-artists = Artists
-search-albums-playlists = Albums & playlists
-search-songs-stations = Songs & radio stations
+search-stations = Radio stations
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -199,6 +262,7 @@ search-saved =
 song-eyebrow = Song
 song-view-album = View album
 song-on-album = On { $album }
+song-show-full-album = Show full album
 song-similar = More like this
 song-waveform = Waveform
 song-yours = Yours
@@ -257,7 +321,7 @@ song-tempo = Tempo
 song-language = Language
 song-explicit = Explicit
 song-local = Local file
-artist-about = About the artist
+artist-about = About
 artist-about-fallback = Explore the artist's popular songs and releases.
 artist-about-open = Go to artist
 song-copyright = © { $notice }
@@ -335,3 +399,44 @@ song-fan-plays = { $count ->
     [one] { $shown } play
    *[other] { $shown } plays
 }
+
+# onboarding
+onboarding-service-title = Choose a music service
+onboarding-service-detail = You can add more services later in Settings.
+onboarding-account-title = Sign in to your Sonora account
+onboarding-account-detail = Keep one listening history for all your services and devices.
+onboarding-account-friends = See what your friends listen to
+onboarding-account-devices = Control Sonora on your other devices
+onboarding-account-profile = Get a profile on sono.rs
+onboarding-account-in = Signed in as { $name }
+onboarding-bar-title = Choose a player bar
+onboarding-bar-detail = You can change it later in Settings.
+onboarding-panels-title = Customize panels
+onboarding-panels-detail = Add, remove and move the buttons in any panel.
+onboarding-panels-step-1 = Right-click the title bar
+onboarding-panels-step-2 = Select Customize panels
+onboarding-panels-step-3 = Drag buttons where you want them
+onboarding-panels-try = Try it now
+onboarding-sessions-title = Listen together in a Session
+onboarding-sessions-detail = Everyone hears the same song, each on their own music service.
+onboarding-sessions-step-1 = Select Devices in the player bar
+onboarding-sessions-step-2 = Start a Session
+onboarding-sessions-step-3 = Share the code with friends
+onboarding-more-title = More features
+onboarding-more-detail = You can open them at any time.
+onboarding-search-title = Quick search
+onboarding-search-detail = Press { $keys } to find songs, pages and settings.
+onboarding-mini-title = Mini player
+onboarding-mini-detail = A small player that stays on top of other windows.
+onboarding-themes-title = Themes
+onboarding-themes-detail = Change colors, corners and icons in Settings.
+onboarding-back = Back
+onboarding-next = Next
+onboarding-skip = Skip
+onboarding-skip-guide = Skip guide
+onboarding-finish = Start listening
+onboarding-step = Step { $step } of { $total }
+onboarding-picture-friends = Friends and the songs they play
+onboarding-picture-bar = Sonora with the player bar you chose
+onboarding-picture-panels = A pointer moves Search to the title bar and other buttons to new places
+onboarding-picture-session = A pointer selects Devices in the player bar, starts a Session and shares its code. Three friends join

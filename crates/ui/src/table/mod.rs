@@ -1,6 +1,6 @@
 mod layout;
 
-use std::cell::{Cell as StdCell, RefCell};
+use std::cell::Cell as StdCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Range, RangeInclusive};
@@ -8,34 +8,40 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AbsoluteLength, AnyElement, App, ClickEvent, Context, Corners, Div, DragMoveEvent, Empty,
-    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, Interactivity, Modifiers,
+    AbsoluteLength, AnyElement, App, Bounds, ClickEvent, Context, Corners, Div, DragMoveEvent,
+    Empty, Entity, EventEmitter, FocusHandle, Focusable, Global, Hsla, Interactivity, Modifiers,
     MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, TextAlign, WeakEntity, Window, actions, div, point, px, rems, svg,
+    StyleRefinement, TextAlign, WeakEntity, Window, actions, canvas, div, fill, point, px, rems,
+    svg,
 };
 
 use i18n::t;
 
-use crate::artwork::{PREFETCH_REACH, Prefetch, artwork_epoch};
+use crate::artwork::PREFETCH_REACH;
+use crate::clipped_text::ClippedText;
 use crate::drag::{Edge, drop_gap, drop_marker, picked_gap_sits};
+use crate::emphasis::{Emphasis, Emphasized as _};
+use crate::fed::Fed as _;
 use crate::filters::FilterChange;
-use crate::glass::{Glass as _, blurring};
 use crate::input::SelectAll;
 use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
 use crate::metrics::{Metrics, Text, snapped, text_width};
-use crate::motion::{Glow, Glowing as _, glow_fill, solid_fill};
+use crate::motion::{Glow, Glowing as _, glow_fill};
 use crate::pin::{DraggedPin, Pin, Spot};
 use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
+use crate::shade::{Shade, Shaded};
 use crate::skeleton::Skeleton;
+use crate::smooth::Smooth as _;
 use crate::theme::{ActiveTheme as _, Theme};
-use crate::tooltip::{ClippedText, Perch, Tipped as _};
+use crate::tooltip::{Perch, Tipped as _};
+use crate::unseen::{Reach, Unseen};
 use crate::{Filter, SortAxis};
 
-pub use layout::{ColumnSpec, Layout, Sort, Sorting, Width, rank};
-use layout::{PADDING, Resolved, SORT_ROOM, TRAIL, reordered, resolve, shifted, stretch};
+pub use layout::{ColumnSpec, Layout, PADDING as CELL_PADDING, Sort, Sorting, Width, rank};
+use layout::{OVERHANG, PADDING, Resolved, SORT_ROOM, reordered, resolve, shifted, stretch};
 
 actions!(
     table,
@@ -86,12 +92,15 @@ pub const ROW_GROUP: &str = "table-row";
 /// The line height, in ems, of a title and of the folded line under it, tighter than body text
 /// so the two read as one entry.
 pub const STACKED_LEADING: f32 = 1.1;
+/// How wide a digit of a row number is in ems of the small text it is set in.
+const DIGIT: f32 = 0.64;
+/// The fewest digits a column of numbers leaves room for, so every list under a hundred rows
+/// starts its covers and titles at the same place.
+const DIGITS_LEAST: u32 = 2;
+/// The room between the longest number and whatever follows it.
+const NUMBER_GAP: Pixels = px(14.);
 /// The rule under a row, which its own height includes.
 const ROW_RULE: Pixels = px(1.);
-/// The end of a rule a row draws itself, which goes in apart from the rest of the rule. gpui
-/// carries a filled quad as wide as the overscan on past the window's right edge, and a rule split
-/// there stays inside the window as a border always did.
-const RULE_END: Pixels = px(1.);
 /// The share of its slot a section heading leaves empty above itself, so it sits against the
 /// rows it heads rather than reading as one more row.
 const HEADING_LIFT: f32 = 0.35;
@@ -144,9 +153,6 @@ pub struct Cell<F> {
     pub carries: Option<F>,
     /// Whether the row shows a tooltip of its own, which the cell's clipped text leaves alone.
     pub tipped: bool,
-    /// Whether the row folds a column under its title, so a text column can step down a size and
-    /// let the title lead.
-    pub stacked: bool,
     /// Whether section headings stand over the rows, so a cell can leave out what its heading
     /// already says.
     pub sectioned: bool,
@@ -159,7 +165,8 @@ impl<F> Cell<F> {
     pub fn frame(&self) -> Div {
         self.box_of(div())
             .min_w_0()
-            .truncate()
+            .overflow_hidden()
+            .whitespace_nowrap()
             .text_align(self.align)
             .line_height(self.height)
     }
@@ -179,7 +186,6 @@ impl<F> Cell<F> {
             row: self.row,
             carries: self.carries.as_ref().map(|_| ()),
             tipped: self.tipped,
-            stacked: self.stacked,
             sectioned: self.sectioned,
             place: self.place,
         }
@@ -207,6 +213,10 @@ pub trait TableSource: 'static {
 
     fn columns(&self) -> &'static [ColumnSpec<Self::Field>];
     fn rows(&self, cx: &App) -> usize;
+
+    /// Hears which fields the table shows each time it lays its columns out, a folded one
+    /// included, so a cell can draw a value whose own column is out.
+    fn laid_out(&mut self, _visible: &[Self::Field]) {}
 
     /// Whether any of `rows`, the source rows the table shows, has something to draw for `field`.
     /// The table leaves out a column none of them fills. `rows` is empty while the table has no
@@ -374,7 +384,8 @@ fn frame(width: Pixels, align: TextAlign) -> Div {
         .w(width)
         .flex_none()
         .min_w_0()
-        .truncate()
+        .overflow_hidden()
+        .whitespace_nowrap()
         .text_align(align)
 }
 
@@ -448,7 +459,8 @@ pub struct TableDelegate<S: TableSource> {
     query: String,
     /// Set when a search was cleared, so the next render scrolls whatever row is selected by
     /// then back into view. A new search before that render drops it.
-    pending_reveal: bool,
+    /// How the picked row comes into view with the next frame.
+    pending_reveal: Option<Reveal>,
     /// The source rows in display order with the filters and the limit applied but not the
     /// search. `order` is these rows while nothing is searched.
     kept: Vec<usize>,
@@ -466,6 +478,8 @@ pub struct TableDelegate<S: TableSource> {
     limit: Option<usize>,
     revision: u64,
     locked: Option<&'static [&'static str]>,
+    /// Whether the names of the columns stand over the rows.
+    headed: bool,
 }
 
 impl<S: TableSource> TableDelegate<S> {
@@ -494,7 +508,7 @@ impl<S: TableSource> TableDelegate<S> {
             marked: HashSet::new(),
             sort: None,
             query: String::new(),
-            pending_reveal: false,
+            pending_reveal: None,
             kept: Vec::new(),
             order: Vec::new(),
             filled,
@@ -503,6 +517,7 @@ impl<S: TableSource> TableDelegate<S> {
             limit: None,
             revision: 0,
             locked: None,
+            headed: true,
         };
         delegate.reorder(cx);
         delegate
@@ -554,6 +569,21 @@ impl<S: TableSource> TableDelegate<S> {
     pub fn with_column_menu(mut self, locked: &'static [&'static str]) -> Self {
         self.locked = Some(locked);
         self
+    }
+
+    /// Leaves out the names of the columns, for a list too short to sort. The rows start at the
+    /// table's top, and nothing in the table sorts, moves or resizes its columns.
+    pub fn without_head(mut self) -> Self {
+        self.headed = false;
+        self
+    }
+
+    /// How tall the names of the columns stand over the rows, zero without them.
+    fn head_height(&self, window: &Window, cx: &App) -> Pixels {
+        match self.headed {
+            true => snapped(cx.theme().metrics.header, window),
+            false => Pixels::ZERO,
+        }
     }
 
     pub fn with_sort(mut self, field: S::Field, direction: Sort, cx: &App) -> Self {
@@ -614,6 +644,13 @@ impl<S: TableSource> TableDelegate<S> {
     /// Picks source row `row` alone, as a click on it would.
     pub fn select(&mut self, row: usize) {
         self.pick(row, false, false);
+    }
+
+    /// Picks source row `row` alone and brings it into view with the next frame, in the middle of
+    /// what is seen unless it stands in view already.
+    pub fn point_out(&mut self, row: usize) {
+        self.select(row);
+        self.pending_reveal = Some(Reveal::Middle);
     }
 
     /// Picks the shown rows from source row `first` to source row `last`, as a click on the
@@ -762,10 +799,14 @@ impl<S: TableSource> TableDelegate<S> {
             .collect()
     }
 
-    /// How tall a row stands, a little taller once a column folded under the title or the source
-    /// asks for tall rows.
+    /// Whether the rows have room for a second line, as they do once a column folded under the
+    /// title or the source asks for it.
+    fn tall(&self, metrics: &Metrics) -> bool {
+        self.stacked() || self.source.tall(metrics)
+    }
+
     fn row_height(&self, metrics: Metrics) -> Pixels {
-        match self.stacked() || self.source.tall(&metrics) {
+        match self.tall(&metrics) {
             true => metrics.table_stack,
             false => metrics.table_row,
         }
@@ -773,15 +814,41 @@ impl<S: TableSource> TableDelegate<S> {
 
     fn relayout(&mut self, cx: &App) {
         let blank: Vec<bool> = self.filled.iter().map(|filled| !filled).collect();
-
-        self.columns = resolve(
-            self.source.columns(),
-            self.width.get(),
-            cx.theme().metrics,
+        let specs = self.source.columns();
+        let metrics = cx.theme().metrics;
+        // The numbers take the room their digits need, and the rest of the table what is left.
+        let numbers = specs.iter().zip(&blank).find(|(spec, blank)| {
+            spec.numbers() && !**blank && !self.layout.hides(spec, metrics.stacks)
+        });
+        let digits = numbers.map_or(Pixels::ZERO, |(spec, _)| {
+            self.digits_width(cx) + NUMBER_GAP - spec.natural(metrics)
+        });
+        let mut columns = resolve(
+            specs,
+            self.width.get() - digits,
+            metrics,
             &self.layout,
             &self.heads,
             &blank,
         );
+        if let Some(numbers) = columns.iter_mut().find(|column| column.spec.numbers()) {
+            numbers.width += digits;
+        }
+        self.columns = columns;
+        let visible = self.visible();
+        self.source.laid_out(&visible);
+    }
+
+    /// How many digits the column of numbers leaves room for. A search does not count, so the
+    /// columns stand still while it is typed.
+    fn digits(&self) -> u32 {
+        (self.kept.len().max(1).ilog10() + 1).max(DIGITS_LEAST)
+    }
+
+    /// How wide the longest row number is, so the numbers of a short list do not float far from
+    /// their rows.
+    fn digits_width(&self, cx: &App) -> Pixels {
+        (cx.theme().text(Text::Small) * DIGIT * self.digits() as f32).ceil()
     }
 
     pub fn layout(&self) -> &Layout {
@@ -839,7 +906,10 @@ impl<S: TableSource> TableDelegate<S> {
             .filter(|(ix, _)| self.fills(*ix))
             .map(|(_, spec)| Toggle {
                 key: spec.key,
-                label: spec.label(),
+                label: match spec.width {
+                    Width::Thumb => t!("column-cover"),
+                    _ => spec.label(),
+                },
                 visible: !self.layout.hides(spec, cx.theme().metrics.stacks),
             })
             .collect()
@@ -907,8 +977,9 @@ impl<S: TableSource> TableDelegate<S> {
         self.query = query.trim().to_lowercase();
         self.search(cx);
         match self.query.is_empty() {
-            true => self.pending_reveal |= searching,
-            false => self.pending_reveal = false,
+            true if searching => self.pending_reveal = Some(Reveal::Nearest),
+            true => {}
+            false => self.pending_reveal = None,
         }
     }
 
@@ -952,7 +1023,11 @@ impl<S: TableSource> TableDelegate<S> {
         if let Some(limit) = self.limit {
             kept.truncate(limit);
         }
+        let digits = self.digits();
         self.kept = kept;
+        if self.digits() != digits {
+            self.relayout(cx);
+        }
         self.search(cx);
     }
 
@@ -1032,9 +1107,23 @@ impl<S: TableSource> TableDelegate<S> {
     }
 
     fn inner_width(&self, col_ix: usize) -> Pixels {
-        let trailing = col_ix + 1 == self.columns.len();
-        let gutter = if trailing { TRAIL } else { Pixels::ZERO };
-        (self.columns[col_ix].width - PADDING * 2. - gutter).max(MIN_CELL)
+        let column = &self.columns[col_ix];
+        let least = match column.spec.numbers() {
+            true => Pixels::ZERO,
+            false => MIN_CELL,
+        };
+        (column.width - PADDING * 2.).max(least)
+    }
+
+    /// Where the rules between the rows start: under the text of the first column that can move,
+    /// past the numbers.
+    fn rule_start(&self) -> Pixels {
+        let lead = self
+            .columns
+            .iter()
+            .take_while(|column| column.spec.anchored)
+            .count();
+        self.offset(lead) + PADDING
     }
 
     fn offset(&self, col_ix: usize) -> Pixels {
@@ -1080,6 +1169,15 @@ pub struct Toggle {
     pub visible: bool,
 }
 
+/// Where a row that is out of view comes to stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reveal {
+    /// At the edge it is nearest to, so the region moves as little as that takes.
+    Nearest,
+    /// In the middle, or as near to it as the ends of the table let it.
+    Middle,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Viewport {
     pub top: Pixels,
@@ -1093,6 +1191,9 @@ pub struct Viewport {
     /// hero, still takes while the table has yet to reach the top edge. The rows are seen
     /// through that much less of the viewport, so a keyboard step counts it out.
     pub lead: Pixels,
+    /// Whether the page has yet to lay the table out, so nothing tells how much stands above it. A
+    /// row waits for that before it is scrolled to.
+    pub unplaced: bool,
 }
 
 impl Viewport {
@@ -1107,6 +1208,7 @@ impl Viewport {
             covered: Pixels::ZERO,
             // A top above the table's own is how far the page above it still reaches down.
             lead: (-top).max(Pixels::ZERO),
+            unplaced: false,
         }
     }
 
@@ -1118,15 +1220,17 @@ impl Viewport {
         }
     }
 
+    /// How many rows to draw from the first one on, enough to fill what shows of the viewport and
+    /// what sticky chrome covers of it.
     fn rows(&self, row: Pixels) -> usize {
-        (self.height / row).ceil().max(0.) as usize + OVERSCAN + OVERSCAN_ABOVE
+        ((self.height + self.covered_top) / row).ceil().max(0.) as usize + OVERSCAN + OVERSCAN_ABOVE
     }
 
-    /// The first row to draw: the one under the top edge of the viewport — the head's
-    /// band counts as in view, since the head is see-through on a glass window — and
-    /// `OVERSCAN_ABOVE` more before it.
+    /// The first row to draw: the one under the top edge of the viewport and `OVERSCAN_ABOVE`
+    /// more before it. The bands of the head and of what is pinned above it count as in view,
+    /// since the rows blur behind them.
     fn first(&self, head: Pixels, row: Pixels) -> usize {
-        let under_edge = ((self.top - head) / row).floor().max(0.) as usize;
+        let under_edge = ((self.top - self.covered_top - head) / row).floor().max(0.) as usize;
         under_edge.saturating_sub(OVERSCAN_ABOVE)
     }
 }
@@ -1146,6 +1250,40 @@ struct ColumnMove {
 struct Sizing {
     column: usize,
     widths: Vec<Pixels>,
+}
+
+/// What the page around a table pins over its rows, and how its head stands under that. The page
+/// works it out each frame, see [`Table::overhead`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Overhead {
+    /// What keeps the content passing under the page's header and the table's head out of
+    /// their text.
+    pub shade: Shade,
+    /// Whether the table lays the shade over its rows and all the page drew before them. Once
+    /// the end of the table nears the head the page lays it over what comes after.
+    pub lays: bool,
+    /// How visible the head is, which fades out as the last row passes under it.
+    pub head: f32,
+    /// How round the top corners of the page are.
+    pub corners: Corners<Pixels>,
+    /// The fraction of a pixel a scroll under way still has to draw. The rows move by it and
+    /// what is pinned over them does not, so the table draws it for its rows itself.
+    pub drift: Point<Pixels>,
+    /// Whether the head stands pinned over the rows. Otherwise it moves with them.
+    pub docked: bool,
+}
+
+impl Default for Overhead {
+    fn default() -> Self {
+        Self {
+            shade: Shade::default(),
+            lays: false,
+            head: 1.,
+            corners: Corners::default(),
+            drift: Point::default(),
+            docked: false,
+        }
+    }
 }
 
 /// The context menu a table has open: the rows it was opened on, where, and the keys of those
@@ -1189,9 +1327,7 @@ impl OpenMenu {
 pub struct TableState<S: TableSource> {
     delegate: TableDelegate<S>,
     viewport: Viewport,
-    corners: Corners<Pixels>,
-    /// The corners the head rounds while it sits against the top of the viewport.
-    stuck: Corners<Pixels>,
+    overhead: Overhead,
     focus: FocusHandle,
     scroll: Option<ScrollHandle>,
     /// The scrolling region the table sits in, which a page key glides instead of cutting to.
@@ -1220,13 +1356,14 @@ pub struct TableState<S: TableSource> {
     /// Counts the table's notifies. Whatever its cells show and its rows cannot see notifies
     /// the table, so a row drawn under another generation is built again.
     generation: u64,
-    /// The rows past the edge whose covers were all ready when last prefetched, so a render
-    /// leaves out every row it already found ready under the same cache.
-    prefetched: Rc<RefCell<Prefetched>>,
+    /// The thumbnails of the rows past the edge, laid out so their covers load.
+    unseen: Entity<Unseen>,
     /// Draws the table again for the hover light on its rows. See [`Pulse`].
     pulse: Entity<Pulse>,
     /// The head, which replays while only the scroll moved. See [`TableHead`].
     head: Entity<TableHead<S>>,
+    /// The rows, which replay moved while the scroll shows the same ones. See [`TableRows`].
+    body: Entity<TableRows<S>>,
 }
 
 /// An empty view a table draws among its rows. Notifying it draws the table again, as the hover
@@ -1241,25 +1378,27 @@ impl Render for Pulse {
 
 /// The head of a table drawn as a cached view of its own. While the head sticks to the top of
 /// the viewport a scroll leaves it where it stands, so it replays instead of building every
-/// column again. The table draws it without its cache whenever its look changed.
+/// column again.
 struct TableHead<S: TableSource> {
     table: WeakEntity<TableState<S>>,
     look: HeadLook,
 }
 
-/// Everything the head shows that can change while its table's generation stays, compared by
-/// the table each frame.
+/// What the head shows that the page decides while it draws. See [`RowsLook`].
 #[derive(Clone, Default, PartialEq)]
 struct HeadLook {
-    generation: u64,
     head: Pixels,
-    top: Corners<Pixels>,
     /// Each column's width and the width of its contents.
     widths: Vec<(Pixels, Pixels)>,
     /// The measured width of each column's title.
     titles: Vec<Pixels>,
-    moving: Option<(usize, usize)>,
-    frosted: bool,
+}
+
+/// Keeps `look` and answers whether it differs from the one kept before.
+fn renew<L: PartialEq>(kept: &mut L, look: L) -> bool {
+    let changed = *kept != look;
+    *kept = look;
+    changed
 }
 
 impl<S: TableSource> Render for TableHead<S> {
@@ -1267,38 +1406,17 @@ impl<S: TableSource> Render for TableHead<S> {
         let Some(table) = self.table.upgrade() else {
             return Empty.into_any_element();
         };
-        let (head, top) = (self.look.head, self.look.top);
+        let head = self.look.head;
         table
-            .update(cx, |table, cx| table.header(head, top, window, cx))
+            .update(cx, |table, cx| table.header(head, window, cx))
             .into_any_element()
     }
 }
 
-/// What the thumbnails prefetched past the drawn rows depend on. A row whose covers were all
-/// ready under one of these finds them ready again under the same one.
-#[derive(Clone, PartialEq)]
-struct Upcoming {
-    count: usize,
-    row_height: Pixels,
-    widths: Vec<Pixels>,
-    revision: u64,
-    generation: u64,
-    epoch: u64,
-}
-
-/// The displayed rows a table found its covers ready for, and the cache they held under.
-#[derive(Default)]
-struct Prefetched {
-    under: Option<Upcoming>,
-    ready: HashSet<usize>,
-}
-
 /// One row of a table drawn as a cached view of its own, so a scroll moves the rows it drew
 /// before instead of building them again. It builds its row from its table, which has it render
-/// whenever what the row shows changed. The row paints its own ground, its
-/// fill and rule, while its hover light is dark, so the ground moves with it. While the light is
-/// on or fading the table paints the ground just before the view instead, so a fading hover
-/// redraws the table alone.
+/// whenever what the row shows changed. The table paints what the row stands on, see [`Grounds`],
+/// so a fading light builds no row.
 pub struct TableRow<S: TableSource> {
     table: WeakEntity<TableState<S>>,
     look: RowLook,
@@ -1310,27 +1428,100 @@ pub struct TableRow<S: TableSource> {
 /// frame to tell a row that only moved from one that has to be built again.
 #[derive(Clone, PartialEq)]
 struct RowLook {
-    slot: usize,
     display: usize,
     row: usize,
-    head: Pixels,
     row_height: Pixels,
     count: usize,
     selected: bool,
     caret: bool,
     playing: bool,
-    tail: bool,
-    /// The table's bottom corners, which round the last row.
-    corners: (Pixels, Pixels),
-    ruled: bool,
     marker: Option<Edge>,
     moves: RowMoves,
-    /// Whether the row paints its own ground, which it does while its hover light is dark.
-    grounded: bool,
     revision: u64,
     generation: u64,
     /// The inner width of each column, shared by every row of a frame.
     widths: Rc<[Pixels]>,
+}
+
+/// The rows of a table drawn as one cached view, which a scroll that brings no row in or out
+/// replays moved as a whole. What they stand on is painted apart from them, see [`Grounds`].
+struct TableRows<S: TableSource> {
+    table: WeakEntity<TableState<S>>,
+    look: RowsLook,
+}
+
+/// What the rows show that the page or the source decides while it draws. Anything else the table
+/// shows has to change through a method that notifies it, which builds every row again.
+#[derive(Clone, Default, PartialEq)]
+struct RowsLook {
+    /// The slots drawn.
+    slots: Range<usize>,
+    head: Pixels,
+    row_height: Pixels,
+    /// The inner width of each column.
+    widths: Rc<[Pixels]>,
+    /// The slots whose row plays, among those drawn and the ones right beside them.
+    plays: Vec<usize>,
+}
+
+impl RowsLook {
+    fn plays(&self, slot: usize) -> bool {
+        self.plays.contains(&slot)
+    }
+}
+
+impl<S: TableSource> Render for TableRows<S> {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = self.look.clone();
+        let rows = self
+            .table
+            .update(cx, |table, cx| table.rows(&look, cx))
+            .unwrap_or_default();
+        div().size_full().children(rows)
+    }
+}
+
+/// What the rows of a table stand on: their fills, the lights the pointer leaves on them and the
+/// rules between them. The table paints it under the rows every frame, so a light fades without
+/// building a row again.
+struct Grounds {
+    /// Where each rule at rest starts, measured from the top of the table to its foot.
+    rules: Vec<Pixels>,
+    /// Where the rules start, measured from the table's left.
+    start: Pixels,
+    /// The rows with a fill or a light on them or on the row below.
+    lit: Vec<AnyElement>,
+    /// Whether a light is still fading.
+    fading: bool,
+}
+
+/// The fill of a row in its rounded shape. The shape covers the rules either side of the row and
+/// reaches out to the edges of the page.
+struct RowFill {
+    color: Hsla,
+    /// Whether the rows above and below are selected with this one, so their fills run together
+    /// into one shape.
+    joined: (bool, bool),
+    /// Whether the row above has a fill of its own, which this one then stops at.
+    capped: bool,
+}
+
+impl RowFill {
+    fn draw(&self, theme: &Theme) -> Div {
+        let (above, below) = self.joined;
+        div()
+            .absolute()
+            .top(match above || self.capped {
+                true => Pixels::ZERO,
+                false => -ROW_RULE,
+            })
+            .left(-OVERHANG)
+            .right(-OVERHANG)
+            .bottom_0()
+            .bg(self.color)
+            .when(!above, |this| this.smooth_t(theme.radius))
+            .when(!below, |this| this.smooth_b(theme.radius))
+    }
 }
 
 impl<S: TableSource> Render for TableRow<S> {
@@ -1359,8 +1550,7 @@ impl<S: TableSource> TableState<S> {
         Self {
             delegate,
             viewport: Viewport::default(),
-            corners: Corners::default(),
-            stuck: Corners::default(),
+            overhead: Overhead::default(),
             focus: cx.focus_handle(),
             scroll: None,
             bar: None,
@@ -1375,11 +1565,15 @@ impl<S: TableSource> TableState<S> {
             drawn_rows: HashMap::new(),
             turn: 0,
             generation: 0,
-            prefetched: Rc::default(),
+            unseen: cx.new(|_| Unseen::new()),
             pulse: cx.new(|_| Pulse),
             head: cx.new(|_| TableHead {
-                table,
+                table: table.clone(),
                 look: HeadLook::default(),
+            }),
+            body: cx.new(|_| TableRows {
+                table,
+                look: RowsLook::default(),
             }),
         }
     }
@@ -1623,7 +1817,7 @@ impl<S: TableSource> TableState<S> {
             return;
         };
         cx.emit(TableEvent::Moved { from, to });
-        self.reveal(to, false, window, cx);
+        self.reveal(to, Reveal::Nearest, false, window, cx);
     }
 
     fn fire_activate(&mut self, cx: &mut Context<Self>) {
@@ -1732,7 +1926,7 @@ impl<S: TableSource> TableState<S> {
     fn page_rows(&self, ahead: Pixels, window: &Window, cx: &App) -> usize {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let seen = self.seen(snapped(metrics.header, window), ahead);
+        let seen = self.seen(self.delegate.head_height(window, cx), ahead);
         let band = seen.end - seen.start;
 
         ((band / row).floor() as usize).saturating_sub(1).max(1)
@@ -1758,7 +1952,7 @@ impl<S: TableSource> TableState<S> {
     fn in_view(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<RangeInclusive<usize>> {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = self.delegate.head_height(window, cx);
         let seen = self.seen(head, ahead);
         if seen.end <= seen.start {
             return None;
@@ -1806,29 +2000,44 @@ impl<S: TableSource> TableState<S> {
     fn walk(&mut self, display: usize, glided: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.delegate
             .pick(self.delegate.row(display), window.modifiers().shift, false);
-        self.reveal(display, glided, window, cx);
+        self.reveal(display, Reveal::Nearest, glided, window, cx);
         cx.notify();
     }
 
-    /// Brings displayed row `display` into view, moving the region as little as that takes.
-    fn reveal(&self, display: usize, glided: bool, window: &mut Window, cx: &mut App) {
+    /// Brings displayed row `display` into view to stand at `place`. A row in view stays where it is.
+    fn reveal(
+        &self,
+        display: usize,
+        place: Reveal,
+        glided: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(scroll) = &self.scroll else {
             return;
         };
 
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = self.delegate.head_height(window, cx);
         let top = head + row * self.delegate.slot_of(display) as f32;
         let ahead = self.ahead(glided, cx);
         let seen = self.seen(head, ahead);
 
-        let delta = if top < seen.start {
+        let nearest = if top < seen.start {
             top - seen.start
         } else if top + row > seen.end {
             top + row - seen.end
         } else {
             return;
+        };
+        let delta = match place {
+            Reveal::Nearest => nearest,
+            Reveal::Middle => {
+                let end = self.height(head, row, self.delegate.slots()) - seen.end;
+                let middle = top + row / 2. - (seen.start + seen.end) / 2.;
+                middle.min(end.max(nearest)).max(head - seen.start)
+            }
         };
 
         let offset = scroll.offset();
@@ -1840,16 +2049,25 @@ impl<S: TableSource> TableState<S> {
         }
     }
 
-    /// Scrolls the selected row back into view once after a search was cleared. The owner
+    /// Scrolls the picked row into view once after a search was cleared or the row was pointed out. The owner
     /// measured the viewport and the scrollbar synced its glide before this render, so both
     /// follow the jump by hand or the rows draw from the old spot and the next wheel tick
     /// snaps back to it.
-    fn reveal_after_clear(&mut self, window: &mut Window, cx: &mut App) {
+    fn reveal_picked(&mut self, window: &mut Window, cx: &mut App) {
         let Some(scroll) = self.scroll.clone() else {
             return;
         };
-        if !std::mem::take(&mut self.delegate.pending_reveal) {
+        let Some(place) = self.delegate.pending_reveal else {
             return;
+        };
+        if self.viewport.unplaced {
+            return window.request_animation_frame();
+        }
+        // The page above the table may have been measured as it stood for other rows, so the next
+        // frame looks once more whether the row is in view.
+        self.delegate.pending_reveal = (place == Reveal::Middle).then_some(Reveal::Nearest);
+        if self.delegate.pending_reveal.is_some() {
+            window.request_animation_frame();
         }
         let Some(display) = self
             .delegate
@@ -1859,7 +2077,7 @@ impl<S: TableSource> TableState<S> {
             return;
         };
         let before = scroll.offset().y;
-        self.reveal(display, false, window, cx);
+        self.reveal(display, place, false, window, cx);
         let reach = self.viewport.top - self.viewport.lead + before - scroll.offset().y;
         self.viewport.top = reach.max(Pixels::ZERO);
         self.viewport.lead = (-reach).max(Pixels::ZERO);
@@ -1904,6 +2122,7 @@ impl<S: TableSource> TableState<S> {
         let last = (first + self.viewport.rows(row_height)).min(count);
         let bar = theme.metrics.table_row * SKELETON_BAR;
         let text = theme.text(Text::Body) * SKELETON_TEXT;
+        let rule = self.delegate.rule_start();
 
         (first..last)
             .map(|display| {
@@ -1916,8 +2135,7 @@ impl<S: TableSource> TableState<S> {
                     .h(row_height)
                     .flex()
                     .items_center()
-                    .border_b_1()
-                    .border_color(theme.table_row_border)
+                    .child(rule_at(rule, theme))
                     .children(
                         self.delegate
                             .columns
@@ -2094,13 +2312,9 @@ impl<S: TableSource> TableState<S> {
         cx.notify();
     }
 
-    fn header(
-        &self,
-        head: Pixels,
-        top: Corners<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    /// The column names. They stand on the page itself, and what passes under them is kept out
+    /// of them by the shade under the head.
+    fn header(&self, head: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
         let table = cx.entity().downgrade();
         let last = self.delegate.columns.len().saturating_sub(1);
@@ -2115,7 +2329,6 @@ impl<S: TableSource> TableState<S> {
                     true => SORT_ROOM,
                     false => Pixels::ZERO,
                 };
-                let inner = self.delegate.inner_width(ix);
                 let head = self
                     .delegate
                     .source
@@ -2124,6 +2337,12 @@ impl<S: TableSource> TableState<S> {
                     .position(|spec| std::ptr::eq(spec, column.spec))
                     .and_then(|at| self.delegate.heads.get(at).copied())
                     .unwrap_or_default();
+                // The name of the numbers and its arrow reach past their narrow column.
+                let numbers = column.spec.numbers();
+                let inner = match numbers {
+                    true => head.ceil() + room,
+                    false => self.delegate.inner_width(ix),
+                };
                 (
                     ix,
                     column.width,
@@ -2136,6 +2355,7 @@ impl<S: TableSource> TableState<S> {
                     sortable,
                     self.delegate.direction(column.spec.field),
                     !column.spec.anchored,
+                    !numbers,
                 )
             })
             .collect();
@@ -2162,15 +2382,6 @@ impl<S: TableSource> TableState<S> {
             .flex_none()
             .w_full()
             .h(head)
-            .when_else(
-                blurring(cx),
-                |this| this.pinned_glass(cx),
-                |this| this.bg(theme.table_head),
-            )
-            .rounded_tl(top.top_left)
-            .rounded_tr(top.top_right)
-            .border_b_1()
-            .border_color(theme.table_row_border)
             .text_color(theme.table_head_foreground)
             .on_mouse_down(
                 MouseButton::Right,
@@ -2206,6 +2417,7 @@ impl<S: TableSource> TableState<S> {
                     sortable,
                     direction,
                     movable,
+                    clips,
                 )| {
                     let dragged = self.moving.is_some_and(|(from, _)| from == ix);
                     div()
@@ -2226,8 +2438,10 @@ impl<S: TableSource> TableState<S> {
                         .w(width)
                         .h_full()
                         .px(PADDING)
-                        .overflow_hidden()
-                        .when(dragged, |this| this.bg(theme.table_active))
+                        .when(clips, |this| this.overflow_hidden())
+                        .when(dragged, |this| {
+                            this.bg(theme.table_active).smooth(theme.radius)
+                        })
                         .when(sortable, |this| {
                             this.cursor_pointer()
                                 .on_mouse_down(
@@ -2350,19 +2564,11 @@ impl<S: TableSource> TableState<S> {
             })
     }
 
-    /// The head through its [`TableHead`], drawn without its cache on the frame its look
-    /// changed.
-    fn head_view(
-        &self,
-        head: Pixels,
-        top: Corners<Pixels>,
-        frosted: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The head through its [`TableHead`]. It scrolls with the page until it pins to the top, and
+    /// replays moved there.
+    fn head_view(&self, head: Pixels, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = HeadLook {
-            generation: self.generation,
             head,
-            top,
             widths: (0..self.delegate.columns.len())
                 .map(|ix| {
                     (
@@ -2372,40 +2578,156 @@ impl<S: TableSource> TableState<S> {
                 })
                 .collect(),
             titles: self.delegate.heads.clone(),
-            moving: self.moving,
-            frosted,
         };
-        let changed = self.head.update(cx, |view, _| {
-            let changed = view.look != look;
-            view.look = look;
-            changed
-        });
-        match changed {
-            true => self.head.clone().into_any_element(),
-            // The head scrolls with the page until it pins to the top, and replays moved there.
-            false => self
-                .head
-                .clone()
-                .cached(StyleRefinement::default().w_full().h(head))
-                .movable()
-                .into_any_element(),
+        let changed = self.head.update(cx, |view, _| renew(&mut view.look, look));
+        self.head
+            .clone()
+            .fed(StyleRefinement::default().w_full().h(head), changed, window)
+            .movable()
+            .into_any_element()
+    }
+
+    /// The slots drawn, which hold the rows and headings on screen.
+    fn shown(&self, head: Pixels, row_height: Pixels) -> Range<usize> {
+        let first = self.viewport.first(head, row_height);
+        let last = (first + self.viewport.rows(row_height)).min(self.delegate.slots());
+        first..last.max(first)
+    }
+
+    /// What the rows on screen look like now.
+    fn rows_look(&self, head: Pixels, row_height: Pixels, playing: Playing, cx: &App) -> RowsLook {
+        let slots = self.shown(head, row_height);
+        RowsLook {
+            plays: (slots.start.saturating_sub(1)..slots.end + 1)
+                .filter(|&slot| {
+                    self.row_at(slot)
+                        .is_some_and(|row| playing.has(row, &self.delegate.source, cx))
+                })
+                .collect(),
+            slots,
+            head,
+            row_height,
+            widths: (0..self.delegate.columns.len())
+                .map(|ix| self.delegate.inner_width(ix))
+                .collect(),
         }
     }
 
-    /// The rows and headings on screen, each row through a [`TableRow`] that replays moved
-    /// while its look holds and renders when it changed.
-    fn rows(
-        &mut self,
-        head: Pixels,
-        row_height: Pixels,
-        playing: Playing,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    /// The source row in `slot`, or `None` for a heading and past the last row.
+    fn row_at(&self, slot: usize) -> Option<usize> {
+        if slot >= self.delegate.slots() {
+            return None;
+        }
+        match self.delegate.at_slot(slot) {
+            Slot::Row(display) => Some(self.delegate.row(display)),
+            Slot::Heading(_) => None,
+        }
+    }
+
+    /// The rows `look` describes, through their [`TableRows`].
+    fn body(&self, look: RowsLook, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let changed = self.body.update(cx, |view, _| renew(&mut view.look, look));
+        self.body
+            .clone()
+            .fed(
+                StyleRefinement::default().absolute().inset_0(),
+                changed,
+                window,
+            )
+            .movable()
+            .into_any_element()
+    }
+
+    /// What the rows of `look` stand on this frame.
+    fn grounds(&self, look: &RowsLook, cx: &mut App) -> Grounds {
+        let theme = *cx.theme();
+        let start = self.delegate.rule_start();
+        let mut grounds = Grounds {
+            rules: Vec::new(),
+            start,
+            lit: Vec::new(),
+            fading: false,
+        };
+        // A row the table did not draw last frame starts with its light off.
+        let light = |row: usize, cx: &App| {
+            self.drawn_rows
+                .get(&row)
+                .filter(|(_, drawn)| *drawn + 1 == self.turn)
+                .map(|(view, _)| view.read(cx).glow.clone())
+                .filter(|glow| !glow.read(cx).dark())
+        };
+        let picked =
+            |row: Option<usize>| row.is_some_and(|row| self.delegate.marked.contains(&row));
+        for slot in look.slots.clone() {
+            let Some(row) = self.row_at(slot) else {
+                continue;
+            };
+            // A heading between two rows keeps their fills apart, and a row's fill hides the
+            // rules it meets.
+            let above = slot.checked_sub(1).and_then(|slot| self.row_at(slot));
+            let below = self.row_at(slot + 1);
+            let selected = picked(Some(row));
+            let filled = selected || look.plays(slot);
+            let ruled = below.is_some() && !filled && !picked(below) && !look.plays(slot + 1);
+            let own = light(row, cx).filter(|_| !selected);
+            let next = below.filter(|_| ruled).and_then(|row| light(row, cx));
+
+            let mut level = |glow: &Entity<Glow>, cx: &mut App| {
+                let (level, fades) = glow.update(cx, |glow, cx| glow.fading_level(false, cx));
+                grounds.fading |= fades;
+                level
+            };
+            let own = own.map(|glow| level(&glow, cx));
+            let next = next.map(|glow| level(&glow, cx));
+            let foot = look.head + look.row_height * (slot + 1) as f32;
+            if !filled && own.is_none() && next.is_none() {
+                if ruled {
+                    grounds.rules.push(foot);
+                }
+                continue;
+            }
+
+            let rest = match (selected, filled) {
+                (true, _) => Some(theme.table_active),
+                (false, true) => Some(theme.muted),
+                (false, false) => None,
+            };
+            let color = glow_fill(rest, theme.table_hover, own.unwrap_or(0.)).or(rest);
+            let fill = color.map(|color| RowFill {
+                color,
+                joined: (selected && picked(above), selected && picked(below)),
+                capped: picked(above) || (slot > 0 && look.plays(slot - 1)),
+            });
+            // A light over the row or the one below covers the rule between them, which comes
+            // back as the light goes.
+            let covered = own.unwrap_or(0.).max(next.unwrap_or(0.));
+            let rule = ruled
+                .then(|| rule_at(start, &theme).bg(theme.table_row_border.opacity(1. - covered)));
+            // gpui tells elements without an id apart by their order, and a ground that comes or
+            // goes would pass its layout on to whatever the table draws after it.
+            grounds.lit.push(
+                div()
+                    .id(("ground", row))
+                    .absolute()
+                    .top(foot - look.row_height)
+                    .left_0()
+                    .w_full()
+                    .h(look.row_height)
+                    .children(fill.map(|fill| fill.draw(&theme)))
+                    .children(rule)
+                    .into_any_element(),
+            );
+        }
+        grounds
+    }
+
+    /// The rows and headings `look` shows, each row through a [`TableRow`] that replays moved
+    /// while its own look holds and renders when it changed.
+    fn rows(&mut self, look: &RowsLook, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let RowsLook {
+            head, row_height, ..
+        } = *look;
         let count = self.delegate.order.len();
-        let first = self.viewport.first(head, row_height);
-        let last = (first + self.viewport.rows(row_height)).min(self.delegate.slots());
-        let bottom = self.corners.bottom_left.max(self.corners.bottom_right);
         // Focus stays on the table while the arrow keys walk its rows, so the row they reached
         // claims the focus a screen reader reports.
         let caret = self.delegate.selected;
@@ -2415,53 +2737,36 @@ impl<S: TableSource> TableState<S> {
             .filter(|_| moves == RowMoves::On && cx.has_active_drag());
         let revision = self.delegate.revision();
         let generation = self.generation;
-        let widths: Rc<[Pixels]> = (0..self.delegate.columns.len())
-            .map(|ix| self.delegate.inner_width(ix))
-            .collect();
         let turn = self.turn;
         let table = cx.entity().downgrade();
-        let plain = crate::prefetching();
-        let mut fading = false;
 
-        let mut rows: Vec<AnyElement> = (first..last)
-            .flat_map(|slot| {
+        let rows: Vec<AnyElement> = look
+            .slots
+            .clone()
+            .map(|slot| {
                 let display = match self.delegate.at_slot(slot) {
                     Slot::Row(display) => display,
-                    Slot::Heading(ix) => {
-                        return vec![self.heading(ix, slot, head, row_height, cx)];
-                    }
+                    Slot::Heading(ix) => return self.heading(ix, slot, head, row_height, cx),
                 };
                 let row = self.delegate.row(display);
                 let tail = display + 1 == count;
-                let selected = self.delegate.marked.contains(&row);
-                // A row back on screen or new to the table starts with its light off.
-                let grounded = selected
-                    || self.drawn_rows.get(&row).is_none_or(|(view, drawn)| {
-                        *drawn == turn || *drawn + 1 != turn || view.read(cx).glow.read(cx).dark()
-                    });
-                let look = RowLook {
-                    slot,
+                let row_look = RowLook {
                     display,
                     row,
-                    head,
                     row_height,
                     count,
-                    selected,
+                    selected: self.delegate.marked.contains(&row),
                     caret: caret == Some(row),
-                    playing: playing.has(row, &self.delegate.source, cx),
-                    tail,
-                    corners: (self.corners.bottom_left, self.corners.bottom_right),
-                    ruled: !tail || bottom == Pixels::ZERO,
+                    playing: look.plays(slot),
                     marker: match gap {
                         Some(gap) if gap == display => Some(Edge::Above),
                         Some(gap) if gap == display + 1 && tail => Some(Edge::Below),
                         _ => None,
                     },
                     moves,
-                    grounded,
                     revision,
                     generation,
-                    widths: widths.clone(),
+                    widths: look.widths.clone(),
                 };
                 let place = StyleRefinement::default()
                     .absolute()
@@ -2475,10 +2780,10 @@ impl<S: TableSource> TableState<S> {
                         // new one does, with its light off.
                         let back = *drawn + 1 != turn;
                         *drawn = turn;
-                        let changed = view.read(cx).look != look;
+                        let changed = view.read(cx).look != row_look;
                         if changed || back {
                             view.update(cx, |view, cx| {
-                                view.look = look;
+                                view.look = row_look;
                                 if back {
                                     view.glow = cx.new(|_| Glow::default());
                                 }
@@ -2489,52 +2794,18 @@ impl<S: TableSource> TableState<S> {
                     _ => {
                         let view = cx.new(|cx| TableRow {
                             table: table.clone(),
-                            look,
+                            look: row_look,
                             glow: cx.new(|_| Glow::default()),
                         });
                         self.drawn_rows.insert(row, (view.clone(), turn));
                         (view, false)
                     }
                 };
-                let ground = match grounded {
-                    true => None,
-                    false => {
-                        let (ground, fades) = Self::ground(&view, place.clone(), cx);
-                        fading |= fades;
-                        Some(ground)
-                    }
-                };
-                // A row whose look changed renders through its cache, which keeps what it drew
-                // for the frames after.
-                let row = match plain {
-                    true => {
-                        let mut wrapper = div();
-                        *wrapper.style() = place;
-                        wrapper.child(view).into_any_element()
-                    }
-                    false => view
-                        .cached(place)
-                        .movable()
-                        .stale(changed)
-                        .into_any_element(),
-                };
-                ground.into_iter().chain([row]).collect()
+                view.compared(place, changed).movable().into_any_element()
             })
             .collect();
-        rows.extend(
-            self.upcoming(
-                self.delegate.display_at(first)..self.delegate.display_at(last),
-                row_height,
-                cx,
-            )
-            .map(IntoElement::into_any_element),
-        );
         self.sweep_rows(turn);
         self.turn += 1;
-        if fading {
-            let pulse = self.pulse.clone();
-            window.on_next_frame(move |_, cx| pulse.update(cx, |_, cx| cx.notify()));
-        }
         rows
     }
 
@@ -2556,69 +2827,9 @@ impl<S: TableSource> TableState<S> {
             .retain(|_, (_, drawn)| *drawn == turn || *drawn > newest_dropped);
     }
 
-    /// What the row `view` stands on at `place`: its fill, the light the pointer leaves on it,
-    /// its rule and the rounded corners of the last row, and whether the light is still fading.
-    /// While the light is on or fading it is painted just before the row and outside its cache,
-    /// so the light fades without building the row again.
-    fn ground(
-        view: &Entity<TableRow<S>>,
-        place: StyleRefinement,
-        cx: &mut App,
-    ) -> (AnyElement, bool) {
-        let theme = *cx.theme();
-        let (look, glow) = {
-            let row = view.read(cx);
-            (row.look.clone(), row.glow.clone())
-        };
-        let mut ground = div();
-        *ground.style() = place;
-        let mut ground = Self::lay_ground(ground, &look, &theme, false);
-        if look.selected {
-            return (ground.into_any_element(), false);
-        }
-        let (level, fading) = match glow.read(cx).dark() {
-            true => (0., false),
-            false => glow.update(cx, |glow, cx| glow.fading_level(false, cx)),
-        };
-        let ground = match glow_fill(solid_fill(ground.style()), theme.table_hover, level) {
-            Some(color) => ground.bg(color),
-            None => ground,
-        };
-        (ground.into_any_element(), fading)
-    }
-
-    /// Styles `ground` as the ground of the row `look` describes with its light dark: the
-    /// rounded corners of the last row, the rule and the fill. Inside its row, a ground with no
-    /// fill draws its rule as filled strips of its own, since gpui clips a quad that has only a
-    /// border to the border, and a clip that narrow keeps the row from replaying moved where the
-    /// table's clip cuts it.
-    fn lay_ground(ground: Div, look: &RowLook, theme: &Theme, inside: bool) -> Div {
-        let strip = inside && look.ruled && !look.playing && !look.selected;
-        ground
-            .when(look.tail, |this| {
-                this.rounded_bl(look.corners.0).rounded_br(look.corners.1)
-            })
-            .when(look.ruled && !strip, |this| {
-                this.border_b_1().border_color(theme.table_row_border)
-            })
-            .when(strip, |this| {
-                let rule = || {
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .h(ROW_RULE)
-                        .bg(theme.table_row_border)
-                };
-                this.child(rule().left_0().right(RULE_END))
-                    .child(rule().right_0().w(RULE_END))
-            })
-            .when(look.playing, |this| this.bg(theme.muted))
-            .when(look.selected, |this| this.bg(theme.table_active))
-    }
-
-    /// The row `look` describes, filling the row view that draws it. A grounded row paints its
-    /// own ground under its cells, otherwise [`Self::ground`] paints it, and the row hears the
-    /// pointer for the light there through `glow`.
+    /// The row `look` describes, filling the row view that draws it. The table paints what
+    /// the row stands on, see [`Grounds`], and the row hears the pointer for the light there
+    /// through `glow`.
     fn row(&self, look: &RowLook, glow: Entity<Glow>, cx: &mut Context<Self>) -> AnyElement {
         let RowLook {
             display,
@@ -2627,19 +2838,17 @@ impl<S: TableSource> TableState<S> {
             count,
             selected,
             caret,
-            ruled,
             marker,
             moves,
             ..
         } = look.clone();
         let sectioned = !self.delegate.headings.is_empty();
-        // A ruled row keeps its last pixel for the rule, so its cells centre their text on
-        // what is left above it.
-        let inner = match ruled {
-            true => row_height - ROW_RULE,
-            false => row_height,
-        };
-        let stacked = self.delegate.stacked();
+        // A row keeps its last pixel for the rule, so its cells centre their text on what is left
+        // above it.
+        let inner = row_height - ROW_RULE;
+        let theme = cx.theme();
+        let tall = self.delegate.tall(&theme.metrics);
+        let side = theme.text(Text::Label);
         let tip = self.delegate.source.tip(row, cx);
         let pin = self.delegate.source.pin(row, cx);
         let draggable = pin.is_some();
@@ -2655,7 +2864,6 @@ impl<S: TableSource> TableState<S> {
                     row,
                     carries: column.carries.map(|spec| spec.field),
                     tipped: tip.is_some(),
-                    stacked,
                     sectioned,
                     place: self.delegate.place(display),
                 };
@@ -2673,13 +2881,15 @@ impl<S: TableSource> TableState<S> {
             .aria_selected(selected)
             .aria_row_index(display)
             .aria_position_in_set(display + 1)
+            // The cells beside a title of two lines step down a size, so the title leads the row.
+            .when(tall, |this| this.text_size(side))
             .aria_size_of_set(count)
             .group(ROW_GROUP)
             .size_full()
             .flex()
             .items_center()
             // The ground under the row draws its rule, so the row keeps the rule's room.
-            .when(ruled, |this| this.pb(ROW_RULE))
+            .pb(ROW_RULE)
             .when(!selected, |this| {
                 let pulse = self.pulse.clone();
                 this.glow_for(glow, move |_, _, cx| {
@@ -2762,15 +2972,6 @@ impl<S: TableSource> TableState<S> {
                     }
                 }),
             )
-            .when(look.grounded, |this| {
-                let theme = *cx.theme();
-                this.child(Self::lay_ground(
-                    div().absolute().inset_0(),
-                    look,
-                    &theme,
-                    true,
-                ))
-            })
             .children(cells)
             .children(marker.map(|edge| drop_marker(edge, cx)))
             .into_any_element()
@@ -2821,7 +3022,7 @@ impl<S: TableSource> TableState<S> {
             .items_center()
             .pt(row_height * HEADING_LIFT)
             .text_size(theme.text(Text::Body))
-            .font_weight(FontWeight::SEMIBOLD)
+            .emphasis(Emphasis::Title)
             .text_color(theme.muted_foreground)
             .when_some(lead, |this, (width, align)| {
                 this.child(
@@ -2846,94 +3047,68 @@ impl<S: TableSource> TableState<S> {
                     .items_center()
                     .gap_2()
                     .children(inline_glyph)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(ClippedText::new("label", label)),
-                    ),
+                    .child(div().min_w_0().child(ClippedText::new("label", label))),
             )
             .into_any_element()
     }
 
-    /// The thumbnail cells of the rows within `PREFETCH_REACH` of the drawn ones, laid out
-    /// unseen so their covers are loading before they scroll in. None when the last of them
-    /// found every cover ready and neither the rows nor the cover cache changed since.
-    fn upcoming(&self, drawn: Range<usize>, row_height: Pixels, cx: &mut App) -> Option<Prefetch> {
-        let count = self.delegate.order.len();
+    /// The thumbnails of the rows within `PREFETCH_REACH` of the drawn ones, laid out unseen so
+    /// their covers are loading before they scroll in.
+    fn unseen(
+        &self,
+        shown: Range<usize>,
+        row_height: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let drawn = self.delegate.display_at(shown.start)..self.delegate.display_at(shown.end);
         let reach = (self.viewport.height * PREFETCH_REACH / row_height)
             .ceil()
             .max(0.) as usize;
-        let before = drawn.start.saturating_sub(reach)..drawn.start;
-        let after = drawn.end..(drawn.end + reach).min(count);
-        let key = Upcoming {
-            count,
-            row_height,
-            widths: (0..self.delegate.columns.len())
-                .map(|ix| self.delegate.inner_width(ix))
-                .collect(),
-            revision: self.delegate.revision(),
-            generation: self.generation,
-            epoch: artwork_epoch(),
-        };
-        let wanted: Vec<usize> = {
-            let mut prefetched = self.prefetched.borrow_mut();
-            if prefetched.under.as_ref() != Some(&key) {
-                prefetched.under = Some(key.clone());
-                prefetched.ready.clear();
-            }
-            before
-                .chain(after)
-                .filter(|display| !prefetched.ready.contains(display))
-                .collect()
-        };
-        if wanted.is_empty() {
-            return None;
-        }
+        let last = (drawn.end + reach).min(self.delegate.order.len());
+        let near = drawn.start.saturating_sub(reach)..last;
+        let table = cx.entity().downgrade();
+        Unseen::element(
+            &self.unseen,
+            Reach {
+                at_once: near.clone(),
+                near,
+                drawn,
+            },
+            !window.only_scrolled(),
+            Rc::new(move |display, _, cx| {
+                table
+                    .update(cx, |table, cx| table.thumbnails(display, row_height, cx))
+                    .unwrap_or_else(|_| Empty.into_any_element())
+            }),
+            cx,
+        )
+    }
 
-        let mut cells = Vec::new();
-        let mut owners = Vec::new();
-        for &display in &wanted {
-            let row = self.delegate.row(display);
-            for (ix, column) in self.delegate.columns.iter().enumerate() {
-                if !matches!(column.spec.width, Width::Thumb) {
-                    continue;
-                }
+    /// The thumbnail cells of the row at `display` alone.
+    fn thumbnails(&self, display: usize, row_height: Pixels, cx: &mut App) -> AnyElement {
+        let cells = self
+            .delegate
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| matches!(column.spec.width, Width::Thumb))
+            .map(|(ix, column)| {
                 let cell = Cell {
                     field: column.spec.field,
                     width: self.delegate.inner_width(ix),
                     height: row_height,
                     align: column.spec.align,
                     display,
-                    row,
+                    row: self.delegate.row(display),
                     carries: None,
                     tipped: false,
-                    stacked: false,
                     sectioned: false,
                     place: self.delegate.place(display),
                 };
-                cells.push(self.delegate.source.cell(cell, cx));
-                owners.push(display);
-            }
-        }
-        let prefetched = self.prefetched.clone();
-        Some(Prefetch::new(cells).on_settled(move |ready| {
-            let mut prefetched = prefetched.borrow_mut();
-            if prefetched.under.as_ref() != Some(&key) {
-                return;
-            }
-            let missed: HashSet<usize> = owners
-                .iter()
-                .zip(ready)
-                .filter(|(_, ready)| !**ready)
-                .map(|(display, _)| *display)
-                .collect();
-            prefetched.ready.extend(
-                wanted
-                    .into_iter()
-                    .filter(|display| !missed.contains(display)),
-            );
-        }))
+                self.delegate.source.cell(cell, cx)
+            });
+        div().children(cells).into_any_element()
     }
 }
 
@@ -2972,37 +3147,38 @@ fn resize_handle<S: TableSource>(
         )
 }
 
-fn unpinned(corners: Corners<Pixels>, pinned: Pixels) -> Corners<Pixels> {
-    Corners {
-        top_left: (corners.top_left - pinned).max(Pixels::ZERO),
-        top_right: (corners.top_right - pinned).max(Pixels::ZERO),
-        ..Corners::default()
-    }
+/// The rule along the foot of a row, from `start` to where the text of the last column ends.
+fn rule_at(start: Pixels, theme: &Theme) -> Div {
+    div()
+        .absolute()
+        .bottom_0()
+        .left(start)
+        .right(PADDING)
+        .h(ROW_RULE)
+        .bg(theme.table_row_border)
 }
 
-/// Takes the rounder of each top corner of `a` and `b`.
-fn rounder(a: Corners<Pixels>, b: Corners<Pixels>) -> Corners<Pixels> {
-    Corners {
-        top_left: a.top_left.max(b.top_left),
-        top_right: a.top_right.max(b.top_right),
-        ..Corners::default()
-    }
-}
-
-fn radii(style: &StyleRefinement, rem: Pixels) -> Corners<Pixels> {
-    let resolve = |length: Option<AbsoluteLength>| {
-        length
-            .map(|length| length.to_pixels(rem))
-            .unwrap_or_default()
-            .max(Pixels::ZERO)
-    };
-
-    Corners {
-        top_left: resolve(style.corner_radii.top_left),
-        top_right: resolve(style.corner_radii.top_right),
-        bottom_right: resolve(style.corner_radii.bottom_right),
-        bottom_left: resolve(style.corner_radii.bottom_left),
-    }
+/// The rules ending at each of `feet` down the table, painted as one element. They land where a
+/// [`rule_at`] the foot of each row would.
+fn rules(feet: Vec<Pixels>, start: Pixels, cx: &App) -> AnyElement {
+    let color = cx.theme().table_row_border;
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let (left, right) = (bounds.left() + start, bounds.right() - PADDING);
+            for foot in feet {
+                let foot = bounds.top() + foot;
+                let rule = Bounds::from_corners(point(left, foot - ROW_RULE), point(right, foot));
+                window.paint_quad(fill(rule, color));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .left_0()
+    .right_0()
+    .into_any_element()
 }
 
 /// A loading stand-in for a title with a folded line under it: two bars in lines as tall as the
@@ -3065,34 +3241,14 @@ fn headings<S: TableSource>(source: &S, order: &[usize], cx: &App) -> Vec<Headin
 impl<S: TableSource> Render for TableState<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.delegate.measure(window, cx);
-        self.reveal_after_clear(window, cx);
+        self.reveal_picked(window, cx);
 
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = self.delegate.head_height(window, cx);
         let placeholders = self.placeholders(row, cx);
         let height = self.height(head, row, self.delegate.slots().max(placeholders));
         let pinned = snapped(self.viewport.top.clamp(Pixels::ZERO, height - head), window);
-        // The head takes the page's corners only once it sticks to the top of the viewport,
-        // since anywhere lower it sits square in the middle of the page.
-        let top = match self.viewport.top > Pixels::ZERO {
-            true => rounder(unpinned(self.corners, pinned), self.stuck),
-            false => unpinned(self.corners, pinned),
-        };
-        // With Blur UI on the rows pass behind the head and it frosts them, in the material of a
-        // context menu on an opaque window and the player bar's thin glass on a see-through one.
-        // Without it nothing passes behind the head, so it needs nothing behind it
-        // either: on a see-through window it is the page plus its own tint, the same glass as
-        // the rest. An opaque window keeps the page painted under it, which is what the
-        // head's own alpha has always been mixed against.
-        let frosted = blurring(cx);
-        let backdrop = (!frosted && !cx.theme().transparent).then(|| cx.theme().background);
-        // A content mask is a plain rectangle, so rows frosted behind a rounded head would show
-        // past its curve. They pass behind it only below the band its corners round across.
-        let masked = match frosted {
-            true => pinned + top.top_left.max(top.top_right).min(head),
-            false => pinned + head,
-        };
         let column_menu = self.column_menu.map(|at| self.column_menu(at, cx));
         let playing = self.delegate.source.playing_rows(cx);
         let playing_slot = match playing {
@@ -3117,6 +3273,46 @@ impl<S: TableSource> Render for TableState<S> {
                 })
         });
 
+        let overhead = self.overhead;
+        let body = match placeholders {
+            0 => {
+                let look = self.rows_look(head, row, playing, cx);
+                let grounds = self.grounds(&look, cx);
+                if grounds.fading {
+                    let pulse = self.pulse.clone();
+                    window.on_next_frame(move |_, cx| pulse.update(cx, |_, cx| cx.notify()));
+                }
+                let rules = rules(grounds.rules, grounds.start, cx);
+                let mut body = vec![rules];
+                body.extend(grounds.lit);
+                body.push(self.body(look, window, cx));
+                body
+            }
+            count => self.skeletons(head, row, count, cx),
+        };
+        // What is drawn past the bounds of a gliding box is cut off, so it is as wide as the grounds
+        // of the rows, with the rows themselves back in the table's own width.
+        let rows = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(-OVERHANG)
+            .right(-OVERHANG)
+            .layer_translate(overhead.drift)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(OVERHANG)
+                    .right(OVERHANG)
+                    .children(body),
+            );
+        let shade = overhead
+            .lays
+            .then(|| overhead.shade.veil(overhead.corners, cx))
+            .flatten();
+
         div()
             .when_some(self.bar.clone(), |this, bar| {
                 let scroll = bar.read(cx).scroll().clone();
@@ -3125,8 +3321,7 @@ impl<S: TableSource> Render for TableState<S> {
                 this.on_children_prepainted(move |bounds, _, cx| {
                     let marker = playing_slot.and_then(|slot| {
                         bounds.first().map(|bounds| {
-                            let top =
-                                bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
+                            let top = bounds.top() - scroll.bounds().top() - scroll.offset().y;
                             crate::RowMarker {
                                 center: top + head + row * (slot as f32 + 0.5),
                                 covered_top,
@@ -3189,51 +3384,36 @@ impl<S: TableSource> Render for TableState<S> {
             .relative()
             .w_full()
             .h(height)
-            // Rows sit below the head rather than behind it: the band the head occupies
-            // is masked out of them, so a see-through head hides what it covers as
-            // completely as an opaque one ever did — no ghost of artwork, no glyph the
-            // text system culled while the quad beside it survived — and a row under
-            // there cannot be clicked either, because a content mask clips hitboxes
-            // too. The inner block is offset back up by the same amount, so every row
-            // keeps the position the virtualiser gave it.
-            .child(
-                div()
-                    .absolute()
-                    .top(masked)
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .absolute()
-                            .top(-masked)
-                            .left_0()
-                            .right_0()
-                            .h(height)
-                            .children(match placeholders {
-                                0 => self.rows(head, row, playing, window, cx),
-                                count => self.skeletons(head, row, count, cx),
-                            }),
-                    ),
-            )
+            // The rows pass under the head and all the page pins above it. The shade between them
+            // keeps the rows out of the text there, or on a see-through page cuts them off.
+            .child(match Shade::cuts(cx) {
+                true => Shaded::new(rows, overhead.shade).into_any_element(),
+                false => rows.into_any_element(),
+            })
+            .when_some(shade, |this, shade| this.child(shade))
             // The head blocks the pointer from the scroller behind it, so it starts the
             // scroller's middle-button auto-scroll itself.
-            .child(
-                div()
-                    .block_mouse_except_scroll()
-                    .when_some(self.bar.clone(), |this, bar| this.middle_scroll(&bar))
-                    .absolute()
-                    .top(pinned)
-                    .left_0()
-                    .w_full()
-                    .when_some(backdrop, |this, backdrop| this.bg(backdrop))
-                    .rounded_tl(top.top_left)
-                    .rounded_tr(top.top_right)
-                    .child(self.head_view(head, top, frosted, cx)),
-            )
+            .when(self.delegate.headed && overhead.head > 0., |this| {
+                this.child(
+                    div()
+                        .block_mouse_except_scroll()
+                        .when_some(self.bar.clone(), |this, bar| this.middle_scroll(&bar))
+                        .absolute()
+                        .top(pinned)
+                        .left_0()
+                        .w_full()
+                        .when(!overhead.docked, |this| {
+                            this.layer_translate(overhead.drift)
+                        })
+                        .when(overhead.head < 1., |this| this.opacity(overhead.head))
+                        .child(self.head_view(head, window, cx)),
+                )
+            })
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(column_menu, |this, menu| this.child(menu))
+            .children(
+                (placeholders == 0).then(|| self.unseen(self.shown(head, row), row, window, cx)),
+            )
             .child(self.pulse.clone())
     }
 }
@@ -3242,14 +3422,13 @@ impl<S: TableSource> Render for TableState<S> {
 pub struct Table<S: TableSource> {
     base: Div,
     state: Entity<TableState<S>>,
-    stuck: Corners<Pixels>,
+    overhead: Overhead,
 }
 
 impl<S: TableSource> Table<S> {
-    /// Rounds the head's top corners while it is stuck to the top of the viewport, for a
-    /// table that fills a page whose own top corners are rounded.
-    pub fn stuck_corners(mut self, corners: Corners<Pixels>) -> Self {
-        self.stuck = corners;
+    /// Tells the table what its page pins over it this frame.
+    pub fn overhead(mut self, overhead: Overhead) -> Self {
+        self.overhead = overhead;
         self
     }
 }
@@ -3267,13 +3446,9 @@ impl<S: TableSource> InteractiveElement for Table<S> {
 }
 
 impl<S: TableSource> RenderOnce for Table<S> {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let corners = radii(self.base.style(), window.rem_size());
-        let stuck = self.stuck;
-        self.state.update(cx, |state, _| {
-            state.corners = corners;
-            state.stuck = stuck;
-        });
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let overhead = self.overhead;
+        self.state.update(cx, |state, _| state.overhead = overhead);
 
         self.base.child(self.state)
     }
@@ -3283,7 +3458,7 @@ pub fn table<S: TableSource>(state: &Entity<TableState<S>>) -> Table<S> {
     Table {
         base: div(),
         state: state.clone(),
-        stuck: Corners::default(),
+        overhead: Overhead::default(),
     }
 }
 
@@ -3314,6 +3489,8 @@ pub trait Listing {
     fn sortables(&self, cx: &App) -> Vec<SortAxis>;
     fn cycle_sort(&self, column: &str, cx: &mut App);
     fn row_count(&self, cx: &App) -> usize;
+    /// How tall the names of the columns stand over the rows, zero for a table without them.
+    fn head_height(&self, window: &Window, cx: &App) -> Pixels;
     fn filters(&self, cx: &App) -> Vec<Filter>;
     fn filter(&self, change: FilterChange, cx: &mut App);
     fn filtering(&self, cx: &App) -> bool;
@@ -3389,6 +3566,10 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn row_count(&self, cx: &App) -> usize {
         self.read(cx).delegate().row_count()
+    }
+
+    fn head_height(&self, window: &Window, cx: &App) -> Pixels {
+        self.read(cx).delegate().head_height(window, cx)
     }
 
     fn filters(&self, cx: &App) -> Vec<Filter> {
@@ -3503,6 +3684,8 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use gpui::{ScrollHandle, TestAppContext, VisualTestContext};
 
     use crate::pin::PinKind;
@@ -3511,19 +3694,25 @@ mod tests {
     use crate::theme::Theme;
 
     #[derive(Clone, Copy, PartialEq)]
-    struct Name;
+    enum Song {
+        Cover,
+        Title,
+    }
 
     /// A bare list of movable rows, each a song pin named by its index, where any search keeps
     /// only the odd ones.
     struct Rows;
 
-    static COLUMNS: &[ColumnSpec<Name>] = &[ColumnSpec {
-        key: "title",
-        ..ColumnSpec::filling(Name)
-    }];
+    static COLUMNS: &[ColumnSpec<Song>] = &[
+        ColumnSpec::artwork(Song::Cover),
+        ColumnSpec {
+            key: "title",
+            ..ColumnSpec::filling(Song::Title)
+        },
+    ];
 
     impl TableSource for Rows {
-        type Field = Name;
+        type Field = Song;
 
         fn columns(&self) -> &'static [ColumnSpec<Self::Field>] {
             COLUMNS
@@ -3556,6 +3745,7 @@ mod tests {
 
     #[derive(Clone, Copy, PartialEq)]
     enum Part {
+        Number,
         Title,
         Note,
     }
@@ -3564,6 +3754,7 @@ mod tests {
     struct Notes;
 
     static NOTED: &[ColumnSpec<Part>] = &[
+        ColumnSpec::numbering(Part::Number, px(36.)),
         ColumnSpec {
             key: "title",
             ..ColumnSpec::filling(Part::Title)
@@ -3582,7 +3773,7 @@ mod tests {
         }
 
         fn rows(&self, _cx: &App) -> usize {
-            10
+            100
         }
 
         fn cell(&self, _cell: Cell<Self::Field>, _cx: &mut App) -> AnyElement {
@@ -3594,7 +3785,7 @@ mod tests {
         }
 
         fn populated(&self, field: Part, rows: &[usize], _cx: &App) -> bool {
-            field == Part::Title || rows.iter().any(|row| row % 2 == 0)
+            field != Part::Note || rows.iter().any(|row| row % 2 == 0)
         }
     }
 
@@ -3645,13 +3836,13 @@ mod tests {
             cx.set_global(Theme::dark());
             let mut table = TableDelegate::new(Rows, px(800.), cx);
             table.set_query("", cx);
-            assert!(!table.pending_reveal);
+            assert_eq!(table.pending_reveal, None);
             table.set_query("odd", cx);
             table.set_query("", cx);
             table.set_query("", cx);
-            assert!(table.pending_reveal);
+            assert_eq!(table.pending_reveal, Some(Reveal::Nearest));
             table.set_query("ev", cx);
-            assert!(!table.pending_reveal);
+            assert_eq!(table.pending_reveal, None);
         });
     }
 
@@ -3668,6 +3859,28 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn artwork_has_a_name_in_the_menu_but_not_the_header(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Rows, px(800.), cx).with_column_menu(&["title"]);
+            let choices = table.choices(cx);
+            let [cover] = choices.as_slice() else {
+                panic!("only the cover should be offered");
+            };
+            assert_eq!(cover.label.as_ref(), "Cover");
+            assert!(cover.visible);
+            assert!(table.columns[0].spec.label().is_empty());
+
+            let mut layout = table.layout().clone();
+            layout.toggle(table.columns[0].spec, true);
+            table.set_layout(layout, cx);
+            assert!(!table.choices(cx)[0].visible);
+            assert_eq!(table.columns.len(), 1);
+            assert_eq!(table.columns[0].spec.key, "title");
+        });
+    }
+
+    #[gpui::test]
     async fn a_column_only_searched_out_rows_fill_leaves(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.set_global(Theme::dark());
@@ -3679,11 +3892,26 @@ mod tests {
                     .map(|column| column.spec.key)
                     .collect::<Vec<_>>()
             };
-            assert_eq!(keys(&table), ["title", "note"]);
+            assert_eq!(keys(&table), ["index", "title", "note"]);
             table.set_query("odd", cx);
-            assert_eq!(keys(&table), ["title"]);
+            assert_eq!(keys(&table), ["index", "title"]);
             table.set_query("", cx);
-            assert_eq!(keys(&table), ["title", "note"]);
+            assert_eq!(keys(&table), ["index", "title", "note"]);
+        });
+    }
+
+    #[gpui::test]
+    async fn the_numbers_widen_only_for_a_list_of_a_hundred(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Notes, px(800.), cx);
+            let mut starts = |rows: usize| {
+                table.set_limit(Some(rows), cx);
+                table.offset(1)
+            };
+            assert_eq!(starts(0), starts(99));
+            assert_eq!(starts(5), starts(99));
+            assert!(starts(100) > starts(99));
         });
     }
 
@@ -3709,6 +3937,29 @@ mod tests {
         );
         let viewport = view.read_with(cx, |table, _| table.viewport);
         assert_eq!((viewport.top, viewport.lead), (shown, px(0.)));
+    }
+
+    #[gpui::test]
+    async fn a_row_pointed_out_waits_for_the_page_to_place_the_table(cx: &mut TestAppContext) {
+        let (view, scroll, ref mut cx, row, head) = table(cx);
+        let point_out = |unplaced, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |table, cx| {
+                table.set_viewport(Viewport {
+                    unplaced,
+                    ..seen_from(px(0.))
+                });
+                table.delegate_mut().point_out(500);
+                cx.notify();
+            });
+            cx.run_until_parked_with_frame();
+        };
+        point_out(true, cx);
+        assert_eq!(scroll.offset().y, px(0.));
+
+        point_out(false, cx);
+        let shown = -scroll.offset().y;
+        let middle = head + row * 500. + row / 2.;
+        assert_eq!(middle, shown + (head + px(400.)) / 2.);
     }
 
     #[gpui::test]
@@ -3897,6 +4148,103 @@ mod tests {
         assert_eq!(*moved.borrow(), vec![(vec![0, 2], 4)]);
     }
 
+    /// How often each row built its cells, by row.
+    type Built = Rc<RefCell<HashMap<usize, usize>>>;
+
+    /// A hundred rows that count how often they are built.
+    struct Counted(Built);
+
+    impl TableSource for Counted {
+        type Field = Song;
+
+        fn columns(&self) -> &'static [ColumnSpec<Self::Field>] {
+            &COLUMNS[1..]
+        }
+
+        fn rows(&self, _cx: &App) -> usize {
+            100
+        }
+
+        fn cell(&self, cell: Cell<Self::Field>, _cx: &mut App) -> AnyElement {
+            *self.0.borrow_mut().entry(cell.row).or_default() += 1;
+            div().into_any_element()
+        }
+    }
+
+    /// A page that glides its table up by `scrolled` and draws on every frame, as the page of a
+    /// screen does.
+    struct Gliding {
+        table: Entity<TableState<Counted>>,
+        scrolled: Pixels,
+    }
+
+    impl Render for Gliding {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            window.request_animation_frame();
+            let scrolled = self.scrolled;
+            self.table
+                .update(cx, |table, _| table.set_viewport(seen_from(scrolled)));
+            div().size_full().overflow_hidden().child(
+                div()
+                    .absolute()
+                    .top(-scrolled)
+                    .w(px(800.))
+                    .child(self.table.clone()),
+            )
+        }
+    }
+
+    /// The pointer lights the rows that pass under it, which must not have the others built.
+    #[gpui::test]
+    async fn a_glide_under_the_pointer_builds_no_other_row_again(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let built = Built::default();
+        let counted = Counted(built.clone());
+        let (page, ref mut cx) = cx.add_window_view(move |_, cx| Gliding {
+            table: cx.new(|cx| TableState::new(TableDelegate::new(counted, px(800.), cx), cx)),
+            scrolled: px(0.),
+        });
+        // A pixel is no whole number of device pixels here, so gpui takes a box that turns up a
+        // pixel off from another for one an animation moves.
+        cx.simulate_scale_factor_change(1.25);
+        cx.run_until_parked_with_frame();
+        let table = page.read_with(cx, |page, _| page.table.clone());
+        let (row, head) = table.update_in(cx, |table, window, cx| {
+            let metrics = cx.theme().metrics;
+            (
+                snapped(table.delegate.row_height(metrics), window),
+                snapped(metrics.header, window),
+            )
+        });
+        let pointer = point(px(20.), head + row / 2.);
+        cx.simulate_mouse_move(pointer, None, Modifiers::default());
+        cx.run_until_parked_with_frame();
+        built.borrow_mut().clear();
+
+        let (steps, step) = (90, px(1.6));
+        for ix in 0..steps {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(8));
+            page.update(cx, |page, cx| {
+                page.scrolled += step;
+                cx.notify();
+            });
+            cx.run_until_parked_with_frame();
+            // Rows hear where the pointer is only from an event, as a scroll sends one.
+            let nudged = pointer + point(px((ix % 2) as f32), px(0.));
+            cx.simulate_mouse_move(nudged, None, Modifiers::default());
+        }
+
+        let passed = (step * steps as f32 / row).ceil() as usize + 1;
+        let built = built.borrow();
+        let lit = (0..passed).filter(|row| built.contains_key(row)).count();
+        assert!(lit > 1, "the pointer lit {lit} rows: {built:?}");
+        for row in passed + 1..passed + 4 {
+            let times = built.get(&row).copied().unwrap_or(0);
+            assert!(times <= 1, "row {row} was built {times} times: {built:?}");
+        }
+    }
+
     /// Picked rows that sit apart still move at a gap between them, where dropping the run pulls
     /// those rows out of each other's company.
     #[gpui::test]
@@ -4009,6 +4357,28 @@ mod tests {
             vec![(vec![0, 2], 4)],
             "the rows the drag captured move, not the rows picked since"
         );
+    }
+
+    #[gpui::test]
+    async fn a_table_without_its_numbers_still_fits_its_width(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Notes, px(800.), cx);
+            let wide = |table: &TableDelegate<Notes>| {
+                table
+                    .columns
+                    .iter()
+                    .fold(px(0.), |sum, column| sum + column.width)
+            };
+            let numbered = wide(&table);
+            assert_eq!(table.columns.len(), 3);
+
+            let mut layout = Layout::default();
+            layout.toggle(&NOTED[0], cx.theme().metrics.stacks);
+            table.set_layout(layout, cx);
+            assert_eq!(table.columns.len(), 2);
+            assert!((wide(&table) - numbered).abs() < px(1.));
+        });
     }
 
     fn seen_from(top: Pixels) -> Viewport {

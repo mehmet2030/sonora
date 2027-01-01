@@ -10,10 +10,12 @@ use gpui::{Context, Entity, Pixels, Render, SharedString, Window, div, px, svg};
 use i18n::t;
 use music::Contributor;
 use music::connect::JamMember;
-use state::{Devices, Listening, Sonora};
+use router::Link as _;
+use state::{Devices, Listening, Shelf, Sonora, member_account};
 use ui::{ActiveTheme as _, Button, Glowing as _, Label, Text, snapped};
 
 use crate::chrome::{jam, session};
+use crate::shared::account::account_page;
 
 /// How many faces the summary shows before it counts the rest.
 const FACES: usize = 6;
@@ -180,7 +182,7 @@ impl Render for Members {
         let ring = snapped(PICK_RING, window);
         let ring_gap = snapped(PICK_GAP, window);
         let rows = people.iter().enumerate().map(|(index, member)| {
-            let picked = picker.as_deref() == Some(member.id.as_str());
+            let picked = picker.as_deref() == Some(member_account(member));
             let id = member.id.clone();
             // the listener reads as "You", the way the list in a Jam names them
             let shown: SharedString = match member.you {
@@ -203,21 +205,19 @@ impl Render for Members {
                 }
                 None => shown.clone(),
             };
+            // a Sonora Session names people by ids of its own, which lead to no account
+            let page = match session {
+                true => None,
+                false => account_page(member_account(member), Shelf::Streaming, cx),
+            };
             let devices = devices.clone();
             let listening = listening.clone();
-            div()
-                .id(SharedString::from(format!("member-{}", member.id)))
+            jam::panel_row(SharedString::from(format!("member-{}", member.id)), cx)
                 .role(Role::ListItem)
                 .aria_label(spoken)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(count)
                 .when(picked, |this| this.aria_description(t!("members-picked")))
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(theme.metrics.row)
-                .px_2()
-                .rounded(theme.radius)
                 .child(
                     div()
                         .flex_none()
@@ -244,11 +244,17 @@ impl Render for Members {
                         ),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(ui::ClippedText::new("name", shown)),
+                    div().flex().flex_1().min_w_0().child(
+                        div()
+                            .id("member-name")
+                            .min_w_0()
+                            .when_some(page, |this, page| {
+                                this.aria_label(shown.clone())
+                                    .hover(|style| style.underline())
+                                    .link(page)
+                            })
+                            .child(ui::ClippedText::new("name", shown)),
+                    ),
                 )
                 .when(picked, |this| {
                     this.child(
@@ -273,7 +279,9 @@ impl Render for Members {
                             .name(t!("devices-jam-remove-member", name = jam::name(member)))
                             .label(t!("devices-jam-remove"))
                             .on_click(move |_, _, cx| match session {
-                                true => listening.read(cx).kick(&id),
+                                true => {
+                                    listening.update(cx, |listening, cx| listening.kick(&id, cx))
+                                }
                                 false => devices.read(cx).kick(&id),
                             }),
                     )
@@ -312,7 +320,7 @@ impl Render for Members {
                         .child(
                             div()
                                 .max_w_full()
-                                .truncate()
+                                .min_w_0()
                                 .text_size(theme.text(Text::Small))
                                 .text_color(theme.muted_foreground)
                                 .child(ui::ClippedText::new("status", status)),

@@ -14,7 +14,9 @@ use music::features::{self, CommentLikes, CommentWriting};
 use music::{Comment, Contributor, Feature, MusicApi, Pages, TrackId};
 
 use crate::tally::Tally;
-use crate::{Io, Outcome, Playback, Reposts, Session, SessionEvent, Sonora, Toasts, join};
+use crate::{
+    Io, Outcome, Playback, PlaybackState, Reposts, Session, SessionEvent, Sonora, Toasts, join,
+};
 
 /// What the panel has to show for the song playing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +209,14 @@ impl Comments {
         self.chosen.is_none()
     }
 
+    /// Whether the open panel shows a song that plays right now, so the moment to show in it
+    /// moves on its own.
+    pub fn follows_playback(&self, cx: &App) -> bool {
+        self.wanted
+            && self.of_playing()
+            && *self.playback.read(cx).state() == PlaybackState::Playing
+    }
+
     /// The song the comments belong to, as the page that asked for them or the queue lists it.
     pub fn song(&self, cx: &App) -> Option<music::Track> {
         let track = self.track.as_ref()?;
@@ -279,7 +289,7 @@ impl Comments {
             && self
                 .session
                 .read(cx)
-                .own_id()
+                .own_page()
                 .is_some_and(|me| me == comment.author.id)
     }
 
@@ -404,6 +414,8 @@ impl Comments {
             self.chosen = None;
         }
         self.follow(cx);
+        // the panel's timers run only while it is wanted, and they start and stop on this notify
+        cx.notify();
     }
 
     /// Reads the next page of the listing, unless one is on its way or none is left.

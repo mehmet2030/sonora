@@ -8,14 +8,16 @@ use std::time::{Duration, Instant};
 use gpui::accesskit::{Action, ActionData, Role};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, DragMoveEvent, Empty, Entity, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString, Task,
-    Window, canvas, div, fill, point, px, rems, size,
+    AnyElement, App, Bounds, Context, DragMoveEvent, Empty, Entity, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString, Task, Window, canvas, div,
+    fill, point, px, rems, size,
 };
 use i18n::t;
 use music::{Comment, Track};
 use state::{Playback, PlaybackState, SongDetail};
-use ui::{ActiveTheme as _, Glass as _, Motion, Motioned as _, Text, clock};
+use ui::{
+    ActiveTheme as _, Emphasis, Emphasized as _, Glass as _, Motion, Motioned as _, Text, clock,
+};
 
 use super::play_from;
 use crate::chrome::jam;
@@ -727,16 +729,16 @@ impl RenderOnce for Pop {
                 div()
                     .flex_none()
                     .max_w(rems(POP_NAME))
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.comment.author.name.clone()),
+                    .emphasis(Emphasis::Title)
+                    .child(ui::ClippedText::new(
+                        "author",
+                        self.comment.author.name.clone(),
+                    )),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.comment.body.replace(['\n', '\r'], " ")),
-            );
+            .child(div().min_w_0().child(ui::ClippedText::new(
+                "body",
+                self.comment.body.replace(['\n', '\r'], " "),
+            )));
         let line = div()
             .flex()
             .flex_none()

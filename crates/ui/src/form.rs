@@ -4,15 +4,16 @@ use std::sync::Arc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    SharedString, StyleRefinement, Window, actions, div,
+    AnyElement, AnyView, App, Div, ElementId, Entity, FocusHandle, Focusable, SharedString,
+    StyleRefinement, Window, actions, div,
 };
 
 use i18n::t;
 
+use crate::clipped_text::ClippedText;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::ClippedText;
 
 actions!(form, [Submit, NextField, PreviousField]);
 
@@ -310,14 +311,9 @@ impl RenderOnce for Field {
                         .gap_0p5()
                         .text_size(body)
                         .line_height(body)
-                        .font_weight(FontWeight::MEDIUM)
+                        .emphasis(Emphasis::Name)
                         .text_color(foreground)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(ClippedText::new("label", label)),
-                        )
+                        .child(div().min_w_0().child(ClippedText::new("label", label)))
                         .when(required, |line| {
                             line.child(div().flex_none().text_color(danger).child("*"))
                         })

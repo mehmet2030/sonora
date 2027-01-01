@@ -2,19 +2,20 @@ mod albums;
 mod artists;
 mod playlists;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::artist_links::ArtistLinks as _;
-use crate::shared::menus::{ItemMenu, liked_menu, new_playlist_menu};
+use crate::shared::menus::{ItemMenu, liked_menu, more_playlist_items, new_playlist_menu};
+use crate::shared::page_head::PageHead;
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton, Pixels, Point, Render,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, Pixels, Point, Render,
     ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
@@ -24,25 +25,23 @@ use music::{Arrival, ItemId, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
 use state::{
     Addition, AppSettings, DownloadsChanged, Library, LibraryPart, LibraryState, Network, Origin,
-    Playback, Scan, Shelf, Sonora,
+    Playback, PlaybackStatus, Scan, Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Label, Mode, Pin, Pinnable,
-    Popovers, Popup, Scrollbar, Sort, SortAxis, TableDelegate, TableEvent, TableSource, TableState,
-    Text, Vacancy, runtime, scrolled, snapped,
+    ActiveTheme as _, Button, Card, Deck, Emphasis, FilterChange, LEADING, Label, Menu, Mode,
+    Offer, Pin, Pinnable, Popovers, Popup, Room, Scrollbar, Sort, SortAxis, SplitButton,
+    TableDelegate, TableEvent, TableSource, TableState, Text, Vacancy, runtime, scrolled, snapped,
+    total,
 };
 
-use crate::shared::album_grid::{AlbumTiles, CardGrid, TileLook};
+use crate::shared::album_grid::{AlbumGrid, CardGrid, TileLook};
 use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
-use crate::shared::tracks::{
-    PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
-    playback_status,
-};
+use crate::shared::tracks::{SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks};
 use crate::shared::{cards, local, text, trouble};
 use albums::{AlbumField, AlbumSource};
 use artists::{ArtistField, ArtistSource};
@@ -72,6 +71,8 @@ pub enum Section {
 
 const PINNED: [&str; 3] = ["cover", "title", "name"];
 const RECENT: Sort = Sort::Descending;
+
+type Create = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 #[derive(Clone)]
 enum LibraryMenu {
@@ -251,8 +252,6 @@ pub struct LibraryView {
     /// catch up when they are shown.
     query: String,
     unqueried: [bool; 4],
-    /// The album cards drawn as views of their own, shared with the deck that draws them.
-    album_tiles: Rc<RefCell<AlbumTiles>>,
     card_scrollbar: Entity<Scrollbar>,
     scrollbar: Entity<Scrollbar>,
     songs: Entity<TableState<TrackSource>>,
@@ -302,7 +301,7 @@ impl LibraryView {
             .shelved()
             .table(cx.weak_entity());
             let mut delegate = TableDelegate::new(source, width, cx)
-                .with_column_menu(&PINNED)
+                .with_column_menu(&["title"])
                 .with_sort(TrackField::AddedAt, RECENT, cx);
             TableMemory::of(Section::Songs.key()).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
@@ -372,9 +371,9 @@ impl LibraryView {
         cx.observe(&Scan::global(cx), |_, _, cx| cx.notify())
             .detach();
 
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         cx.observe(&playback, |this, playback, cx| {
-            if !this.playback_status.changed(&playback, cx) {
+            if !this.playback_status.follow(playback.read(cx), cx) {
                 return;
             }
             for table in this.tables() {
@@ -457,7 +456,6 @@ impl LibraryView {
             stale: [false; 4],
             query: String::new(),
             unqueried: [false; 4],
-            album_tiles: Rc::new(RefCell::new(AlbumTiles::new("library-album"))),
             card_scrollbar,
             scrollbar,
             songs,
@@ -695,6 +693,22 @@ impl LibraryView {
         cx.notify();
     }
 
+    /// The name of a section without a hero, how much it holds and its tools, and how
+    /// tall they stand.
+    fn head(&self, cx: &App) -> (Pixels, PageHead) {
+        let count = self.table(self.section).row_count(cx);
+        let (title, said) = match self.section {
+            Section::Songs => (t!("nav-songs"), t!("count-songs", count = count)),
+            Section::Albums => (t!("nav-albums"), t!("count-albums", count = count)),
+            Section::Playlists => (t!("nav-playlists"), t!("count-playlists", count = count)),
+            Section::Artists => (t!("nav-artists"), t!("count-artists", count = count)),
+        };
+        let head = PageHead::new("library-head", title)
+            .when(!self.waiting(cx), |head| head.count(count, said))
+            .tools(self.toolbar.clone());
+        (PageHead::height(cx), head)
+    }
+
     fn header(&self, cx: &Context<Self>) -> PageHero {
         let state = self.tracks().read(cx);
         let delegate = state.delegate();
@@ -721,11 +735,11 @@ impl LibraryView {
         let duration = match self.duration.get() {
             Some((cached, duration)) if cached == revision => duration,
             _ => {
-                let duration = kept
-                    .iter()
-                    .filter_map(|&row| delegate.source().peek(row, cx))
-                    .map(|track| track.duration)
-                    .sum();
+                let duration = total(
+                    kept.iter()
+                        .filter_map(|&row| delegate.source().peek(row, cx))
+                        .map(|track| track.duration),
+                );
                 self.duration.set(Some((revision, duration)));
                 duration
             }
@@ -750,7 +764,7 @@ impl LibraryView {
             .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(eyebrow)
             .meta(strip)
-            .action(HeroPlayButton::listed(
+            .play(HeroPlayButton::listed(
                 "play-library",
                 self.tracks(),
                 self.playback.clone(),
@@ -760,6 +774,7 @@ impl LibraryView {
                 self.tracks(),
                 self.playback.clone(),
             ))
+            .tools(self.toolbar.clone())
             .when(liked, |hero| {
                 let view = cx.entity().downgrade();
                 hero.pin(Some(Pin::liked()))
@@ -935,9 +950,9 @@ impl LibraryView {
 
     /// Skeleton cards laid out like the deck that will replace them, enough rows to fill the
     /// window. Artists get round ones, like their cards.
-    fn pending_cards(&self, window: &Window, cx: &App) -> AnyElement {
+    fn pending_cards(&self, tall: Pixels, head: PageHead, window: &Window, cx: &App) -> AnyElement {
         let inset = cx.theme().metrics.inset;
-        let room = Page::framed_width(window, cx);
+        let room = Page::inset_width(window, cx);
         let layout = CardGrid::layout(room, window, cx);
         let gap = deck_gap(window);
         let tile = Card::tile_height(layout.card, window, cx);
@@ -947,7 +962,8 @@ impl LibraryView {
         let circle = self.section == Section::Artists;
 
         Page::new("library-cards", &self.card_scrollbar)
-            .py(inset)
+            .pb(inset)
+            .pinned_head(tall, head)
             .child(
                 div()
                     .flex()
@@ -966,10 +982,10 @@ impl LibraryView {
             .into_any_element()
     }
 
-    fn cards(&mut self, window: &Window, cx: &App) -> AnyElement {
+    fn cards(&mut self, tall: Pixels, pinned: PageHead, window: &Window, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
-        let room = Page::framed_width(window, cx);
+        let room = Page::inset_width(window, cx);
         let layout = CardGrid::layout(room, window, cx);
         let columns = layout.columns;
         let card = layout.card;
@@ -978,8 +994,7 @@ impl LibraryView {
         let gap = deck_gap(window);
         let tile = Card::tile_height(card, window, cx);
         let heading = head_height(window, cx);
-        let depth =
-            (scrolled(&scroll) - deck_lead(&self.card_rows, inset, window)).max(Pixels::ZERO);
+        let depth = scrolled(&scroll).max(Pixels::ZERO);
 
         // Any change in a row's height counts, since a slow resize grows every row above the
         // top by less than a pixel per frame and the deck would drift by their sum.
@@ -1003,7 +1018,8 @@ impl LibraryView {
             self.card_columns = columns;
             self.cards_dirty = true;
         }
-        if self.cards_dirty {
+        let rebuilt = self.cards_dirty;
+        if rebuilt {
             self.card_rows = match self.section {
                 Section::Songs => deck(&self.songs, columns, cx),
                 Section::Albums => deck(&self.albums, columns, cx),
@@ -1015,7 +1031,6 @@ impl LibraryView {
         }
         self.card_tile = tile;
         self.card_heading = heading;
-        let lead = deck_lead(&self.card_rows, inset, window);
 
         let heights = deck_heights(&self.card_rows, tile, heading);
         if let Some((index, share)) =
@@ -1026,22 +1041,23 @@ impl LibraryView {
                 .copied()
                 .unwrap_or(Pixels::ZERO);
             let into = heights.get(index).copied().unwrap_or(Pixels::ZERO) * share;
-            scroll.set_offset(point(Pixels::ZERO, -(top + into + lead)));
+            scroll.set_offset(point(Pixels::ZERO, -(top + into)));
         }
 
         let rows = self.card_rows.clone();
         let section = self.section;
         let view = self.me.clone();
-        let tiles = self.album_tiles.clone();
         let playback = self.playback.clone();
 
         Page::new("library-cards", &self.card_scrollbar)
-            .pt(lead)
             .pb(inset)
+            .pinned_head(tall, pinned)
             .child(
                 Deck::new("library-deck")
                     .rows(heights)
                     .gap(gap)
+                    .replayed()
+                    .stale(rebuilt)
                     .draw(move |index, _, cx| {
                         let Some(row) = rows.get(index) else {
                             return div().into_any_element();
@@ -1082,10 +1098,14 @@ impl LibraryView {
                                         .into_any_element(),
                                     Section::Albums => {
                                         let looks = view.read(cx).album_looks(cards, card, cx);
-                                        tiles
-                                            .borrow_mut()
-                                            .row(layout, tile, looks, &playback, cx)
-                                            .into_any_element()
+                                        AlbumGrid::new(
+                                            "library-album",
+                                            layout,
+                                            tile,
+                                            looks,
+                                            playback.clone(),
+                                        )
+                                        .into_any_element()
                                     }
                                     Section::Playlists => CardGrid::new(layout)
                                         .children(cards.iter().filter_map(|&(display, row)| {
@@ -1143,7 +1163,7 @@ impl LibraryView {
                 .tile(card)
                 .cover(track.cover.as_deref().map(str::to_owned))
                 .when_some(pin, Pinnable::pin)
-                .weight(FontWeight::SEMIBOLD)
+                .emphasis(Emphasis::Name)
                 .flat()
                 .when(track.explicit, Card::explicit)
                 .map(|card| cards::marked_local(card, local))
@@ -1312,12 +1332,12 @@ impl LibraryView {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.freshen(cx);
-        self.album_tiles.borrow_mut().sweep();
 
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
         let mode = self.mode();
 
+        let (tall, head) = self.head(cx);
         let context_menu = self.context_menu.clone().map(|(target, position)| {
             let menu = match target {
                 LibraryMenu::Track(track) => self
@@ -1349,11 +1369,10 @@ impl Render for LibraryView {
                 local::unconfigured("configure-local-folder", cx).into_any_element()
             }
             (section, Mode::List) => {
-                // Only the songs have a header, and a table that opens an unframed page meets
-                // its top edge
+                // Only the songs have a header, and a table that opens a page meets its top edge
                 let header = section.listing();
                 let page = Page::new("library-page", &self.scrollbar)
-                    .when(header || Page::framed(window, cx), |page| page.pt(inset))
+                    .when(header, |page| page.pt(inset))
                     .pb(inset)
                     .when(header, |page| {
                         page.sticky_header(
@@ -1362,7 +1381,8 @@ impl Render for LibraryView {
                             window,
                             cx,
                         )
-                    });
+                    })
+                    .when(!header, |page| page.pinned_head(tall, head));
                 match section {
                     Section::Songs => page.table(&self.songs),
                     Section::Albums => page.table(&self.albums),
@@ -1372,12 +1392,21 @@ impl Render for LibraryView {
                 .when_some(note, |this, note| this.child(note))
                 .into_any_element()
             }
-            (_, Mode::Grid) if note.is_none() && self.waiting(cx) => self.pending_cards(window, cx),
+            (_, Mode::Grid) if note.is_none() && self.waiting(cx) => {
+                self.pending_cards(tall, head, window, cx)
+            }
             (_, Mode::Grid) => match note {
                 Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
-                    .pad(note.size_full())
+                    .pad(
+                        div()
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .child(div().h(tall).flex_none().px(inset).child(head))
+                            .child(div().flex_1().min_h_0().child(note.size_full())),
+                    )
                     .into_any_element(),
-                None => self.cards(window, cx),
+                None => self.cards(tall, head, window, cx),
             },
         };
 
@@ -1461,6 +1490,55 @@ impl LibraryView {
     }
 }
 
+/// The button in the title bar that creates a playlist on `shelf`, split where the shelf takes
+/// more than a plain one. A window without the room for its label keeps the plus.
+#[derive(IntoElement)]
+struct NewPlaylistButton {
+    shelf: Shelf,
+    popovers: Popovers,
+    on_create: Create,
+}
+
+impl NewPlaylistButton {
+    fn new(
+        shelf: Shelf,
+        popovers: &Popovers,
+        on_create: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            shelf,
+            popovers: popovers.clone(),
+            on_create: Box::new(on_create),
+        }
+    }
+}
+
+impl RenderOnce for NewPlaylistButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let labelled = Chrome::window_room(window).fits(Room::Wide);
+        let more = more_playlist_items(self.shelf, cx);
+        let create = Button::new("new-playlist")
+            .secondary()
+            .icon("icons/plus.svg")
+            .map(|button| match labelled {
+                true => button.label(t!("menu-new-playlist")),
+                false => button.tooltip("menu-new-playlist"),
+            })
+            .on_click(self.on_create);
+        SplitButton::new("new-playlist-more", &self.popovers, create).when(
+            !more.is_empty(),
+            |split| {
+                split.menu(
+                    "menu-new-playlist-more",
+                    Menu::new("new-playlist-menu")
+                        .name(t!("menu-new-playlist-more"))
+                        .items(more),
+                )
+            },
+        )
+    }
+}
+
 impl Tooled for LibraryView {
     fn toolbar(&self) -> Entity<Toolbar> {
         self.toolbar.clone()
@@ -1474,33 +1552,35 @@ impl Tooled for LibraryView {
         let created = self.me.clone();
         let create = Tool::new(
             "new-playlist",
-            Button::new("new-playlist")
-                .icon("icons/plus.svg")
-                .tooltip("menu-new-playlist")
-                .small()
-                .ghost()
-                .on_click(move |_, window, cx| {
-                    created
-                        .update(cx, |view, cx| view.create_playlist(window, cx))
-                        .ok();
-                }),
+            NewPlaylistButton::new(self.lead(cx), &self.popovers, move |_, window, cx| {
+                created
+                    .update(cx, |view, cx| view.create_playlist(window, cx))
+                    .ok();
+            }),
         )
+        .leading()
         .shown(self.section == Section::Playlists);
 
         let switchable = !self.section.listing();
         if switchable {
             self.toggled.set(self.mode());
         }
-        let views = tools::views(&self.popovers, self.toggled.get(), move |mode, cx| {
-            viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-        })
+        let views = tools::views(
+            &self.popovers,
+            self.toggled.get(),
+            move |mode, cx| {
+                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+            },
+            cx,
+        )
         .shown(switchable);
 
         // A section keeps its funnel while anything is narrowed, even once the axes have gone
         // with the rows, or an empty result would lock the filter that emptied it in place.
         let table = self.table(self.section);
         let filters = table.filters(cx);
-        let narrowable = !filters.is_empty() || table.narrowed(cx);
+        let offered = filters.iter().any(|axis| axis.offer() == Offer::Active);
+        let narrowable = offered || table.narrowed(cx);
         let filters = tools::filters(
             &self.popovers,
             &self.sliders[self.section.slot()],
@@ -1602,17 +1682,6 @@ fn head_height(window: &Window, cx: &App) -> Pixels {
 /// The room a letter heading keeps above its title, which `head` pads with `pt_2`.
 fn head_lead(window: &Window) -> Pixels {
     snapped(window.rem_size() * 0.5, window)
-}
-
-/// The room above the first row of a deck. A letter heading brings room of its own above its
-/// title, so a deck that opens on one starts that much higher and the title lines up with the
-/// cards' side inset. Pass the rows the deck draws this frame, or it stays shifted until the
-/// next redraw.
-fn deck_lead(rows: &[DeckRow], inset: Pixels, window: &Window) -> Pixels {
-    match rows.first() {
-        Some(DeckRow::Heading(_)) => (inset - head_lead(window)).max(Pixels::ZERO),
-        _ => inset,
-    }
 }
 
 fn deck_gap(window: &Window) -> Pixels {

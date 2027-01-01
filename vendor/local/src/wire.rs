@@ -7,21 +7,23 @@ use std::io::{Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::ape::{APE_PICTURE_TYPES, ApeTag};
+use lofty::file::{AudioFile, TaggedFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::Accessor;
 use lofty::probe::Probe;
-use lofty::tag::{ItemKey, Tag};
+use lofty::tag::{ItemKey, ItemValue, Tag, TagType};
 use music::{
     Album, ArtistRef, Credit, ItemId, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
-    MusicBrainzRelease, ReleaseType, Track, TrackId, TrackMeta,
+    MusicBrainzRelease, ReleaseType, Track, TrackId, TrackMeta, UNKNOWN_ARTIST,
 };
 use serde::{Deserialize, Serialize};
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::{MetadataContainer, MetadataOptions, StandardTag};
+use symphonia::core::units::Duration as Ticks;
 
 const COVER_NAMES: &[&str] = &[
     "cover.jpg",
@@ -50,6 +52,9 @@ const ARTIST_NAMES: &[&str] = &[
 ];
 
 const BANNER_NAMES: &[&str] = &["banner.jpg", "banner.jpeg", "banner.png", "banner.webp"];
+
+/// How many bytes the header of an MPEG audio frame takes.
+const MPEG_HEADER: u64 = 4;
 
 /// The cache folder that pictures taken out of tags are copied into, named by their hash.
 const EMBEDDED_COVERS: &str = "local-covers";
@@ -168,6 +173,54 @@ pub fn has_lying_xing_frame_count(file: &mut (impl Read + Seek), skip: u64) -> b
                 .flatten();
             count.is_some_and(|bytes| bytes == [0, 0, 0, 0])
         })
+}
+
+/// Where a decoder starts reading the audio that begins at `skip`. A Xing frame that counts zero
+/// frames ends the song at its start and sends every seek there. Past that frame's own header a
+/// decoder syncs to the next frame and never reads the count.
+pub fn decodable_from(file: &mut (impl Read + Seek), skip: u64) -> u64 {
+    match has_lying_xing_frame_count(file, skip) {
+        true => skip + MPEG_HEADER,
+        false => skip,
+    }
+}
+
+/// How long the MP3 or raw AAC past `skip` plays when nothing in the file says, as a decoder could
+/// then only guess from its first frames. It adds up every frame, so it reads the whole file. `None`
+/// for a file that says how long it is and for any other format.
+pub fn counted_length(mut file: std::fs::File, skip: u64) -> Option<Duration> {
+    let mut sync = [0u8; 2];
+    file.seek(SeekFrom::Start(skip)).ok()?;
+    file.read_exact(&mut sync).ok()?;
+    if sync[0] != 0xff || sync[1] & 0xe0 != 0xe0 {
+        return None;
+    }
+    let start = decodable_from(&mut file, skip);
+    file.seek(SeekFrom::Start(start)).ok()?;
+
+    // a source of unknown length gives the demuxer nothing to guess from, so a length it still
+    // names comes from a header
+    let source = MediaSourceStream::new(Box::new(ReadOnlySource::new(file)), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &Hint::new(),
+            source,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .ok()?;
+    let track = format.tracks().first()?;
+    if track.num_frames.is_some() {
+        return None;
+    }
+    let base = track.time_base?;
+    let mut ticks = 0u64;
+    while let Ok(Some(packet)) = format.next_packet() {
+        ticks += packet.dur.get();
+    }
+    let (seconds, nanos) = base.calc_duration(Ticks::new(ticks))?.parts();
+    let length = Duration::new(u64::try_from(seconds).ok()?, nanos);
+    (!length.is_zero()).then_some(length)
 }
 
 pub fn normalize(value: &str) -> String {
@@ -306,9 +359,21 @@ pub struct Tagged {
     /// track and fingerprint, and its file is read again once it can be reached.
     #[serde(default)]
     pub musicbrainz_read: bool,
+    /// The same for the recording's ISRC, which came to the index later.
+    #[serde(default)]
+    pub isrc_read: bool,
+    /// Older rows lack this field. A false value keeps a legacy album until its other files
+    /// can be checked, including after this file is moved to a differently named folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_identity_current: Option<bool>,
 }
 
 impl Tagged {
+    /// Whether the row was stored before some of the tags the index holds now were read.
+    pub(super) fn outdated(&self) -> bool {
+        !self.musicbrainz_read || !self.isrc_read
+    }
+
     /// Restores album artist and genre data from older index rows.
     pub(super) fn restored(mut self) -> Self {
         if self.track.album_artist.is_empty()
@@ -345,6 +410,7 @@ struct FallbackProbe {
     label: Option<String>,
     compilation: bool,
     musicbrainz: MusicBrainzRelease,
+    isrc: Option<String>,
     cover_data: Option<(Vec<u8>, String)>,
 }
 
@@ -426,6 +492,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
     let mut label = None;
     let mut compilation = false;
     let mut musicbrainz = MusicBrainzRelease::default();
+    let mut isrc = None;
     let mut cover_data = None;
 
     let mut collect_metadata = |container: &MetadataContainer| {
@@ -478,6 +545,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
                 StandardTag::MusicBrainzReleaseGroupId(_) if musicbrainz.group.is_empty() => {
                     musicbrainz.group = text().unwrap_or_default();
                 }
+                StandardTag::IdentIsrc(_) if isrc.is_none() => isrc = text(),
                 StandardTag::RecordingDate(_) | StandardTag::ReleaseDate(_)
                     if release_date.is_none() =>
                 {
@@ -519,6 +587,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
         label,
         compilation,
         musicbrainz,
+        isrc,
         cover_data,
     })
 }
@@ -536,8 +605,8 @@ pub fn modified_at(path: &Path) -> Option<i64> {
 }
 
 /// Reads one file into a track, with the album artist, year, release type and label its tags claim.
-/// A file naming an album artist joins that artist's album of the same name. One that names none
-/// joins the album of the same name in its own folder, so featured artists never split an album.
+/// A file tagging both its album title and album artist joins that artist's album of that name.
+/// A folder-derived title always uses the folder, whatever other tags the file carries.
 /// The year comes out of the same read because it is what an album is dated by, and opening every
 /// album's first track again costs a round trip each on a share.
 pub fn track_from_file(
@@ -583,7 +652,7 @@ pub fn track_from_file(
         .or_else(|| fallback.as_ref().and_then(|fb| fb.artist.clone()))
         .or_else(|| artist_hint.map(str::to_owned))
         .or(inferred_artist)
-        .unwrap_or_else(|| "Unknown Artist".to_owned());
+        .unwrap_or_else(|| UNKNOWN_ARTIST.to_owned());
     let track_artist_refs = artist_refs(&artist, artist_names);
 
     let album_artist_names = one_or_many(tag, Field::AlbumArtist);
@@ -594,10 +663,9 @@ pub fn track_from_file(
         .as_deref()
         .map_or_else(Vec::new, |name| artist_refs(name, album_artist_names));
 
-    let album_name = clean(tag.and_then(Accessor::album))
-        .or_else(|| fallback.as_ref().and_then(|fb| fb.album.clone()))
-        .or_else(|| album_hint.map(str::to_owned))
-        .unwrap_or_default();
+    let tagged_album = clean(tag.and_then(Accessor::album))
+        .or_else(|| fallback.as_ref().and_then(|fb| fb.album.clone()));
+    let album_name = tagged_album.as_deref().or(album_hint).unwrap_or_default();
 
     let track_number = tag
         .and_then(Accessor::track)
@@ -620,7 +688,9 @@ pub fn track_from_file(
         })
         .unwrap_or(0);
 
-    let mut cover = extract_cover(tag, cache_dir);
+    let mut cover = tagged
+        .as_ref()
+        .and_then(|file| cover_from_tags(file, cache_dir));
     if cover.is_none()
         && let Some(ref fb) = fallback
         && let Some((ref data, ref mime)) = fb.cover_data
@@ -629,10 +699,12 @@ pub fn track_from_file(
     }
 
     let album_id = (!album_name.is_empty()).then(|| {
-        let owner = album_artist
-            .clone()
-            .unwrap_or_else(|| album_folder(path).to_string_lossy().into_owned());
-        album_id(&owner, &album_name)
+        let folder = album_folder(path).to_string_lossy();
+        let owner = match tagged_album {
+            Some(_) => album_artist.as_deref().unwrap_or(&folder),
+            None => &folder,
+        };
+        album_id(owner, album_name)
     });
     let release_date = tag
         .and_then(|tag| tag.date())
@@ -667,6 +739,11 @@ pub fn track_from_file(
         }
         (None, Some(fb)) => fb.musicbrainz.clone(),
         (None, None) => MusicBrainzRelease::default(),
+    };
+    let isrc = match (tag, &fallback) {
+        (Some(tag), _) => clean(tag.get_string(ItemKey::Isrc).map(Cow::Borrowed)),
+        (None, Some(fb)) => fb.isrc.clone(),
+        (None, None) => None,
     };
     let (genres, moods, bpm, languages, label) = match (tag, fallback) {
         (Some(tag), _) => {
@@ -706,7 +783,7 @@ pub fn track_from_file(
             album_artist: album_artist.as_deref().unwrap_or_default().into(),
             album_id: album_id.map(ItemId::local),
             cover: cover.map(Into::into),
-            duration,
+            duration: music::length(duration),
             added_at: modified_at(path),
             popularity: 0,
             explicit: false,
@@ -715,6 +792,7 @@ pub fn track_from_file(
             release_date,
             genres,
             meta: TrackMeta {
+                isrc,
                 moods,
                 bpm,
                 languages: languages.iter().map(|code| language_code(code)).collect(),
@@ -722,7 +800,8 @@ pub fn track_from_file(
                 ..TrackMeta::default()
             }
             .into(),
-        },
+        }
+        .fitted(),
         fingerprint: None,
         readable,
         album_artist,
@@ -731,6 +810,8 @@ pub fn track_from_file(
         release,
         label,
         musicbrainz_read: true,
+        isrc_read: true,
+        album_identity_current: Some(true),
     })
 }
 
@@ -763,6 +844,7 @@ pub fn album_from_tracks(
         .iter()
         .find_map(|track| track.cover.as_deref().map(str::to_owned));
     Album {
+        explicit: false,
         id: ItemId::local(id),
         name: name.to_owned(),
         artists,
@@ -777,6 +859,7 @@ pub fn album_from_tracks(
         copyrights: Vec::new(),
         added_at: tracks.iter().filter_map(|track| track.added_at).max(),
     }
+    .fitted()
 }
 
 /// The artists every track credits, in the first track's order. Tracks sharing nobody are
@@ -864,7 +947,7 @@ fn folder_cover(dir: &Path) -> Option<String> {
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.file_name().is_some_and(is_art))
+        .filter(|path| path.file_name().is_some_and(is_art) && path.is_file())
         .collect();
     cover_among(&images)
 }
@@ -915,6 +998,71 @@ pub(super) fn is_embedded(cover: &str, cache_dir: &Path) -> bool {
     cover.starts_with(&prefix)
 }
 
+/// The picture embedded in the file at `path`, copied into the cache, or `None` when the file
+/// has none or its tags cannot be read. Reading the tag alone is enough for the tag editor's
+/// preview, so no track is built from the file and no fallback metadata probe is run.
+pub(super) fn embedded_cover(path: &Path, cache_dir: &Path) -> Option<String> {
+    let tagged = Probe::open(path).ok()?.read().ok()?;
+    cover_from_tags(&tagged, cache_dir)
+}
+
+/// The first embedded picture any of a file's tags holds, copied into the cache: the
+/// primary tag's picture when it has one, otherwise the remaining tags in file order. A
+/// file can carry its picture in a secondary tag (an ID3v2 tag on a FLAC whose Vorbis
+/// comments lead), which a primary-tag-only read misses.
+fn cover_from_tags(tagged: &TaggedFile, cache_dir: &Path) -> Option<String> {
+    let primary = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let rest = tagged
+        .tags()
+        .iter()
+        .filter(|tag| !primary.is_some_and(|held| std::ptr::eq(*tag, held)));
+    primary
+        .iter()
+        .copied()
+        .chain(rest)
+        .find_map(|tag| extract_cover(Some(tag), cache_dir).or_else(|| ape_cover(tag, cache_dir)))
+}
+
+/// The front (or first) cover among an APE tag's binary items, copied into the cache.
+fn ape_cover(tag: &Tag, cache_dir: &Path) -> Option<String> {
+    if tag.tag_type() != TagType::Ape {
+        return None;
+    }
+    let ape = ApeTag::from(tag.clone());
+    let mut keys = vec!["Cover Art (Front)"];
+    keys.extend(
+        APE_PICTURE_TYPES
+            .iter()
+            .copied()
+            .filter(|key| *key != "Cover Art (Front)"),
+    );
+    keys.iter().find_map(|key| {
+        let ItemValue::Binary(bytes) = ape.get(key)?.value() else {
+            return None;
+        };
+        match Picture::from_ape_bytes(key, bytes) {
+            Ok(picture) => cache_picture(&picture, cache_dir),
+            // Lofty 0.26.0's APE picture parser rejects WebP, which the editor can embed.
+            Err(_) => {
+                let data = ape_image_bytes(bytes)?;
+                is_webp(data).then(|| cache_image_data(data, "webp", cache_dir))?
+            }
+        }
+    })
+}
+
+/// The image bytes of an APE cover item, after its NUL-terminated description.
+fn ape_image_bytes(bytes: &[u8]) -> Option<&[u8]> {
+    let split = bytes.iter().position(|&byte| byte == 0)?;
+    let data = &bytes[split + 1..];
+    (!data.is_empty()).then_some(data)
+}
+
+/// Whether `data` carries a RIFF/WEBP header.
+fn is_webp(data: &[u8]) -> bool {
+    data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP"
+}
+
 /// The picture in a file's tag, the front cover first, copied into the cache.
 fn extract_cover(tag: Option<&Tag>, cache_dir: &Path) -> Option<String> {
     let picture = tag.and_then(|tag| {
@@ -932,6 +1080,7 @@ fn cache_picture(picture: &Picture, cache_dir: &Path) -> Option<String> {
         Some(MimeType::Gif) => "gif",
         Some(MimeType::Bmp) => "bmp",
         Some(MimeType::Tiff) => "tiff",
+        Some(MimeType::Unknown(mime)) if mime.eq_ignore_ascii_case("image/webp") => "webp",
         _ => "jpg",
     };
 
@@ -951,6 +1100,8 @@ fn cache_image_data(data: &[u8], media_type_or_ext: &str, cache_dir: &Path) -> O
         "bmp"
     } else if media_type_or_ext.contains("tiff") {
         "tiff"
+    } else if media_type_or_ext.contains("webp") {
+        "webp"
     } else {
         "jpg"
     };
@@ -1059,6 +1210,17 @@ fn release_type<'a>(
         .then(|| ReleaseType::from_musicbrainz(types, compilation))
 }
 
+/// The release type of an album whose tags name none. Files bought from Apple carry it only at the
+/// end of the album name, as in `Rotoscope - Single`.
+pub fn named_type(name: &str) -> ReleaseType {
+    let name = name.trim();
+    match name.strip_prefix(music::editions::without_kind(name)) {
+        Some(" - Single") => ReleaseType::Single,
+        Some(" - EP") => ReleaseType::Ep,
+        _ => ReleaseType::Album,
+    }
+}
+
 /// Whether a flag tag such as `COMPILATION` or `TCMP` is set, which taggers write as `1`.
 fn flagged(value: &str) -> bool {
     matches!(value.trim(), "1" | "true" | "True" | "TRUE")
@@ -1121,6 +1283,7 @@ pub fn credits(path: &Path) -> Vec<Credit> {
                 section: None,
             }
         })
+        .map(Credit::fitted)
         .collect()
 }
 

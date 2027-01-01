@@ -3,10 +3,8 @@ members-empty = Inicie ou entre numa Sessão para ver quem está a ouvir consigo
 members-picked = Pôs na fila a música que está a tocar
 
 # login
-login-restoring = A verificar a sua sessão guardada…
 login-authorizing = A aguardar autorização no seu navegador…
 login-browser-confirmed = Sessão iniciada. Pode voltar ao Sonora.
-login-signed-in = Sessão iniciada como { $name }
 login-failed-title = Falha ao iniciar sessão
 login-window-title = Iniciar sessão no { $provider }
 login-problem-region = O Spotify não abrirá uma sessão a partir do país onde está. Inicie sessão a partir do seu país de origem ou altere o país na sua conta do Spotify.
@@ -62,10 +60,6 @@ login-library-title = Escolha uma biblioteca de música
 login-library-detail = Este servidor tem mais de uma biblioteca de música. Escolha qual o Sonora deve mostrar.
 login-choose-title = Iniciar sessão no { $provider }
 login-choose-detail = Escolha como iniciar sessão no { $provider }.
-login-providers = Serviços de música
-login-welcome-title = Bem-vindo ao Sonora
-login-welcome-detail = Pode adicionar mais serviços mais tarde nas Definições.
-login-or = ou
 login-offline-title = Offline
 login-offline-use = Continuar offline
 
@@ -105,8 +99,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } a seguir
 }
-user-playlists = Playlists públicas
-user-playlists-empty = Nenhuma playlist pública ainda
 
 # home page
 home-quick-picks = Escolhas rápidas
@@ -136,7 +128,6 @@ search-best-match = Melhor resultado
 search-no-matches = Nenhum resultado
 search-results = Resultados
 search-artists = Artistas
-search-albums-playlists = Álbuns e playlists
 search-tag = { $kind } ·
 search-saved =
     { $count ->

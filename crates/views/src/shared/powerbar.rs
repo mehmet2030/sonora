@@ -7,16 +7,15 @@ use gpui::{
 };
 use i18n::t;
 use input::{POWERBAR_CONTEXT, PowerbarDetails, PowerbarQueue};
-use state::{Hit, Picked as _, Playback, Search};
+use state::{Hit, Picked as _, Playback, PlaybackStatus, Search};
 use ui::{
     ActiveTheme as _, Button, Card, Cascade, Dismiss, Input, Kbd, Label, Scrollbar, Scroller,
-    SelectNext, SelectPrevious, Spinner, Sprung, Submit, Text, Unfold, blurring, corners, effects,
-    popover_fill, snapped,
+    SelectNext, SelectPrevious, Smooth as _, Spinner, Sprung, Submit, Text, Unfold, blurring,
+    corners, effects, popover_fill, snapped,
 };
 
 use crate::shared::hits::{HitActions as _, HitCard as _};
 use crate::shared::overlay::Overlay;
-use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
 
 /// How many results the powerbar lists, taken from the top of the ranked search.
@@ -104,7 +103,7 @@ impl Powerbar {
     ) -> Entity<Self> {
         if cx.try_global::<Installed>().is_none() {
             let bar = cx.new(|cx| {
-                let current_status = playback_status(&playback, cx);
+                let current_status = PlaybackStatus::of(playback.read(cx), cx);
 
                 let input = cx.new(|cx| {
                     Input::new("search-placeholder", cx)
@@ -137,9 +136,7 @@ impl Powerbar {
                 .detach();
 
                 cx.observe(&playback, |this: &mut Powerbar, playback, cx| {
-                    let current = playback_status(&playback, cx);
-                    if this.playback_status != current {
-                        this.playback_status = current;
+                    if this.playback_status.follow(playback.read(cx), cx) {
                         cx.notify();
                     }
                 })
@@ -360,21 +357,21 @@ impl Powerbar {
     }
 
     /// Whether `hit` is what plays right now, which turns its play button into pause.
-    fn playing(&self, hit: &Hit, cx: &App) -> bool {
+    fn playing(&self, hit: &Hit) -> bool {
         match hit {
-            Hit::Song(_) | Hit::Radio(_) => {
-                self.current(hit) && self.playback_status.1 == Some(true)
-            }
+            Hit::Song(_) | Hit::Radio(_) => hit
+                .plays()
+                .is_some_and(|id| self.playback_status.plays(&id)),
             _ => hit
                 .origin()
-                .is_some_and(|origin| self.playback.read(cx).engaged(&origin, cx)),
+                .is_some_and(|origin| self.playback_status.engaged(&origin)),
         }
     }
 
     /// Whether `hit` is the song or station loaded in the player now, playing or paused.
     fn current(&self, hit: &Hit) -> bool {
         hit.plays()
-            .is_some_and(|id| Some(id) == self.playback_status.0)
+            .is_some_and(|id| self.playback_status.holds(&id))
     }
 
     /// The card for one result, marked when the keyboard cursor rests on it and tinted when it
@@ -399,7 +396,10 @@ impl Powerbar {
                 card.aria_selected(true).aria_active_descendant()
             })
             .press(on_open)
-            .play(self.playing(hit, cx), on_play)
+            // an account plays nothing
+            .when(!matches!(hit, Hit::Account(_)), |card| {
+                card.play(self.playing(hit), on_play)
+            })
     }
 
     /// One row per result in the order the search ranked them, each wrapped in its entrance.
@@ -638,7 +638,7 @@ impl Render for Powerbar {
             .w_full()
             .flex()
             .flex_col()
-            .rounded(radius)
+            .smooth(radius)
             .border_1()
             .border_color(theme.border)
             .bg(popover_fill(cx))
@@ -697,7 +697,7 @@ impl Render for Powerbar {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(radius)
+                        .smooth(radius)
                         .backdrop_blur(FROST)
                         .opacity(fade * fade),
                 )

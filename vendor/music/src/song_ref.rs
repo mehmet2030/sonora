@@ -18,7 +18,7 @@ use crate::Track;
 pub struct Isrc(String);
 
 /// A song another listener can look up on their provider.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SongRef {
     /// The full title, as the sender's provider names it, version included.
     pub title: String,

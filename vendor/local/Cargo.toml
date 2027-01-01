@@ -8,11 +8,11 @@ license = "GPL-3.0-or-later"
 anyhow = "1.0"
 async-trait = "0.1"
 dirs = "7"
-engine = { git = "https://github.com/sonorahq/sonora-core", rev = "2af4bb22964c08fe05663b257f266e4142f8ee7c" }
+engine = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
 fastrand = "2.5"
 lofty = "0.26"
 log = "0.4"
-lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "2af4bb22964c08fe05663b257f266e4142f8ee7c" }
+lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
 music = { path = "../music" }
 percent-encoding = "2.3"
 ring = "0.17"
@@ -20,8 +20,8 @@ rodio = { version = "0.22", default-features = false, features = ["playback", "e
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
-sound = { git = "https://github.com/sonorahq/sonora-core", rev = "2af4bb22964c08fe05663b257f266e4142f8ee7c" }
-storage = { git = "https://github.com/sonorahq/sonora-core", rev = "2af4bb22964c08fe05663b257f266e4142f8ee7c" }
+sound = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
+storage = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
 symphonia = { version = "0.6.1", default-features = false, features = ["aac", "id3v2", "mkv", "ogg", "isomp4"] }
 tempfile = "3.27"
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "fs", "io-util", "macros", "process", "sync", "time"] }

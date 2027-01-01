@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, App, Context, DragMoveEvent, Pixels, Point, Render, SharedString, Window, div,
 };
 use i18n::{Language, t};
+use lyrics::Preference;
 use music::WritingSystem;
 use router::{Destination, SettingsPage, navigate};
 use state::translate::Provider;
@@ -17,8 +18,31 @@ use crate::shared::format::percent;
 use crate::shared::row_button::RowButton as _;
 
 use super::Row;
+use super::appearance::Typeface;
 use super::rows::Stepper;
 use super::{Group, SettingsView, Slot};
+
+/// The popover of the lyrics preference picker.
+const PREFERENCE: &str = "lyrics-preference";
+
+/// What the lyrics preference picker lists: the choice, its element id and the key of its name.
+const PREFERENCES: [(Preference, &str, &str); 3] = [
+    (
+        Preference::SourceOrder,
+        "lyrics-preference-source-order",
+        "settings-lyrics-preference-source-order",
+    ),
+    (
+        Preference::WordSynced,
+        "lyrics-preference-word-synced",
+        "settings-lyrics-preference-word-synced",
+    ),
+    (
+        Preference::Duets,
+        "lyrics-preference-duets",
+        "settings-lyrics-preference-duets",
+    ),
+];
 
 /// A lyrics source being dragged within the priority list. It draws as a chip under the cursor
 /// and changes the saved order only when dropped.
@@ -45,7 +69,11 @@ impl SettingsView {
         if self.settings.read(cx).romanized_lyrics() {
             display.push(Slot::RomanizedFirst);
         }
-        display.extend([Slot::PanelLyricsSize, Slot::FullscreenLyricsSize]);
+        display.extend([
+            Slot::LyricsFont,
+            Slot::PanelLyricsSize,
+            Slot::FullscreenLyricsSize,
+        ]);
         groups.push(Group::new("settings-group-display").rows(display));
         // The translation group stands on its own: the switch alone while translation is off,
         // the switch, the language, and the provider while the provider needs no key, and the
@@ -89,25 +117,40 @@ impl SettingsView {
 
     pub(super) fn lyrics_sources_groups(&self) -> Vec<Group> {
         vec![
-            Group::untitled().rows([Slot::WordSyncedFirst]),
+            Group::untitled().rows([Slot::LyricsPreference]),
             Group::new("settings-group-lyrics-order").rows([Slot::LyricsPriority]),
         ]
     }
 
-    pub(super) fn word_synced_first_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).lyrics_word_synced_first();
+    /// The kind of lyrics that comes before the order of the sources below it.
+    pub(super) fn lyrics_preference_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).lyrics_preference();
+        let current = PREFERENCES
+            .iter()
+            .find(|(preference, ..)| *preference == chosen)
+            .map_or_else(SharedString::default, |(.., name)| i18n::lookup(name, None));
 
-        Row::switch(
-            t!("settings-lyrics-word-synced-first"),
-            Switch::new("lyrics-word-synced-first", on).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.settings.update(cx, |settings, cx| {
-                        settings.set_lyrics_word_synced_first(!on, cx)
-                    });
-                },
-            )),
-        )
-        .into_any_element()
+        let picker = Picker::new(PREFERENCE, &self.popovers, current).items(PREFERENCES.map(
+            |(preference, id, name)| {
+                MenuItem::new(id, i18n::lookup(name, None))
+                    .selected(preference == chosen)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.set_lyrics_preference(preference, cx)
+                        });
+                        this.popovers.close();
+                        cx.notify();
+                    }))
+            },
+        ));
+
+        Row::picker(t!("settings-lyrics-preference"), picker).into_any_element()
+    }
+
+    pub(super) fn lyrics_font_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let picker = self.typeface_picker(Typeface::Lyrics, cx);
+
+        Row::new(Typeface::Lyrics.title(), picker).into_any_element()
     }
 
     pub(super) fn panel_lyrics_size_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -300,9 +343,8 @@ impl SettingsView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .text_color(theme.muted_foreground)
-                    .child(source_name(provider)),
+                    .child(ui::ClippedText::new("name", source_name(provider))),
             )
             .child(self.lyrics_source_switch(provider, false, cx))
             .into_any_element()
@@ -356,7 +398,12 @@ impl SettingsView {
                     .text_color(theme.muted_foreground)
                     .child(SharedString::from((index + 1).to_string())),
             )
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::ClippedText::new("name", name)),
+            )
             .children(switch)
             .on_drag(dragged, |dragged, position, _, cx| {
                 cx.new(|_| DraggedSource {

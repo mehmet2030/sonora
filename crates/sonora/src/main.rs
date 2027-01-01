@@ -109,16 +109,21 @@ fn main() -> ExitCode {
         single::Instance::Running => return ExitCode::SUCCESS,
         single::Instance::Failed => exit(1),
     };
-    // Only the instance that owns the socket may replace Sonora, never a hand-off to one that runs.
-    if state::start_staged(!args.is_empty()) {
-        return ExitCode::SUCCESS;
-    }
     // reqwest is built without a crypto provider, so a client built before this line panics.
     // Every client uses ring from here on. A second install only means another crate got there
     // first.
     rustls::crypto::ring::default_provider()
         .install_default()
         .ok();
+    // Only the instance that owns the socket may replace Sonora, never a hand-off to one that runs.
+    if state::start_staged(!args.is_empty()) {
+        return ExitCode::SUCCESS;
+    }
+
+    // A provider that is signed in to through a window has to name that window's engine itself.
+    if let Some(browser) = webview::agent() {
+        agent::browse(browser);
+    }
 
     let io = match state::Io::new() {
         Ok(io) => io,
@@ -138,6 +143,10 @@ fn main() -> ExitCode {
     app.on_reopen(show_window);
 
     app.run(move |cx: &mut App| {
+        #[cfg(debug_assertions)]
+        if let Some(branch) = option_env!("SONORA_BRANCH").filter(|name| !name.is_empty()) {
+            cx.set_global(views::BuildBranch(branch));
+        }
         #[cfg(target_os = "macos")]
         dock::install_icon();
         if let Err(error) = assets::Assets.load_fonts(cx) {
@@ -533,7 +542,12 @@ fn open_mini_player(cx: &mut App) {
             window_bounds: Some(placement),
             display_id,
             window_background: ui::backdrop(theme.blur_window, theme.transparent),
-            kind: WindowKind::Floating,
+            // On Windows the active window owns a floating one, and destroying the owner destroys
+            // both. The main window closes once the mini player opens, so it must not own it.
+            kind: match cfg!(target_os = "windows") {
+                true => WindowKind::Normal,
+                false => WindowKind::Floating,
+            },
             titlebar: Some(TitlebarOptions {
                 title: Some(i18n::t!("mini-player-title")),
                 appears_transparent: true,
@@ -560,7 +574,7 @@ fn open_mini_player(cx: &mut App) {
                     Sonora::global(cx).settings.read(cx).window_rounding(),
                 );
                 if let Some(handle) = platform_handle(window) {
-                    // GPUI's floating kind does not set the Windows topmost style.
+                    // GPUI does not set the Windows topmost style on a normal window.
                     let pinned = unsafe {
                         SetWindowPos(
                             handle,
@@ -680,6 +694,7 @@ fn open_window(cx: &mut App) -> gpui::Task<()> {
             #[cfg(windows)]
             window_title::install(window.window_handle(), cx);
             state::remember_window(window, cx);
+            ui::prepare_effects(window, cx);
             cx.new(|cx| Root::new(session, library, playback, queue, window, cx))
         },
     );

@@ -1,9 +1,7 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{
-    App, Div, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window, div, px, svg,
-};
-use ui::{ActiveTheme as _, Separator, Text, Theme};
+use gpui::{App, Div, IntoElement, Pixels, RenderOnce, SharedString, Window, div, px, svg};
+use ui::{ActiveTheme as _, Emphasis, Emphasized as _, Separator, Smooth as _, Text, Theme};
 
 const BADGE: Pixels = px(28.);
 /// The check in the badge of a step that is done.
@@ -45,7 +43,7 @@ impl RenderOnce for Steps {
                     .gap_3()
                     .w_full()
                     .min_w_0()
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .p_1()
                     .border_color(theme.border)
                     .child(
@@ -146,7 +144,7 @@ impl RenderOnce for Progress {
                                 true => theme.foreground,
                                 false => theme.muted_foreground,
                             })
-                            .when(here, |label| label.font_weight(FontWeight::MEDIUM))
+                            .when(here, |label| label.emphasis(Emphasis::Tag))
                             .child(label),
                     ),
             );
@@ -165,5 +163,5 @@ fn step_badge(theme: &Theme) -> Div {
         .items_center()
         .justify_center()
         .text_size(theme.text(Text::Small))
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Title)
 }

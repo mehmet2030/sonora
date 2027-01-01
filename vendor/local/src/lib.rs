@@ -111,7 +111,7 @@ impl LocalProvider {
             profile: UserProfile {
                 id: "local".to_owned(),
                 display_name: "Local Files".to_owned(),
-                avatar: None,
+                ..UserProfile::default()
             },
             // Files on disk: favorites are kept here, but nothing suggests a station and
             // nothing counts a play. A song's date is its file's, which says nothing about when
@@ -146,6 +146,10 @@ impl MusicProvider for LocalProvider {
     }
 
     fn track_from_path(&self, path: &Path) -> Option<Track> {
+        // opening a pipe waits for a writer that may never come
+        if !path.is_file() {
+            return None;
+        }
         let tagged = wire::track_from_file(path, None, None, &self.cache_dir)?;
         if !tagged.readable || !tagged.track.playable {
             return None;
@@ -191,7 +195,19 @@ impl MusicProvider for LocalProvider {
         }
         let bytes = std::fs::read(path).ok()?;
         let beside = path.parent().unwrap_or_else(|| Path::new(""));
-        Some(m3u::read(&bytes, beside))
+        let mut files = m3u::read(&bytes, beside);
+        // Windows signs in to a network share as soon as a file on it is opened, so a playlist
+        // someone sent may only name files on the share it lies on itself
+        let real = path.canonicalize().ok();
+        let shares = [
+            client::share_of(path),
+            real.as_deref().and_then(client::share_of),
+        ];
+        files.retain(|file| {
+            let share = client::share_of(file);
+            share.is_none() || shares.contains(&share)
+        });
+        Some(files)
     }
 
     fn listening_to(&self) -> &'static str {
@@ -239,4 +255,29 @@ impl MusicProvider for LocalProvider {
     }
 
     fn sign_out(&self) {}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A playlist someone sent can name a pipe, and opening one waits for a writer that never
+    /// comes.
+    #[test]
+    fn a_pipe_does_not_open_as_a_song() {
+        let folder = tempfile::tempdir().unwrap();
+        let pipe = folder.path().join("song.mp3");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let provider = LocalProvider::new(
+            folder.path().join("covers"),
+            Database::at(folder.path().join("state.sqlite")),
+            Cache::at(folder.path().join("cache.sqlite")),
+        );
+
+        let (done, opened) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(provider.track_from_path(&pipe).is_some()));
+        let opened = opened.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(opened, Ok(false));
+    }
 }

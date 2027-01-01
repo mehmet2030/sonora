@@ -1,5 +1,16 @@
-//! The rows of a lyrics sheet that stand still, each drawn as a cached view of its own, so a
-//! frame of the karaoke sweep replays the settled verses rather than building them again.
+//! The rows of a lyrics sheet, each drawn as a cached view of its own, so a frame of the karaoke
+//! sweep replays the settled verses rather than building them again.
+//!
+//! What a frame draws is decided on four levels, and one that has nothing new replays with all
+//! the levels under it:
+//!
+//! - the sheet stays out of the frame while [`Stirs::only_sweeps`](super::stirs::Stirs) holds and
+//!   has the sung rows follow the song by themselves,
+//! - its body replays while [`BodyPlan::alike`](super::body::BodyPlan) finds the same rows at the
+//!   same places, leaving out where the sung ones stand in the song,
+//! - a row replays while its [`RowLook`] is the same and it stands still or is sung in place,
+//!   which [`Standing`](super::body::Standing) says,
+//! - a word of a sung row replays while the letters in its look are the same.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -24,8 +35,6 @@ pub(super) struct RowLook {
     pub(super) active: bool,
     pub(super) growing: bool,
     pub(super) shrinking: bool,
-    /// The departure a verse leaving the lead dims its lanes with.
-    pub(super) dimming: Option<u64>,
     pub(super) line_has_ended: bool,
     pub(super) primary_karaoke: bool,
     pub(super) size: Pixels,
@@ -33,8 +42,9 @@ pub(super) struct RowLook {
     pub(super) paint: Hsla,
     pub(super) sung: Sung,
     pub(super) touch: Touch,
-    /// How the lanes under the line come in or go out, by tag, take and whether they animate.
-    pub(super) fade: Option<(&'static str, u64, bool)>,
+    /// How far the voices behind the line show, from 0 to 1, or `None` for a line without any or
+    /// far from the lead.
+    pub(super) lanes: Option<f32>,
     pub(super) softness: f32,
     pub(super) row_blur: Pixels,
     /// How far the line has come in on a better sheet that rewrote it, 1 once it stands.
@@ -92,14 +102,13 @@ impl PartialEq for RowLook {
             && self.active == other.active
             && self.growing == other.growing
             && self.shrinking == other.shrinking
-            && self.dimming == other.dimming
             && self.line_has_ended == other.line_has_ended
             && self.primary_karaoke == other.primary_karaoke
             && self.size == other.size
             && self.tint == other.tint
             && self.paint == other.paint
             && self.touch == other.touch
-            && self.fade == other.fade
+            && self.lanes == other.lanes
             && self.softness == other.softness
             && self.row_blur == other.row_blur
             && self.shown == other.shown
@@ -177,6 +186,12 @@ impl VerseRow {
         self.fresh
     }
 
+    /// Moves a sung row on to `position`, with everything else about it as it was.
+    pub(super) fn sing(&mut self, position: Duration) {
+        self.look.position = Some(position);
+        self.fresh = true;
+    }
+
     /// Hands the row what to draw, and answers whether that changed since it last rendered.
     pub(super) fn set_look(&mut self, look: &RowLook) -> bool {
         self.fresh |= self.look != *look;
@@ -193,7 +208,12 @@ impl Render for VerseRow {
         };
         let look = self.look;
         sheet
-            .update(cx, |sheet, cx| sheet.verse_line(&look, window, cx))
+            .update(cx, |sheet, cx| {
+                if look.position.is_some() {
+                    sheet.sing_on(window, cx);
+                }
+                sheet.verse_line(&look, window, cx)
+            })
             .into_any_element()
     }
 }

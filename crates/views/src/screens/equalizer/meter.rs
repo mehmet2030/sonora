@@ -1,9 +1,12 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, FontWeight, Render, SharedString, Window, div, svg};
+use gpui::{AnyElement, App, Context, Entity, Render, SharedString, Window, div, svg};
 use i18n::t;
 use state::{Change, Equalizer, FLOAT_BITS, OutputLevel, Signal};
-use ui::{ActiveTheme as _, Button, Label, LevelMeter, Perch, Text, Tipped as _};
+use ui::{
+    ActiveTheme as _, Button, Emphasis, Emphasized as _, Label, LevelMeter, Perch, Text,
+    Tipped as _,
+};
 
 use super::rows::figure;
 
@@ -165,7 +168,11 @@ impl OutputMeter {
                         .flex_none()
                         .text_color(color),
                 )
-                .child(div().min_w_0().truncate().child(text))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(ui::ClippedText::new("text", text).quiet(true)),
+                )
                 .tip_label(tip, Perch::Below)
                 .into_any_element(),
         )
@@ -213,14 +220,14 @@ impl Render for OutputMeter {
                     .spoken("equalizer-overload")
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
+                    .emphasis(Emphasis::Tag)
                     .text_color(theme.danger),
                 )
                 .when(warning.fixable, |this| {
                     this.child(
                         Button::new("equalizer-lower-preamp")
                             .small()
-                            .outline()
+                            .secondary()
                             .flex_none()
                             .label(t!("equalizer-lower-preamp"))
                             .on_click(cx.listener(|this, _, _, cx| {

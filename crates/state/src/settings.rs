@@ -31,13 +31,14 @@ use archive::files::replace;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::WindowDecorations;
 use gpui::{
-    App, Bounds, Context, DisplayId, EventEmitter, Pixels, Size, Subscription, Task, Window,
+    App, Bounds, Context, DisplayId, EventEmitter, Hsla, Pixels, Size, Subscription, Task, Window,
     WindowBounds, point, px, size,
 };
 use logic::lyrics::sources::{
     LYRICS_SOURCES, RomanizationScripts, lyrics_priority, place_lyrics_provider,
 };
 use logic::queue::gap_target;
+use lyrics::Preference;
 use lyrics::romanize::{Reading, Scripts};
 use music::{AUDIO_EXTENSIONS, Codec, Quality, Transcode, WritingSystem};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
@@ -50,7 +51,7 @@ use ui::{
 
 use crate::panels::{Item, Panels, StoredPanels};
 use crate::pins::PinSort;
-use crate::queue::Resume;
+use crate::queue::{KeptQueues, Owner, Resume};
 use crate::translate::Provider;
 use crate::updates::{Channel, updates_itself};
 use crate::{Hit, Outcome, Repeat, Shuffle, Sonora, Toasts};
@@ -288,6 +289,8 @@ pub enum SideTab {
     Members,
     /// The listeners' comments on the song playing, on a provider that keeps them.
     Comments,
+    /// The friends of the listener's Sonora account and what they play.
+    Friends,
 }
 
 /// The views of the fullscreen player the visualizer is drawn in. Only the cover has it by
@@ -302,13 +305,14 @@ pub struct VisualizerScreens {
 
 impl VisualizerScreens {
     /// Whether the visualizer is drawn while the fullscreen player shows `panel`, which is the
-    /// cover alone when there is none. The members and comments panels never show there.
+    /// cover alone when there is none. The members, comments and friends panels
+    /// never show there.
     pub fn contains(self, panel: Option<SideTab>) -> bool {
         match panel {
             None => self.cover,
             Some(SideTab::Lyrics) => self.lyrics,
             Some(SideTab::Queue) => self.queue,
-            Some(SideTab::Members | SideTab::Comments) => false,
+            Some(SideTab::Members | SideTab::Comments | SideTab::Friends) => false,
         }
     }
 
@@ -317,7 +321,7 @@ impl VisualizerScreens {
             None => self.cover = shown,
             Some(SideTab::Lyrics) => self.lyrics = shown,
             Some(SideTab::Queue) => self.queue = shown,
-            Some(SideTab::Members | SideTab::Comments) => {}
+            Some(SideTab::Members | SideTab::Comments | SideTab::Friends) => {}
         }
     }
 }
@@ -409,6 +413,8 @@ const SAVE_DELAY: Duration = Duration::from_millis(300);
 const RUNTIME: &str = "runtime";
 /// The `app_state` row of the resumed track's position, newer than the runtime state's own.
 const RESUME_POSITION: &str = "resume_position";
+/// The `app_state` row of the queues kept for accounts other than the one in use.
+const PARKED_QUEUES: &str = "parked_queues";
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
 const SAVE_RETRIES: usize = 3;
 /// How long the watcher waits for files to go quiet before reading them.
@@ -465,6 +471,7 @@ struct Values {
     lyrics: Lyrics,
     spotify: Spotify,
     sessions: Sessions,
+    account: SonoraAccount,
     discord: Discord,
     scrobbling: Scrobbling,
     /// What every slot of the title bar, the sidebar and the player bar holds, once the
@@ -519,12 +526,16 @@ struct Updates {
 struct Appearance {
     theme: String,
     adaptive_theme: bool,
+    /// Whether the theme wears the system's accent colour in place of its own.
+    system_accent: bool,
     ambient: bool,
     ambient_motion: bool,
     icons: String,
     rounding: String,
     /// How tall table rows stand, by its id. See `RowSize`.
     row_size: String,
+    /// What the account button in the title bar shows, by its id. See `AccountIcon`.
+    account_icon: String,
     /// How wide pages stretch on a wide window, by its id. See `PageWidth`.
     page_width: String,
     /// Whether each home section renders inside its own rounded card.
@@ -611,6 +622,8 @@ struct PlayerBar {
     /// Whether the player bar's right clock counts down what is left of the track instead of
     /// showing its length.
     time_left: bool,
+    /// How the seek line and the volume slider draw, by its id. See `SeekBarStyle`.
+    seek_style: String,
 }
 
 /// The `[visualizer]` table: the visualizer.
@@ -652,7 +665,7 @@ struct Output {
     /// The buffer to ask the output device for, in frames, or `None` for Sonora's own. A device
     /// that does not allow it gets the nearest it does.
     buffer: Option<u32>,
-    /// Whether a direct output device is switched to the sample rate of each track that plays.
+    /// Whether an output device that can is switched to the sample rate of each track that plays.
     match_rate: bool,
 }
 
@@ -728,6 +741,8 @@ struct Lyrics {
     /// come from. The source order then only settles lyrics of the same kind. It took a new key
     /// when it came on by default, so settings saved while it was off pick up the new default.
     prefer_word_synced: bool,
+    /// Whether lyrics that tell the singers apart are shown ahead of the word-synced ones too.
+    prefer_duets: bool,
     local_files: bool,
     karaoke: bool,
     blur: bool,
@@ -736,6 +751,8 @@ struct Lyrics {
     romanized: bool,
     /// Whether the romanization is the main line, over the original text.
     romanized_first: bool,
+    /// The font the lyrics are set in, or `auto` for the one the interface uses.
+    font: String,
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
@@ -773,6 +790,14 @@ struct Sessions {
     server: String,
 }
 
+/// The `[account]` table: the listener's Sonora account.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct SonoraAccount {
+    /// Whether this app takes part in Sonora Remote.
+    remote: bool,
+}
+
 /// The `[discord]` table: the Discord status.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -803,6 +828,8 @@ struct Discord {
 struct Scrobbling {
     /// Linked scrobbling services, by slug, that the user switched off. Their link stays.
     off: BTreeSet<String>,
+    /// Scrobbling services, by slug, that receive confirmed track likes and unlikes.
+    forward_favorites: BTreeSet<String>,
     /// Providers, by slug, whose plays stay out of the linked scrobbling services. Some of them
     /// scrobble to Last.fm on their own, and with both on every listen is counted twice.
     skip_providers: BTreeSet<String>,
@@ -860,6 +887,44 @@ impl PlayerBarLayout {
     }
 }
 
+/// How the seek line of the playing song and the volume slider beside it draw, everywhere the
+/// song's progress shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SeekBarStyle {
+    /// A bar with round ends that swells under the pointer that holds it.
+    #[default]
+    Fluid,
+    /// A thin track with a round thumb on it.
+    Classic,
+}
+
+impl SeekBarStyle {
+    pub const ALL: [Self; 2] = [Self::Fluid, Self::Classic];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Fluid => "fluid",
+            Self::Classic => "classic",
+        }
+    }
+
+    /// The label's Fluent key, resolved by the view when it renders the style cards.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Fluid => "settings-seek-bar-style-fluid",
+            Self::Classic => "settings-seek-bar-style-classic",
+        }
+    }
+
+    /// Reads a saved style id, taking the default for missing or unknown choices.
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "classic" => Self::Classic,
+            _ => Self::Fluid,
+        }
+    }
+}
+
 /// When the player bar floats over the page as a rounded island rather than running along the
 /// window's foot. The island holds the chosen layout, and a window without room for it keeps
 /// the bar whatever the choice.
@@ -899,6 +964,53 @@ impl PlayerBarIsland {
             "wide" => Self::Wide,
             "fits" => Self::Fits,
             _ => Self::Off,
+        }
+    }
+}
+
+/// What the account button in the title bar shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccountIcon {
+    /// The same person icon for every account. Its saved id is from when it was the default.
+    Person,
+    /// The logo of the provider in use, in the color of the icons beside it.
+    #[default]
+    Provider,
+    /// The picture of the account at the provider in use.
+    Profile,
+    /// The picture of the Sonora account.
+    Sonora,
+}
+
+impl AccountIcon {
+    pub const ALL: [Self; 4] = [Self::Person, Self::Provider, Self::Profile, Self::Sonora];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Person => "default",
+            Self::Provider => "provider",
+            Self::Profile => "profile",
+            Self::Sonora => "sonora",
+        }
+    }
+
+    /// The segment's Fluent key, resolved by the view when it renders the choice.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Person => "settings-account-icon-person",
+            Self::Provider => "settings-account-icon-provider",
+            Self::Profile => "settings-account-icon-profile",
+            Self::Sonora => "settings-account-icon-sonora",
+        }
+    }
+
+    /// Reads a saved choice, taking the default for missing or unknown ones.
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "default" => Self::Person,
+            "profile" => Self::Profile,
+            "sonora" => Self::Sonora,
+            _ => Self::Provider,
         }
     }
 }
@@ -1013,11 +1125,13 @@ impl Default for Appearance {
         Self {
             theme: "dark".to_owned(),
             adaptive_theme: false,
+            system_accent: false,
             ambient: true,
             ambient_motion: true,
             icons: icons::BASE.to_owned(),
             rounding: Rounding::Rounded.id().to_owned(),
             row_size: RowSize::default().id().to_owned(),
+            account_icon: AccountIcon::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
             bento: false,
             sidebar_collapsed_icons: true,
@@ -1076,6 +1190,7 @@ impl Default for PlayerBar {
             island_page: true,
             transparent: true,
             time_left: false,
+            seek_style: SeekBarStyle::default().id().to_owned(),
         }
     }
 }
@@ -1132,12 +1247,14 @@ impl Default for Lyrics {
             },
             priority: lyrics_priority(&[]),
             prefer_word_synced: true,
+            prefer_duets: false,
             local_files: true,
             karaoke: true,
             blur: true,
             scroll_plain: true,
             romanized: true,
             romanized_first: false,
+            font: system_font(),
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
@@ -1157,6 +1274,12 @@ impl Default for Spotify {
             connect_name: ConnectName::Both,
             connect_custom_name: String::new(),
         }
+    }
+}
+
+impl Default for SonoraAccount {
+    fn default() -> Self {
+        Self { remote: true }
     }
 }
 
@@ -1194,6 +1317,7 @@ impl Default for Scrobbling {
     fn default() -> Self {
         Self {
             off: BTreeSet::new(),
+            forward_favorites: BTreeSet::new(),
             skip_providers: BTreeSet::new(),
             percent: scrobble::Threshold::default().percent,
             four_minutes: scrobble::Threshold::default().full_play,
@@ -1242,6 +1366,10 @@ struct StateValues {
     /// build reads its own default instead of failing on a null.
     #[serde(skip_serializing_if = "Option::is_none")]
     provider: Option<String>,
+    /// The account each slot was signed in to last, by slug, for telling whether another device uses
+    /// the same one.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    accounts: HashMap<String, String>,
     tables: HashMap<String, Layout>,
     sorting: HashMap<String, Option<Sorting>>,
     filters: HashMap<String, HashMap<String, FilterValue>>,
@@ -1251,7 +1379,10 @@ struct StateValues {
     sidebar_full_library: bool,
     sidebar_pin_sort: String,
     sidebar_pin_reversed: bool,
-    resume: Option<Resume>,
+    friends_feed_open: bool,
+    /// The saved queues, of which this value holds the live one.
+    #[serde(rename = "resume")]
+    queues: KeptQueues,
     window: Option<Frame>,
     mini_player: Option<Frame>,
     system_theme: String,
@@ -1269,6 +1400,8 @@ struct StateValues {
     /// Whether the tag editor puts back the dates of the files it rewrites, as the listener
     /// last left its checkbox.
     keep_tag_dates: bool,
+    /// Whether the listener went through the setup, after which only its first page comes back.
+    onboarded: bool,
 }
 
 impl Default for StateValues {
@@ -1287,6 +1420,7 @@ impl Default for StateValues {
             repeat: Repeat::Off,
             radio: true,
             provider: None,
+            accounts: HashMap::new(),
             tables: HashMap::new(),
             sorting: HashMap::new(),
             filters: HashMap::new(),
@@ -1296,7 +1430,8 @@ impl Default for StateValues {
             sidebar_full_library: false,
             sidebar_pin_sort: String::new(),
             sidebar_pin_reversed: false,
-            resume: None,
+            friends_feed_open: true,
+            queues: KeptQueues::default(),
             window: None,
             mini_player: None,
             system_theme: ThemeKind::Dark.id().to_owned(),
@@ -1306,6 +1441,7 @@ impl Default for StateValues {
             equalizer_advanced: false,
             equalizer_scratch: None,
             keep_tag_dates: false,
+            onboarded: false,
         }
     }
 }
@@ -1320,22 +1456,26 @@ struct StateStore {
     staged: Mutex<Staged>,
 }
 
-/// The state waiting to be written: the encoded runtime state, and the position the resumed
-/// track has moved to since it was encoded.
+/// The state waiting to be written: the encoded runtime state, the parked queues when they changed
+/// along with it, and the position the resumed track has moved to since it was encoded.
 #[derive(Default)]
 struct Staged {
     runtime: Option<String>,
+    parked: Option<String>,
     position: Option<f32>,
 }
 
 impl Staged {
     fn is_empty(&self) -> bool {
-        self.runtime.is_none() && self.position.is_none()
+        self.runtime.is_none() && self.parked.is_none() && self.position.is_none()
     }
 
     /// Puts back what a failed write took, under anything newer staged meanwhile. A newer
     /// runtime state carries a newer position too.
     fn restore(&mut self, failed: Staged) {
+        if self.parked.is_none() {
+            self.parked = failed.parked;
+        }
         if self.runtime.is_some() {
             return;
         }
@@ -1373,7 +1513,8 @@ impl StateStore {
     /// The runtime state, with the resumed track at the position saved after it. A database
     /// from before the position had a row of its own has the position in the blob alone.
     fn load(&self) -> Result<Option<StateValues>> {
-        let (encoded, position): (Option<String>, Option<String>) = self.with(|connection| {
+        type Row = Option<String>;
+        let (encoded, position, parked): (Row, Row, Row) = self.with(|connection| {
             let value = |key: &str| {
                 connection
                     .query_row(
@@ -1384,30 +1525,40 @@ impl StateStore {
                     .optional()
                     .context("cannot read app state")
             };
-            Ok((value(RUNTIME)?, value(RESUME_POSITION)?))
+            Ok((
+                value(RUNTIME)?,
+                value(RESUME_POSITION)?,
+                value(PARKED_QUEUES)?,
+            ))
         })?;
         let Some(encoded) = encoded else {
             return Ok(None);
         };
         let mut state: StateValues =
             serde_json::from_str(&encoded).context("cannot decode app state")?;
-        if let (Some(resume), Some(position)) = (
-            state.resume.as_mut(),
-            position.and_then(|position| position.parse().ok()),
-        ) {
-            resume.position = position;
+        state.queues = state.queues.joined_by(parked.as_deref());
+        if let Some(position) = position.and_then(|position| position.parse().ok()) {
+            state.queues.set_position(position);
         }
         Ok(Some(state))
     }
 
     /// Encodes `state` as the next value to write, replacing one no writer has taken yet. It
-    /// carries the position, so a position staged before it is dropped.
-    fn stage(&self, state: &StateValues) -> Result<()> {
+    /// carries the position, so a position staged before it is dropped. Parked queues that changed
+    /// are staged with it, so a queue is never written as gone from one place before the other.
+    fn stage(&self, state: &mut StateValues) -> Result<()> {
         let encoded = serde_json::to_string(state).context("cannot encode app state")?;
-        *lock(&self.staged) = Staged {
-            runtime: Some(encoded),
-            position: None,
-        };
+        let parked = state
+            .queues
+            .unsaved()
+            .transpose()
+            .context("cannot encode the parked queues")?;
+        let mut staged = lock(&self.staged);
+        staged.runtime = Some(encoded);
+        staged.position = None;
+        if parked.is_some() {
+            staged.parked = parked;
+        }
         Ok(())
     }
 
@@ -1433,7 +1584,7 @@ impl StateStore {
     }
 
     #[cfg(test)]
-    fn save(&self, state: &StateValues) -> Result<()> {
+    fn save(&self, state: &mut StateValues) -> Result<()> {
         self.stage(state)?;
         self.write_staged()
     }
@@ -1454,6 +1605,8 @@ pub struct AppSettings {
     themes: Vec<ThemeVariant>,
     /// The bundled themes and `themes`, grouped the way the Appearance page lists them.
     families: Vec<ThemeFamily>,
+    /// The accent colour the system last reported, `None` while it reports none.
+    system_accent_colour: Option<Hsla>,
     store: Arc<StateStore>,
     save: Option<Task<()>>,
     save_state: Option<Task<()>>,
@@ -1519,6 +1672,13 @@ impl AppSettings {
     /// Loads from the standard config and data paths.
     pub fn load(database: Database) -> Self {
         Self::load_from(settings_path(), StateStore::new(database))
+    }
+
+    /// Loads from `folder` instead, for a test that needs settings of its own.
+    #[cfg(test)]
+    pub(crate) fn kept_in(folder: &Path) -> Self {
+        let database = Database::at(folder.join("state.sqlite"));
+        Self::load_from(folder.join("settings.toml"), StateStore::new(database))
     }
 
     /// A missing or unreadable `state.sqlite` row yields the default runtime state. Without a
@@ -1615,6 +1775,7 @@ impl AppSettings {
             save_profiles: None,
             themes,
             families,
+            system_accent_colour: None,
             store: Arc::new(store),
             save: None,
             save_state: None,
@@ -1707,7 +1868,7 @@ impl AppSettings {
         &self.values.spotify.connect_custom_name
     }
 
-    /// Whether the player bar holds the Sessions button.
+    /// Whether any bar holds the Sessions button.
     pub fn sessions_button(&self) -> bool {
         self.panels().holds(Item::Sessions)
     }
@@ -1718,6 +1879,12 @@ impl AppSettings {
             Some(stored) => Panels::read(stored),
             None => Panels::default(),
         }
+    }
+
+    /// Whether this app takes part in Sonora Remote, by which the listener's devices share one playback and control
+    /// each other.
+    pub fn sonora_remote(&self) -> bool {
+        self.values.account.remote
     }
 
     /// Whether Sonora Sessions go through the official server.
@@ -1787,7 +1954,7 @@ impl AppSettings {
         self.values.discord.sonora_button
     }
 
-    /// Whether the Discord status carries a button that opens the track on its provider.
+    /// Whether the Discord status carries a button that opens the track on sono.rs.
     pub fn discord_provider_button(&self) -> bool {
         self.values.discord.provider_button
     }
@@ -1886,9 +2053,14 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// Whether lyrics timed word by word are shown ahead of any others, whatever their source.
-    pub fn lyrics_word_synced_first(&self) -> bool {
-        self.values.lyrics.prefer_word_synced
+    /// The kind of lyrics shown ahead of any others, whatever their source.
+    pub fn lyrics_preference(&self) -> Preference {
+        let lyrics = &self.values.lyrics;
+        match (lyrics.prefer_duets, lyrics.prefer_word_synced) {
+            (true, _) => Preference::Duets,
+            (false, true) => Preference::WordSynced,
+            (false, false) => Preference::SourceOrder,
+        }
     }
 
     pub fn lyrics_provider_enabled(&self, provider: &str) -> bool {
@@ -1929,6 +2101,11 @@ impl AppSettings {
             },
             romanized_first: self.romanized_first(),
         }
+    }
+
+    /// The font picked for the lyrics, or [`SYSTEM_FONT`] while they follow the interface's.
+    pub fn lyrics_font(&self) -> &str {
+        &self.values.lyrics.font
     }
 
     pub fn panel_lyrics_scale(&self) -> f32 {
@@ -2068,11 +2245,13 @@ impl AppSettings {
     }
 
     /// The language lyrics are translated into, as a BCP 47 tag: the chosen language,
-    /// or the app language when none is chosen.
+    /// or the app language when none is chosen. A stored value that names no language
+    /// Sonora ships -- Settings shows it as the app language -- targets the app
+    /// language too, never the unknown value itself.
     pub fn translation_target(&self) -> String {
-        match self.values.lyrics.translation_language.trim() {
-            "" => i18n::language().id().to_owned(),
-            language => language.to_owned(),
+        match i18n::Language::from_id(self.values.lyrics.translation_language.trim()) {
+            Some(language) => language.id().to_owned(),
+            None => i18n::language().id().to_owned(),
         }
     }
 
@@ -2146,6 +2325,11 @@ impl AppSettings {
     /// Whether listens go to the scrobbling service with this slug once it is linked.
     pub fn scrobbling_on(&self, service: &str) -> bool {
         !self.values.scrobbling.off.contains(service)
+    }
+
+    /// Whether the listener opted in to sharing favorite changes with this service.
+    pub fn forwards_favorites(&self, service: &str) -> bool {
+        self.values.scrobbling.forward_favorites.contains(service)
     }
 
     /// How much of a track has to play before it is scrobbled, with the percent held within
@@ -2318,6 +2502,11 @@ impl AppSettings {
         self.values.appearance.adaptive_theme
     }
 
+    /// Whether the theme wears the system's accent colour in place of its own.
+    pub fn system_accent(&self) -> bool {
+        self.values.appearance.system_accent
+    }
+
     /// The arrangement of the workspace's playback controls. Unknown saved ids use Classic, and
     /// so does Compact while the bar may float as an island, which is as low in every layout.
     /// Compact stays saved and comes back once the island is off.
@@ -2355,6 +2544,11 @@ impl AppSettings {
     /// Whether the player bar shows the time left in the track where it would show its length.
     pub fn player_bar_time_left(&self) -> bool {
         self.values.player_bar.time_left
+    }
+
+    /// How the seek line and the volume slider draw. Unknown saved ids use the default.
+    pub fn seek_bar_style(&self) -> SeekBarStyle {
+        SeekBarStyle::from_id(&self.values.player_bar.seek_style)
     }
 
     /// Whether fullscreen paints the ambient background sampled from the cover.
@@ -2409,6 +2603,11 @@ impl AppSettings {
     /// How tall table rows stand. An unknown saved id reads as standard.
     pub fn row_size(&self) -> RowSize {
         RowSize::from_id(&self.values.appearance.row_size)
+    }
+
+    /// What the account button in the title bar shows. Unknown saved ids use the default.
+    pub fn account_icon(&self) -> AccountIcon {
+        AccountIcon::from_id(&self.values.appearance.account_icon)
     }
 
     /// How wide pages stretch on a wide window. An unknown saved id reads as centred.
@@ -2481,6 +2680,7 @@ impl AppSettings {
             blur_window: self.blur_window(),
             tint: None,
             tint_secondary: None,
+            accent: self.system_accent_colour.filter(|_| self.system_accent()),
         }
     }
 
@@ -2723,15 +2923,6 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_sessions_button(&mut self, shown: bool, cx: &mut Context<Self>) {
-        let mut panels = self.panels();
-        match shown {
-            true => _ = panels.show(Item::Sessions),
-            false => panels.hide(Item::Sessions),
-        }
-        self.set_panels(panels, cx);
-    }
-
     pub fn set_panels(&mut self, panels: Panels, cx: &mut Context<Self>) {
         let stored = Some(panels.stored());
         if self.values.panels == stored {
@@ -2744,6 +2935,11 @@ impl AppSettings {
     /// Puts the bars back the way a first run has them.
     pub fn reset_panels(&mut self, cx: &mut Context<Self>) {
         self.values.panels = None;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_sonora_remote(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.values.account.remote = on;
         self.schedule_save(cx);
     }
 
@@ -2892,8 +3088,9 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_lyrics_word_synced_first(&mut self, first: bool, cx: &mut Context<Self>) {
-        self.values.lyrics.prefer_word_synced = first;
+    pub fn set_lyrics_preference(&mut self, preference: Preference, cx: &mut Context<Self>) {
+        self.values.lyrics.prefer_word_synced = preference != Preference::SourceOrder;
+        self.values.lyrics.prefer_duets = preference == Preference::Duets;
         self.schedule_save(cx);
     }
 
@@ -2919,6 +3116,17 @@ impl AppSettings {
 
     pub fn set_romanized_first(&mut self, first: bool, cx: &mut Context<Self>) {
         self.values.lyrics.romanized_first = first;
+        self.schedule_save(cx);
+    }
+
+    /// Sets the lyrics in `font`, or in the interface's when it is [`SYSTEM_FONT`].
+    pub fn set_lyrics_font(&mut self, font: impl Into<String>, cx: &mut Context<Self>) {
+        let font = font.into();
+        if self.values.lyrics.font == font {
+            return;
+        }
+        self.values.lyrics.font = font;
+        cx.refresh_windows();
         self.schedule_save(cx);
     }
 
@@ -3132,6 +3340,18 @@ impl AppSettings {
         }
     }
 
+    /// Turns sharing favorite changes with one scrobbling service on or off.
+    pub fn set_forwards_favorites(&mut self, service: &str, on: bool, cx: &mut Context<Self>) {
+        let services = &mut self.values.scrobbling.forward_favorites;
+        let changed = match on {
+            true => services.insert(service.to_owned()),
+            false => services.remove(service),
+        };
+        if changed {
+            self.schedule_save(cx);
+        }
+    }
+
     pub fn table(&self, table: &str) -> Layout {
         self.state.tables.get(table).cloned().unwrap_or_default()
     }
@@ -3200,34 +3420,59 @@ impl AppSettings {
         gather(&self.state.pinned, slugs)
     }
 
-    pub fn resume(&self) -> Option<&Resume> {
-        self.state.resume.as_ref()
+    /// The queue saved for `owner`, whether it is the live one or parked.
+    pub(crate) fn queue_of(&self, owner: &Owner) -> Option<&Resume> {
+        self.state.queues.of(owner)
     }
 
-    /// Records where playback picks up on the next launch. See `carry` for what survives. Saves
-    /// quietly, since only startup reads it and every queue edit and track change calls this.
-    pub fn set_resume(&mut self, resume: Option<Resume>, cx: &mut Context<Self>) {
-        let mut resume = resume;
-        if let Some(next) = resume.as_mut() {
-            carry(self.state.resume.as_ref(), next);
+    /// Whether the live queue can be that of `owner`.
+    pub(crate) fn live_queue_fits(&self, owner: &Owner) -> bool {
+        self.state.queues.live_fits(owner)
+    }
+
+    /// How far into its current song the live queue stopped, in seconds.
+    pub(crate) fn resume_position(&self) -> f32 {
+        self.state.queues.position().unwrap_or_default()
+    }
+
+    /// Records the queue `owner` comes back to, at the position already saved for the same song.
+    /// Saves quietly, since only a switch or a launch reads it and every queue edit and track
+    /// change calls this.
+    pub(crate) fn set_resume(
+        &mut self,
+        owner: Owner,
+        resume: Option<Resume>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.queues.record(owner, resume) {
+            self.save_state_quietly(cx);
         }
-        if self.state.resume == resume {
-            return;
-        }
-        self.state.resume = resume;
+    }
+
+    /// Sets the live queue aside for its owner to come back to.
+    pub(crate) fn park_queue(&mut self, cx: &mut Context<Self>) {
+        self.state.queues.park();
+        self.save_state_quietly(cx);
+    }
+
+    /// Makes the queue saved for `owner` the live one, parking the one of anybody else.
+    pub(crate) fn take_queue(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        self.state.queues.take(owner);
+        self.save_state_quietly(cx);
+    }
+
+    /// Drops every queue saved for the account slot `slug`.
+    pub(crate) fn forget_queues(&mut self, slug: &str, cx: &mut Context<Self>) {
+        self.state.queues.forget(slug);
         self.save_state_quietly(cx);
     }
 
     /// Saves quietly, since playback calls this every few seconds while it plays. Only the
     /// position is written, not the whole state with the queue it carries.
     pub fn set_resume_position(&mut self, position: f32, cx: &mut Context<Self>) {
-        let Some(resume) = self.state.resume.as_mut() else {
-            return;
-        };
-        if resume.position == position {
+        if !self.state.queues.set_position(position) {
             return;
         }
-        resume.position = position;
         // a whole save on its way carries the position with the rest
         if self.state_changed {
             return;
@@ -3359,6 +3604,16 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
+    /// Whether the songs the friends played lately are expanded in the Friends panel.
+    pub fn friends_feed_open(&self) -> bool {
+        self.state.friends_feed_open
+    }
+
+    pub fn set_friends_feed_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.state.friends_feed_open = open;
+        self.schedule_state_save(cx);
+    }
+
     /// Whether the sidebar lists the rest of the library under the pins.
     pub fn sidebar_full_library(&self) -> bool {
         self.state.sidebar_full_library
@@ -3466,6 +3721,19 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
+    /// Whether the listener went through the setup, or signed in before there was one.
+    pub fn onboarded(&self) -> bool {
+        self.state.onboarded || !self.state.accounts.is_empty()
+    }
+
+    /// Remembers that the listener went through the setup. Saying it again saves nothing.
+    pub fn set_onboarded(&mut self, cx: &mut Context<Self>) {
+        if !self.state.onboarded {
+            self.state.onboarded = true;
+            self.schedule_state_save(cx);
+        }
+    }
+
     /// Whether a tag edit leaves the modification time of the files it rewrites as it was.
     pub fn keep_tag_dates(&self) -> bool {
         self.state.keep_tag_dates
@@ -3494,6 +3762,31 @@ impl AppSettings {
         }
         self.state.provider = provider;
         self.schedule_state_save(cx);
+    }
+
+    /// The account the slot `slug` was signed in to last.
+    pub(crate) fn account_of(&self, slug: &str) -> Option<&str> {
+        self.state.accounts.get(slug).map(String::as_str)
+    }
+
+    /// Notes which account the slot `slug` is signed in to, or that it is signed in to none.
+    pub(crate) fn set_account(
+        &mut self,
+        slug: &str,
+        account: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.account_of(slug) == account {
+            return;
+        }
+        match account {
+            Some(account) => self
+                .state
+                .accounts
+                .insert(slug.to_owned(), account.to_owned()),
+            None => self.state.accounts.remove(slug),
+        };
+        self.save_state_quietly(cx);
     }
 
     /// Selects a provider for startup, or clears the preference to restore the last-used provider.
@@ -3538,6 +3831,19 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_system_accent(&mut self, follow: bool, cx: &mut Context<Self>) {
+        self.values.appearance.system_accent = follow;
+        self.schedule_save(cx);
+    }
+
+    /// Keeps the accent colour the system reports, which nothing saves.
+    pub(crate) fn report_accent(&mut self, accent: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.system_accent_colour != accent {
+            self.system_accent_colour = accent;
+            cx.notify();
+        }
+    }
+
     pub fn set_ambient(&mut self, ambient: bool, cx: &mut Context<Self>) {
         self.values.appearance.ambient = ambient;
         self.schedule_save(cx);
@@ -3568,6 +3874,11 @@ impl AppSettings {
 
     pub fn set_player_bar_time_left(&mut self, time_left: bool, cx: &mut Context<Self>) {
         self.values.player_bar.time_left = time_left;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_seek_bar_style(&mut self, style: SeekBarStyle, cx: &mut Context<Self>) {
+        self.values.player_bar.seek_style = style.id().to_owned();
         self.schedule_save(cx);
     }
 
@@ -3621,6 +3932,11 @@ impl AppSettings {
 
     pub fn set_row_size(&mut self, rows: RowSize, cx: &mut Context<Self>) {
         self.values.appearance.row_size = rows.id().to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_account_icon(&mut self, icon: AccountIcon, cx: &mut Context<Self>) {
+        self.values.appearance.account_icon = icon.id().to_owned();
         self.schedule_save(cx);
     }
 
@@ -3864,7 +4180,7 @@ impl AppSettings {
     /// Stages the current runtime state for the next write and hands back the store to write it.
     fn stage_state(&mut self) -> Arc<StateStore> {
         self.state_changed = false;
-        if let Err(error) = self.store.stage(&self.state) {
+        if let Err(error) = self.store.stage(&mut self.state) {
             log::error!("settings: cannot save app state: {error:#}");
         }
         self.store.clone()
@@ -4407,7 +4723,7 @@ fn save_settings(path: &Path, bytes: &[u8], previous: Option<&[u8]>) -> Result<(
     replace(path, bytes)
 }
 
-/// Writes the staged runtime state and position in one transaction. The runtime state carries
+/// Writes the staged runtime state, parked queues and position in one transaction. The runtime state carries
 /// the position it was encoded with, so it drops the position's own row, and a position staged
 /// after it goes over it.
 fn write_state(connection: &rusqlite::Connection, staged: &Staged) -> rusqlite::Result<()> {
@@ -4425,6 +4741,9 @@ fn write_state(connection: &rusqlite::Connection, staged: &Staged) -> rusqlite::
             "DELETE FROM app_state WHERE key = ?",
             params![RESUME_POSITION],
         )?;
+    }
+    if let Some(parked) = &staged.parked {
+        put(PARKED_QUEUES, parked)?;
     }
     if let Some(position) = staged.position {
         put(RESUME_POSITION, &position.to_string())?;
@@ -4500,16 +4819,6 @@ fn take(pinned: &mut Vec<Held>, slug: &str, pin: &Pin) -> bool {
     };
     pinned.remove(index);
     true
-}
-
-/// Carries the position over from the previous record while the same track is current on the
-/// same provider.
-fn carry(previous: Option<&Resume>, next: &mut Resume) {
-    let playing = |resume: &Resume| resume.current.as_ref().map(|stub| stub.id.clone());
-    let same = previous.filter(|old| old.provider == next.provider);
-    next.position = same
-        .filter(|old| playing(old) == playing(next))
-        .map_or(0., |old| old.position);
 }
 
 /// Inserts or moves `pin` into the `gap`th slot among the pins of `slugs`. `None` or a gap past
@@ -4666,7 +4975,6 @@ mod tests {
     use lyrics::LOCAL;
 
     use super::*;
-    use crate::queue::Stub;
     use gpui::{AppContext as _, TestAppContext};
     use music::equalizer::{Curve, Preamp};
     use ui::PinKind;
@@ -4761,6 +5069,19 @@ mod tests {
     }
 
     #[test]
+    fn favorite_forwarding_requires_explicit_opt_in_per_service() {
+        let old = file::read("[scrobbling]\npercent = 75").unwrap();
+        assert!(old.scrobbling.forward_favorites.is_empty());
+        let chosen =
+            file::read("[scrobbling]\nforward_favorites = ['listenbrainz', 'lastfm']").unwrap();
+        let saved = file::write(&chosen, "").unwrap();
+        assert_eq!(
+            file::read(&saved).unwrap().scrobbling.forward_favorites,
+            BTreeSet::from(["listenbrainz".into(), "lastfm".into()])
+        );
+    }
+
+    #[test]
     fn a_corrupt_legacy_key_file_keeps_the_intact_keys() {
         // One broken entry and one unknown field: the intact keys still
         // migrate, and removing one provider leaves the other's key.
@@ -4792,6 +5113,17 @@ mod tests {
         // off in Settings.
         let values: Values = serde_json::from_str("{}").unwrap();
         assert!(values.lyrics.translation_enabled);
+    }
+
+    #[test]
+    fn an_unknown_translation_language_targets_the_app_language() {
+        let root = tempfile::tempdir().unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let mut settings = AppSettings::load_from(root.path().join("settings.toml"), store);
+        settings.values.lyrics.translation_language = "xx-unknown".to_owned();
+        assert_eq!(settings.translation_target(), i18n::language().id());
+        settings.values.lyrics.translation_language = "fa".to_owned();
+        assert_eq!(settings.translation_target(), "fa");
     }
 
     #[test]
@@ -4901,18 +5233,6 @@ mod tests {
         assert_eq!(loaded.lyrics.sources, values.lyrics.sources);
     }
 
-    fn resume(provider: &str, playing: &str, position: f32) -> Resume {
-        Resume {
-            provider: provider.to_owned(),
-            position,
-            current: Some(Stub {
-                id: playing.into(),
-                ..Stub::default()
-            }),
-            ..Resume::default()
-        }
-    }
-
     #[test]
     fn the_pinned_section_starts_closed_in_the_dragged_order() {
         let state = StateValues::default();
@@ -4952,45 +5272,6 @@ mod tests {
         assert!(!values.lyrics.romanization.contains(WritingSystem::Other));
     }
 
-    #[test]
-    fn the_saved_position_follows_the_same_track() {
-        let previous = resume("spotify", "abc", 42.);
-        let mut next = resume("spotify", "abc", 0.);
-
-        carry(Some(&previous), &mut next);
-
-        assert_eq!(next.position, 42.);
-    }
-
-    #[test]
-    fn a_new_track_starts_from_the_beginning() {
-        let previous = resume("spotify", "abc", 42.);
-        let mut next = resume("spotify", "def", 0.);
-
-        carry(Some(&previous), &mut next);
-
-        assert_eq!(next.position, 0.);
-    }
-
-    #[test]
-    fn another_provider_never_inherits_a_position() {
-        let previous = resume("spotify", "abc", 42.);
-        let mut next = resume("youtube", "abc", 0.);
-
-        carry(Some(&previous), &mut next);
-
-        assert_eq!(next.position, 0.);
-    }
-
-    #[test]
-    fn a_first_record_starts_from_the_beginning() {
-        let mut next = resume("spotify", "abc", 42.);
-
-        carry(None, &mut next);
-
-        assert_eq!(next.position, 0.);
-    }
-
     const SLUGS: [&str; 2] = ["spotify", "local"];
 
     fn pin(id: &str) -> Pin {
@@ -5009,7 +5290,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("state.sqlite");
         let store = StateStore::new(Database::at(path));
-        let state = StateValues {
+        let mut state = StateValues {
             volume: 0.2,
             provider: Some("youtube".to_owned()),
             sidebar_right_open: true,
@@ -5017,7 +5298,7 @@ mod tests {
             ..StateValues::default()
         };
 
-        store.save(&state).expect("state saves");
+        store.save(&mut state).expect("state saves");
         let loaded = store.load().expect("state loads").expect("state exists");
 
         assert_eq!(loaded.volume, 0.2);
