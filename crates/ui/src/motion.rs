@@ -38,7 +38,7 @@ const SCALE_REST: f32 = 1e-4;
 const PRESS_LANDED: f32 = 0.85;
 /// The longest step a stepped spring takes in one frame, so a frame that comes late after a
 /// stall resumes the motion rather than jumping to its end.
-const STEP_STALL: Duration = Duration::from_millis(64);
+pub(crate) const STEP_STALL: Duration = Duration::from_millis(64);
 
 type Hover = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
@@ -65,13 +65,36 @@ impl Springs {
     pub const RESIZE: SpringConfig = spring(0.18, 0.);
     /// A swapped icon growing into place.
     pub const SWAP_IN: SpringConfig = spring(0.3, 0.);
+    /// Items in a row or a column stepping aside for one being dragged among them.
+    pub const REORDER: SpringConfig = spring(0.26, 0.);
     /// A belt of icons moving on by one icon.
     pub const BELT: SpringConfig = spring(0.4, 0.);
     /// The icon it replaced shrinking away, a little quicker.
     pub const SWAP_OUT: SpringConfig = spring(0.24, 0.);
+    /// The volume icon's waves and cross coming and going, however many of them a change moves
+    /// through.
+    pub const SPEAKER: SpringConfig = spring(0.4, 0.);
     /// Something large travelling to a new place, such as the playing cover flying into the
     /// fullscreen player or sliding aside for a panel.
     pub const FLIGHT: SpringConfig = spring(0.42, 0.);
+    /// The buttons and tools of a page's header trading their places at rest for those in its
+    /// compact header.
+    pub const TRADE: SpringConfig = spring(0.34, 0.);
+    /// A field opening out of the button beside it or folding back into it, springing a little
+    /// past its place both ways.
+    pub const UNFOLD: SpringConfig = spring(0.33, 0.2);
+
+    /// A seek line or a volume slider swelling under the pointer that takes hold of it and
+    /// thinning once it lets go, at the listener's pace.
+    pub fn grip() -> SpringConfig {
+        spring(0.32 * pace().scale(), 0.12)
+    }
+
+    /// The fill of a seek line or volume slider gliding to a pressed place without overshooting
+    /// the pointer, at the listener's pace.
+    pub fn scrubber() -> SpringConfig {
+        spring(0.15 * pace().scale(), 0.)
+    }
 
     /// Moves artwork between the player bar and fullscreen without a bounce.
     pub const ARTWORK_FLIGHT: SpringConfig = spring(0.32, 0.);
@@ -161,58 +184,6 @@ impl Pace {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Saver {
-    #[default]
-    Off,
-    Light,
-    Medium,
-    Strong,
-}
-
-impl Saver {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Light, Self::Medium, Self::Strong];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Light => "light",
-            Self::Medium => "medium",
-            Self::Strong => "strong",
-        }
-    }
-
-    pub fn label(self) -> SharedString {
-        match self.rate() {
-            Some(fps) => t!("unit-fps", value = fps),
-            None => t!("saver-off"),
-        }
-    }
-
-    pub fn from_id(id: &str) -> Self {
-        match id {
-            "light" => Self::Light,
-            "medium" => Self::Medium,
-            "strong" => Self::Strong,
-            _ => Self::Off,
-        }
-    }
-
-    pub fn interval(self) -> Option<Duration> {
-        self.rate()
-            .map(|rate| Duration::from_nanos(1_000_000_000 / rate as u64))
-    }
-
-    fn rate(self) -> Option<u32> {
-        match self {
-            Self::Off => None,
-            Self::Light => Some(90),
-            Self::Medium => Some(60),
-            Self::Strong => Some(30),
-        }
-    }
-}
-
 /// Stretches or shortens `span` by the chosen pace, for motion that sets its own length.
 pub fn paced(span: Duration) -> Duration {
     span.mul_f32(pace().scale())
@@ -267,23 +238,27 @@ fn entrance() -> Animation {
     Animation::new(entrance_span()).with_easing(ease_out_expo)
 }
 
-pub fn veiled<E: Styled>(element: E, hidden: f32) -> E {
-    let hidden = hidden.clamp(0., 1.);
+/// The entrance a panel or page comes in with, at `hidden` of the way out, from 0 shown to 1
+/// gone.
+pub trait Veiled: Styled + Sized {
+    /// Zooms the element back and blurs it, leaving its opacity alone, for a site where a scrim
+    /// stands in for the fade. It stays out of the way of a cached layout.
+    fn veiled(self, hidden: f32) -> Self {
+        let hidden = hidden.clamp(0., 1.);
+        self.layer_scale(1. - ENTRANCE_ZOOM * hidden)
+            .blur(ENTRANCE_BLUR * hidden)
+    }
 
-    element
-        .layer_scale(1. - ENTRANCE_ZOOM * hidden)
-        .blur(ENTRANCE_BLUR * hidden)
+    /// The whole entrance: the veil plus the fade that goes with it. Use this where the element
+    /// has to carry its own opacity. Never put this over a cached view: opacity is baked into
+    /// primitives as they are painted, and a cached view replays them, so the fade freezes at
+    /// whatever frame the cache was filled on.
+    fn entering(self, hidden: f32) -> Self {
+        self.veiled(hidden).opacity(1. - hidden.clamp(0., 1.))
+    }
 }
 
-/// The whole entrance: the veil plus the fade that goes with it. Use this where
-/// the element has to carry its own opacity; where a scrim can stand in for the
-/// fade, prefer [`veiled`], which stays out of the way of a cached layout. Never
-/// put this over a cached view: opacity is baked into primitives as they are
-/// painted, and a cached view replays them, so the fade freezes at whatever
-/// frame the cache was filled on.
-pub fn entering<E: Styled>(element: E, hidden: f32) -> E {
-    veiled(element, hidden).opacity(1. - hidden.clamp(0., 1.))
-}
+impl<E: Styled> Veiled for E {}
 
 /// The entrance's fade with none of its filter, for the one thing that cannot ride the
 /// entrance itself. `veiled` and `entering` are paint filters, and the renderer drops a
@@ -308,7 +283,7 @@ pub trait Rising: Sized {
 impl<E: Styled + IntoElement + 'static> Rising for E {
     fn rising(self, id: impl Into<ElementId>) -> AnimationElement<Self> {
         self.with_animation(id, entrance(), |element, delta| {
-            entering(element, 1. - delta)
+            element.entering(1. - delta)
         })
     }
 }
@@ -356,6 +331,13 @@ pub fn ease_in_out_cubic(progress: f32) -> f32 {
 
 pub fn ease_in_out_expo(progress: f32) -> f32 {
     cubic_bezier(progress.clamp(0., 1.), 0.87, 0., 0.13, 1.)
+}
+
+/// The Hermite S-curve, which starts and lands at rest and never overshoots. Motion that follows
+/// the scroll frame by frame eases through it, since it costs a few multiplications.
+pub fn smoothstep(progress: f32) -> f32 {
+    let progress = progress.clamp(0., 1.);
+    progress * progress * (3. - 2. * progress)
 }
 
 fn cubic_bezier(progress: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
@@ -484,6 +466,8 @@ pub fn animates(cx: &App) -> bool {
 /// drawing.
 pub struct HoverFade {
     hovered: bool,
+    /// Whether the owner keeps the element lit without the pointer.
+    held: bool,
     /// Where the fade stood, unbent by easing, when the pointer last came or went.
     from: f32,
     since: Option<Instant>,
@@ -494,6 +478,7 @@ impl HoverFade {
     pub fn new(span: Duration) -> Self {
         Self {
             hovered: false,
+            held: false,
             from: 0.,
             since: None,
             span,
@@ -502,18 +487,33 @@ impl HoverFade {
 
     /// Turns the fade towards `hovered`, starting from wherever it stands now.
     pub fn set(&mut self, hovered: bool) {
-        if hovered == self.hovered {
-            return;
-        }
-        self.from = self.linear();
+        self.turn(hovered, self.held);
+    }
+
+    /// Keeps the element lit while `held`, wherever the pointer is, as for one whose menu is open.
+    pub fn hold(&mut self, held: bool) {
+        self.turn(self.hovered, held);
+    }
+
+    fn turn(&mut self, hovered: bool, held: bool) {
+        let from = self.linear();
+        let turned = (hovered || held) != self.lit();
         self.hovered = hovered;
-        self.since = Some(Instant::now());
+        self.held = held;
+        if turned {
+            self.from = from;
+            self.since = Some(Instant::now());
+        }
+    }
+
+    fn lit(&self) -> bool {
+        self.hovered || self.held
     }
 
     /// How lit the element is, from 0 at rest to 1 hovered, eased. It asks for the next frame
     /// while the fade runs and lands at once under reduced motion.
     pub fn level(&mut self, window: &mut gpui::Window, cx: &App) -> f32 {
-        let target = f32::from(u8::from(self.hovered));
+        let target = f32::from(u8::from(self.lit()));
         if cx.reduce_motion() {
             self.since = None;
             self.from = target;
@@ -531,12 +531,12 @@ impl HoverFade {
     /// Where the fade stands before easing, moving from `from` towards the target at one span
     /// for the whole way.
     fn linear(&self) -> f32 {
-        let target = f32::from(u8::from(self.hovered));
+        let target = f32::from(u8::from(self.lit()));
         let Some(since) = self.since else {
             return self.from;
         };
         let travelled = since.elapsed().as_secs_f32() / self.span.as_secs_f32().max(f32::EPSILON);
-        match self.hovered {
+        match self.lit() {
             true => (self.from + travelled).min(target),
             false => (self.from - travelled).max(target),
         }
@@ -579,6 +579,27 @@ impl Glow {
     /// The same as [`level`](Self::level), with the pointer alone bringing the element up to
     /// `hover` rather than all the way, for a row whose full light marks the current one.
     pub fn peaked(&mut self, on: bool, hover: f32, window: &Window, cx: &App) -> f32 {
+        let (level, fading) = self.step(on, hover, cx);
+        if fading {
+            window.request_animation_frame();
+        }
+        level
+    }
+
+    /// Whether nothing lights the element and no fade runs, so every level it gives is 0 until
+    /// the pointer comes back.
+    pub fn dark(&self) -> bool {
+        !self.hovered && self.lit == 0. && self.dimming.is_none()
+    }
+
+    /// The same as [`level`](Self::level), for a caller that asks for the next frame itself
+    /// while the second value says the fade still runs.
+    pub fn fading_level(&mut self, on: bool, cx: &App) -> (f32, bool) {
+        self.step(on, 1., cx)
+    }
+
+    /// The level the glow stands at now and whether its fade still runs.
+    fn step(&mut self, on: bool, hover: f32, cx: &App) -> (f32, bool) {
         let peak = match (on, self.hovered) {
             (true, _) => 1.,
             (false, true) => hover,
@@ -587,39 +608,22 @@ impl Glow {
         if peak > 0. {
             self.lit = peak;
             self.dimming = None;
-            return peak;
+            return (peak, false);
         }
         let from = std::mem::take(&mut self.lit);
         if from > 0. && !cx.reduce_motion() {
             self.dimming = Some((Instant::now(), from));
         }
         let Some((since, from)) = self.dimming else {
-            return 0.;
+            return (0., false);
         };
         let passed = since.elapsed().as_secs_f32() / dim_span().as_secs_f32().max(f32::EPSILON);
         if passed >= 1. {
             self.dimming = None;
-            return 0.;
+            return (0., false);
         }
-        window.request_animation_frame();
-        from * (1. - ease_out_quad(passed))
+        (from * (1. - ease_out_quad(passed)), true)
     }
-}
-
-/// Follows the pointer over `element` and answers how lit it is, as [`Glow::peaked`] counts it
-/// with `on` and `hover`. The caller paints the highlight from that level. `id` keys the glow, so keep it
-/// stable across frames and unique within the view. The element takes no other `on_hover`.
-pub fn glowing<E: StatefulInteractiveElement>(
-    element: E,
-    id: &ElementId,
-    on: bool,
-    hover: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> (E, f32) {
-    let glow = Glow::keyed(id, window, cx);
-    let level = glow.update(cx, |glow, cx| glow.peaked(on, hover, window, cx));
-    (hearing(element, glow, None), level)
 }
 
 /// The colour a highlight shows at `level`, on its way from `rest` to `fill`. `None` means the
@@ -662,6 +666,52 @@ pub(crate) fn solid_fill(style: &StyleRefinement) -> Option<Hsla> {
 /// Hover highlights that fade out, in place of `hover`. Each needs an element with an id that
 /// is unique within the view, and leaves it no `on_hover` for anything else.
 pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
+    /// Follows the pointer over the element and answers how lit it is, as [`Glow::peaked`]
+    /// counts it with `on` and `hover`. The caller paints the highlight from that level. `id`
+    /// keys the glow, so keep it stable across frames and unique within the view. The element
+    /// takes no other `on_hover`.
+    fn glow_level(
+        self,
+        id: &ElementId,
+        on: bool,
+        hover: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Self, f32) {
+        self.glow_level_hearing(id, on, hover, None, window, cx)
+    }
+
+    /// [`glow_level`](Self::glow_level) that also tells `heard` as the pointer comes and goes,
+    /// since the glow holds the element's own `on_hover`.
+    fn glow_level_hearing(
+        self,
+        id: &ElementId,
+        on: bool,
+        hover: f32,
+        heard: Option<Hover>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Self, f32) {
+        let glow = Glow::keyed(id, window, cx);
+        let level = glow.update(cx, |glow, cx| glow.peaked(on, hover, window, cx));
+        (hearing(self, glow, heard), level)
+    }
+
+    /// Feeds `glow` from the pointer over the element, for a highlight that something else
+    /// paints from [`Glow::fading_level`], and tells `heard` so that it draws again. Nobody
+    /// observing `glow` hears of it, and the element takes no other `on_hover`.
+    fn glow_for(
+        self,
+        glow: Entity<Glow>,
+        heard: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(move |hovered, window, cx| {
+                glow.update(cx, |glow, _| glow.hover(*hovered));
+                heard(hovered, window, cx);
+            })
+    }
+
     /// Fills the element with `fill` under the pointer at once, and lets the fill fade back to
     /// the element's own background once the pointer leaves. Call it after `bg`.
     fn glow(self, fill: Hsla, window: &mut Window, cx: &mut App) -> Self {
@@ -702,6 +752,103 @@ pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
 }
 
 impl<E: StatefulInteractiveElement + Styled> Glowing for E {}
+
+/// A paint-only press on an element. See `Pressing::pressing`.
+pub trait Pressing: InteractiveElement + Styled + ParentElement + Sized {
+    /// Animates a paint-only press without changing layout or hitboxes, cancelling it on drag,
+    /// pointer exit or loss of window activation. `depth` is the scale a short element shrinks
+    /// to. One longer than `PRESS_REACH` shrinks by the same number of pixels instead, so every
+    /// press moves the edges alike. Call this after the element's mouse handlers and keep `id`
+    /// stable across frames.
+    fn pressing(self, id: &ElementId, depth: f32, window: &mut Window, cx: &mut App) -> Self {
+        let key = ElementId::NamedChild(Arc::new(id.clone()), "press".into());
+        let held = window.use_keyed_state(key, cx, |window, cx| {
+            let activation = cx.observe_window_activation(window, |held: &mut Held, window, cx| {
+                if !window.is_window_active() && (held.down || held.landing) {
+                    held.down = false;
+                    held.landing = false;
+                    cx.notify();
+                }
+            });
+            Held {
+                down: false,
+                landing: false,
+                scale: Sprung::at(1.),
+                length: Rc::default(),
+                _activation: activation,
+            }
+        });
+        let length = held.read(cx).length.clone();
+        let depth = sized_depth(depth, length.get());
+        let scale = held.update(cx, |held, cx| {
+            if cx.has_active_drag() {
+                held.down = false;
+                held.landing = false;
+            }
+            let (target, config) = match held.down || held.landing {
+                true => (depth, Springs::PRESS),
+                false => (1., Springs::RELEASE),
+            };
+            let scale = held.scale.follow(target, config, SCALE_REST, window, cx);
+            if held.landing && 1. - scale >= (1. - depth) * PRESS_LANDED {
+                held.landing = false;
+                // the scale may have come to rest at the bottom, where nothing asks for the frame
+                // that starts it back up
+                if !held.down {
+                    window.request_animation_frame();
+                }
+            }
+            scale
+        });
+        let release = |held: &Entity<Held>, cx: &mut App| {
+            if held.read(cx).down {
+                held.update(cx, |held, cx| {
+                    held.down = false;
+                    cx.notify();
+                });
+            }
+        };
+        let (down, up, out, moved, exited) =
+            (held.clone(), held.clone(), held.clone(), held.clone(), held);
+
+        let element = match (scale - 1.).abs() > SCALE_REST {
+            true => self.layer_scale(scale),
+            false => self,
+        };
+        element
+            .child(
+                canvas(
+                    move |bounds, _, _| length.set(bounds.size.width.max(bounds.size.height)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                down.update(cx, |held, cx| {
+                    held.down = true;
+                    held.landing = true;
+                    // a press that lands on the spring-back of the last one starts from where the
+                    // scale stands, without the speed that was carrying it back up
+                    let at = held.scale.position();
+                    held.scale.jump(at);
+                    cx.notify();
+                });
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| release(&up, cx))
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| release(&out, cx))
+            .on_mouse_move(move |event, _, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    release(&moved, cx);
+                }
+            })
+            .on_mouse_exit(move |_, _, cx| release(&exited, cx))
+    }
+}
+
+impl<E: InteractiveElement + Styled + ParentElement> Pressing for E {}
 
 /// An element that lights up under the pointer once it renders, from [`Glowing::glowed`].
 #[derive(IntoElement)]
@@ -881,104 +1028,6 @@ struct Held {
     /// The longer side of the element as last laid out, which sizes the press.
     length: Rc<Cell<Pixels>>,
     _activation: gpui::Subscription,
-}
-
-/// Animates a paint-only press without changing layout or hitboxes, cancelling it on drag,
-/// pointer exit or loss of window activation. `depth` is the scale a short element shrinks to.
-/// One longer than `PRESS_REACH` shrinks by the same number of pixels instead, so every press
-/// moves the edges alike. Call this after the element's mouse handlers and keep `id` stable
-/// across frames.
-pub fn pressing<E: InteractiveElement + Styled + ParentElement>(
-    element: E,
-    id: &ElementId,
-    depth: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> E {
-    let key = ElementId::NamedChild(Arc::new(id.clone()), "press".into());
-    let held = window.use_keyed_state(key, cx, |window, cx| {
-        let activation = cx.observe_window_activation(window, |held: &mut Held, window, cx| {
-            if !window.is_window_active() && (held.down || held.landing) {
-                held.down = false;
-                held.landing = false;
-                cx.notify();
-            }
-        });
-        Held {
-            down: false,
-            landing: false,
-            scale: Sprung::at(1.),
-            length: Rc::default(),
-            _activation: activation,
-        }
-    });
-    let length = held.read(cx).length.clone();
-    let depth = sized_depth(depth, length.get());
-    let scale = held.update(cx, |held, cx| {
-        if cx.has_active_drag() {
-            held.down = false;
-            held.landing = false;
-        }
-        let (target, config) = match held.down || held.landing {
-            true => (depth, Springs::PRESS),
-            false => (1., Springs::RELEASE),
-        };
-        let scale = held.scale.follow(target, config, SCALE_REST, window, cx);
-        if held.landing && 1. - scale >= (1. - depth) * PRESS_LANDED {
-            held.landing = false;
-            // the scale may have come to rest at the bottom, where nothing asks for the frame
-            // that starts it back up
-            if !held.down {
-                window.request_animation_frame();
-            }
-        }
-        scale
-    });
-    let release = |held: &Entity<Held>, cx: &mut App| {
-        if held.read(cx).down {
-            held.update(cx, |held, cx| {
-                held.down = false;
-                cx.notify();
-            });
-        }
-    };
-    let (down, up, out, moved, exited) =
-        (held.clone(), held.clone(), held.clone(), held.clone(), held);
-
-    let element = match (scale - 1.).abs() > SCALE_REST {
-        true => element.layer_scale(scale),
-        false => element,
-    };
-    element
-        .child(
-            canvas(
-                move |bounds, _, _| length.set(bounds.size.width.max(bounds.size.height)),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            down.update(cx, |held, cx| {
-                held.down = true;
-                held.landing = true;
-                // a press that lands on the spring-back of the last one starts from where the
-                // scale stands, without the speed that was carrying it back up
-                let at = held.scale.position();
-                held.scale.jump(at);
-                cx.notify();
-            });
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, cx| release(&up, cx))
-        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| release(&out, cx))
-        .on_mouse_move(move |event, _, cx| {
-            if event.pressed_button != Some(MouseButton::Left) {
-                release(&moved, cx);
-            }
-        })
-        .on_mouse_exit(move |_, _, cx| release(&exited, cx))
 }
 
 pub(crate) struct Movement {

@@ -19,6 +19,7 @@ PACKS = {
 }
 
 MAP = {
+    "audio-lines": ("voice", "soundwave-linear", "voiceprint-line"),
     "arrow-right-left": (None, "transfer-horizontal-linear", "arrow-left-right-line"),
     "arrow-up-down": ("sort", "sort-linear", "arrow-up-down-line"),
     "blend": ("color-filter", None, "color-filter-line"),
@@ -32,6 +33,7 @@ MAP = {
     "circle-check": ("check-circle", "check-circle-linear", "checkbox-circle-line"),
     "circle-user-round": ("profile-circle", "user-circle-linear", "account-circle-line"),
     "clipboard-paste": ("paste-clipboard", "clipboard-linear", "clipboard-line"),
+    "clock": ("clock", "clock-circle-linear", "time-line"),
     "columns-3": ("view-columns-3", None, "layout-column-line"),
     "copy": ("copy", "copy-linear", "file-copy-line"),
     "disc-3": ("compact-disc", "vinyl-record-linear", "disc-line"),
@@ -52,6 +54,7 @@ MAP = {
     "heart-off": (None, None, None),
     "house": ("home-simple", "home-linear", "home-4-line"),
     "info": ("info-circle", "info-circle-linear", "information-line"),
+    "key": ("key", "key-linear", "key-2-line"),
     "layout-grid": ("view-grid", "widget-linear", "layout-grid-line"),
     "library-big": ("book-stack", "library-linear", "book-shelf-line"),
     "link": ("link", "link-linear", "link"),
@@ -64,6 +67,7 @@ MAP = {
     "lock": ("lock", "lock-linear", "lock-line"),
     "log-out": ("log-out", "logout-2-linear", "logout-box-r-line"),
     "maximize": ("expand", "maximize-square-3-linear", "fullscreen-line"),
+    "message-circle": ("chat-bubble", "chat-round-line-linear", "chat-3-line"),
     "minimize": ("collapse", "minimize-square-3-linear", "fullscreen-exit-line"),
     "mic-off": ("microphone-mute", None, "mic-off-line"),
     "mic-vocal": ("microphone", "microphone-linear", "mic-2-line"),
@@ -80,6 +84,7 @@ MAP = {
     "pause": ("pause", "pause-linear", "pause-line"),
     "pause-filled": ("pause-solid", "pause-bold", "pause-fill"),
     "pencil": ("edit-pencil", "pen-linear", "pencil-line"),
+    "picture-in-picture-2": (None, "pip-linear", "picture-in-picture-line"),
     "pin": ("pin", "pin-linear", "pushpin-line"),
     "play": ("play", "play-linear", "play-line"),
     "play-filled": ("play-solid", "play-bold", "play-fill"),
@@ -93,6 +98,7 @@ MAP = {
     "rotate-ccw-clock": ("clock-rotate-right", "history-linear", "history-line"),
     "scissors": ("scissor", "scissors-linear", "scissors-line"),
     "search": ("search", "magnifier-linear", "search-line"),
+    "send": ("send", "plain-linear", "send-plane-line"),
     "settings": ("settings", "settings-linear", "settings-3-line"),
     "shuffle": ("shuffle", "shuffle-linear", "shuffle-line"),
     "skip-back": ("skip-prev", "skip-previous-linear", "skip-back-line"),
@@ -110,10 +116,10 @@ MAP = {
     "undo-2": ("undo", "undo-left-round-linear", "arrow-go-back-line"),
     "user": ("user", "user-linear", "user-line"),
     "user-round": ("profile-circle", "user-rounded-linear", "user-3-line"),
+    "user-round-minus": (None, "user-minus-rounded-linear", "user-minus-line"),
+    "user-round-plus": ("user-plus", "user-plus-rounded-linear", "user-add-line"),
+    "users-round": ("community", "users-group-two-rounded-linear", "team-line"),
     "users-round-collaboration": ("group", "users-group-rounded-linear", "group-line"),
-    "volume": ("sound-min", "volume-small-linear", "volume-down-line"),
-    "volume-1": ("sound-low", "volume-linear", "volume-down-line"),
-    "volume-2": ("sound-high", "volume-loud-linear", "volume-up-line"),
     "volume-off": ("sound-off", "volume-cross-linear", "volume-mute-line"),
     "volume-x": ("sound-off", "volume-cross-linear", "volume-mute-line"),
     "wifi-off": ("wifi-off", None, "wifi-off-line"),
@@ -124,6 +130,19 @@ MIRROR = {
     "panel-right-close": "panel-left-close",
     "panel-right-open": "panel-left-open",
     "redo-2": "undo-2",
+}
+
+# The parts of the volume icon, which the app moves on its own. They are cut by hand from each pack's
+# volume icons so the speaker keeps one place in all of them, and a fetch leaves them alone.
+# volume-struck is for a pack whose cross runs over the speaker.
+CUT = {"volume", "volume-near", "volume-far", "volume-cross", "volume-struck"}
+
+# Lucide icons the pack has no counterpart for, redrawn at the pack's own stroke width.
+RESTROKE = {"guitar", "picture-in-picture-2"}
+
+STROKE = {
+    "iconoir": 1.5,
+    "solar": 1.5,
 }
 
 SLASH = {
@@ -181,6 +200,12 @@ def flipped(sheet, icon):
     return render(sheet, {**icon, "body": body})
 
 
+def restroked(name, width):
+    """The Lucide icon `name` with its stroke width set to `width`."""
+    lucide = (ICONS / BASE / f"{name}.svg").read_text(encoding="utf-8")
+    return re.sub(r'stroke-width="[\d.]+"', f'stroke-width="{width}"', lucide, count=1)
+
+
 def render(sheet, icon):
     return TEMPLATE.format(
         width=icon.get("width", sheet.get("width", 24)),
@@ -210,9 +235,10 @@ def main():
         folder = ICONS / pack
         folder.mkdir(parents=True, exist_ok=True)
         for path in folder.glob("*.svg"):
-            path.unlink()
+            if path.stem not in CUT:
+                path.unlink()
 
-        written = 0
+        written = sum((folder / f"{name}.svg").exists() for name in CUT & kept)
         for name, source in sorted(picked.items()):
             icon = icons.get(source)
             if icon is None:
@@ -234,6 +260,13 @@ def main():
             if icon is None:
                 continue
             (folder / f"{name}.svg").write_text(flipped(answer, icon), encoding="utf-8")
+            written += 1
+
+        width = STROKE.get(pack)
+        for name in sorted(RESTROKE):
+            if width is None or name in picked:
+                continue
+            (folder / f"{name}.svg").write_text(restroked(name, width), encoding="utf-8")
             written += 1
 
         print(f"{pack}: {written}/{len(kept)} icons, {len(kept) - written} fall back to {BASE}")

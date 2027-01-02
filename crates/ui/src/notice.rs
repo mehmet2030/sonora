@@ -1,11 +1,12 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Div, ElementId, FontWeight, Interactivity, Pixels, SharedString, StyleRefinement, Window,
-    div, px, svg,
+    App, Div, ElementId, Interactivity, Pixels, SharedString, StyleRefinement, Window, div, px, svg,
 };
 
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::metrics::Text;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 const ICON: Pixels = px(18.);
@@ -104,7 +105,7 @@ impl RenderOnce for Notice {
             .child(
                 div()
                     .text_size(theme.text(Text::Body))
-                    .font_weight(FontWeight::MEDIUM)
+                    .emphasis(Emphasis::Name)
                     .text_color(theme.foreground)
                     .child(title.clone()),
             );
@@ -116,7 +117,7 @@ impl RenderOnce for Notice {
             .min_w_0()
             .max_w(REACH)
             .p(theme.metrics.pad * 1.5)
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .border_1()
             .border_color(theme.border)
             .bg(theme.secondary.opacity(0.45))

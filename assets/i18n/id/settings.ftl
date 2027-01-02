@@ -4,7 +4,7 @@ settings-search-results = Hasil pencarian
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Layanan
+settings-page-providers = Akun dan koleksi
 settings-page-appearance = Tampilan
 settings-page-player-bar = Bilah pemutar
 settings-player-bar-layout = Tata letak
@@ -144,10 +144,6 @@ settings-motion = Kurangi animasi
 settings-motion-detail = Lewati animasi dan transisi antarmuka
 settings-pace = Kecepatan animasi
 settings-pace-detail = Atur seberapa cepat animasi antarmuka berjalan
-settings-saver = Batasi FPS jendela tidak aktif
-settings-saver-detail = Perubahan berlaku setelah Sonora dimulai ulang.
-settings-saver-lower = Turunkan batas FPS
-settings-saver-higher = Naikkan batas FPS
 settings-corners = Kelengkungan sudut
 settings-corners-detail = Atur kelengkungan sudut permukaan dan tombol pada aplikasi
 settings-page-width = Lebar halaman
@@ -172,9 +168,6 @@ settings-provider = Penyedia
 settings-provider-detail = Penyedia yang dibuka Sonora saat diluncurkan
 settings-provider-last-used = Terakhir dipakai
 settings-provider-account = { $provider } · { $account }
-settings-entries = Menu bilah sisi
-settings-entries-detail = Bagian-bagian yang ditampilkan di bilah sisi
-settings-entries-pick = Pilih menu
 settings-row-size = Tinggi baris
 settings-row-size-detail = Seberapa tinggi baris pada daftar lagu
 settings-language = Bahasa
@@ -227,21 +220,19 @@ settings-discord-name-album-artist = Artis album
 settings-discord-name-artist-title = Artis - Judul
 settings-discord-show-paused = Tampilkan saat dijeda
 settings-discord-show-paused-detail = Tetap tampilkan status di profil Discord saat lagu sedang dijeda
-settings-discord-badge = Tampilkan lencana layanan
-settings-discord-badge-detail = Tandai status dengan ikon kecil dari layanan musik sumber lagu
 settings-discord-anonymous = Sembunyikan detail
 settings-discord-anonymous-detail = Hanya tampilkan bahwa musik sedang diputar, tanpa judul, artis, atau sampul
 settings-discord-hide-on-connect = Sembunyikan saat Spotify Connect
 settings-discord-hide-on-connect-detail = Serahkan status ke Spotify saat Sonora diputar sebagai perangkat Spotify atau saat perangkat lain sedang memutar
 settings-discord-buttons = Tombol
-settings-discord-buttons-detail = Tautan di bawah status yang bisa dibuka teman Anda, satu ke lagu di layanan asalnya dan satu lagi ke Sonora
+settings-discord-buttons-detail = Tautan di bawah status yang bisa dibuka teman Anda, satu ke lagu di sono.rs dan satu lagi ke Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Pratinjau status Discord
 settings-discord-preview-listening = Mendengarkan { $name }
 settings-discord-preview-music = Musik
 settings-discord-preview-elapsed = { $time } berlalu
-settings-discord-preview-listen-on = Dengarkan di { $provider }
+settings-discord-preview-open-on = Buka di sono.rs
 settings-discord-preview-hint = Klik nama, lencana, atau tombol untuk mengubahnya
 
 # the Discord status when the track is left out of it
@@ -411,7 +402,7 @@ settings-lyrics-for-local-files-detail = Gunakan metadata dari file lokal untuk 
 settings-artwork-for-local-files = Sampul untuk file lokal
 settings-artwork-for-local-files-detail = Gunakan metadata dari file lokal untuk mencari sampul di Deezer bagi status Discord Anda
 settings-discord-upload-covers = Unggah sampul
-settings-discord-upload-covers-detail = Unggah sampul dari server Anda atau file lokal ke uguu.se selama 3 jam agar status Anda menampilkan gambar tersebut, bukan gambar yang ditemukan di internet
+settings-discord-upload-covers-detail = Unggah sampul dari server Anda atau file lokal ke covers.sonorahq.org selama 3 jam agar status Anda menampilkan gambar tersebut, bukan gambar yang ditemukan di internet
 settings-karaoke-lyrics = Karaoke
 settings-karaoke-lyrics-detail = Sorot lirik kata demi kata sesuai ketukan lagu jika tersedia
 settings-blur-lyrics = Buramkan baris tidak aktif
@@ -429,8 +420,6 @@ settings-romanized-lyrics-detail = Tampilkan panduan pelafalan latin untuk siste
 settings-romanization-writing-systems = Sistem aksara
 settings-lyrics-priority = Prioritas sumber
 settings-lyrics-priority-detail = Sonora menampilkan lirik yang disinkronkan dari sumber dengan prioritas tertinggi yang memilikinya
-settings-lyrics-word-synced-first = Prioritaskan lirik yang disinkronkan per kata
-settings-lyrics-word-synced-first-detail = Tampilkan lirik yang disinkronkan per kata terlebih dahulu, bahkan dari sumber yang berada di urutan bawah dalam daftar
 settings-lyrics-providers-detail = Pilih layanan yang dicari untuk lirik
 settings-lyrics-providers-selected = { $count ->
    *[other] { $count } dipilih
@@ -440,8 +429,7 @@ settings-lyrics-provider-jellyfin = Jellyfin
 settings-lyrics-provider-plex = Plex
 settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
-settings-lyrics-provider-apple-music = Apple Music
-settings-lyrics-provider-musixmatch = Musixmatch
+settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
@@ -455,7 +443,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Remote control Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sessions
-settings-sessions-button = Tampilkan tombol Sessions
 settings-sessions-official = Gunakan server Sessions resmi Sonora
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menu konteks adaptif
@@ -472,7 +459,6 @@ settings-provider-status-account = { $status } · { $account }
 settings-profile-account = { $provider } · { $account }
 settings-sign-out = Keluar
 settings-lastfm = Last.fm
-settings-lastfm-detail = Sejak 1 Desember 2026, Last.fm hanya menerima akun Last.fm Pro.
 settings-librefm = Libre.fm
 settings-listenbrainz = ListenBrainz
 settings-listenbrainz-detail = Tempel token pengguna dari halaman pengaturan ListenBrainz Anda. Biarkan alamat server kosong kecuali Anda menjalankan ListenBrainz sendiri atau alat seperti multi-scrobbler.
@@ -480,13 +466,14 @@ settings-maloja = Maloja
 settings-maloja-detail = Arahkan Sonora ke server Maloja Anda dan tempel salah satu API key-nya.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Masuk dengan handle Bluesky Anda, atau handle dari server ATProto lain, dan sandi aplikasi, bukan kata sandi akun Anda. Setiap pemutaran disimpan secara publik di akun Anda, lalu diambil oleh teal.fm.
+settings-scrobble-favorites = Kirim favorit ke { $service }
+settings-scrobble-favorites-detail = Mengirim setiap lagu yang Anda tambahkan ke Favorit atau hapus dari Favorit. Mengaktifkan ini tidak mengirim lagu yang sudah ada di Favorit.
 settings-scrobble-provider = Scrobble pemutaran { $provider }
 settings-scrobble-provider-detail = Nonaktifkan ini jika { $provider } sudah mengirim data pemutaran ke Last.fm, agar setiap pemutaran tidak dihitung dua kali
 settings-scrobble-on = Terhubung
 settings-scrobble-waiting = Menunggu peramban Anda…
 settings-scrobble-as = Scrobble sebagai { $name }
 settings-scrobble-failed = Tidak dapat terhubung
-settings-scrobble-key-refused = Kunci ditolak, perlu Last.fm Pro
 settings-scrobble-connect = Hubungkan
 settings-scrobble-disconnect = Putuskan
 settings-scrobble-title = Hubungkan { $service }
@@ -519,7 +506,7 @@ settings-team = Tim
 settings-role-lead-maintainer = Pemelihara Utama
 settings-role-maintainer = Pemelihara
 settings-role-contributor = Kontributor
-settings-notice = Hak cipta © 2026 Sonora Contributors. Sonora hadir tanpa jaminan apa pun. Ini adalah perangkat lunak bebas, dan Anda dipersilakan untuk mendistribusikannya kembali sesuai dengan ketentuan GNU General Public License versi 3 atau yang lebih baru. Sonora bersifat tidak resmi dan tidak berafiliasi dengan Spotify AB.
+settings-notice = Hak cipta © 2026 Sonora Contributors. Sonora hadir tanpa jaminan apa pun. Ini adalah perangkat lunak bebas, dan Anda dipersilakan untuk mendistribusikannya kembali sesuai dengan ketentuan GNU General Public License versi 3 atau yang lebih baru. Sonora adalah klien tidak resmi.
 
 # themes
 theme-system = Sistem
@@ -547,7 +534,6 @@ motion-never = Tidak pernah
 pace-slow = Lambat
 pace-base = Standar
 pace-quick = Cepat
-saver-off = Nonaktif
 
 update-available = Sonora { $version } telah dirilis
 update-detail = Anda menggunakan versi { $running }. Baca perubahannya, atau perbarui sekarang.
@@ -603,3 +589,60 @@ settings-downloading = Mengunduh…
 settings-installing = Memasang…
 
 settings-space-used = Ruang terpakai
+
+settings-update-metadata = Perbarui metadata
+settings-update-metadata-tooltip = Hanya memperbarui lagu yang tanggal diubahnya telah berubah
+settings-rescan-tooltip = Pindai ulang koleksi secara penuh
+settings-team-others = { $count ->
+   *[other] dan { $count } kontributor lainnya
+}
+settings-radio-stations = Stasiun radio
+settings-radio-stations-detail = Radio internet yang dapat didengarkan melalui alamat streaming-nya. Setelah ditambahkan, Radio akan tampil di bilah sisi
+settings-radio-stations-none = Belum ada stasiun
+
+settings-launch-at-login = Buka saat masuk
+settings-launch-at-login-detail = Jalankan Sonora saat Anda masuk ke komputer
+settings-panels-detail = Atur bilah judul, bilah sisi, dan bilah pemutar
+settings-discord-badge = Lencana
+settings-discord-badge-detail = Gambar kecil pada sampul: layanan asal lagu, artis, atau Sonora
+settings-discord-badge-provider = Penyedia
+settings-discord-badge-artist = Foto artis
+settings-discord-badge-off = Tidak ada
+settings-discord-show-album = Tampilkan album
+settings-discord-show-album-detail = Cantumkan nama album di baris bawah nama artis
+settings-skip-ai-music = Blokir musik AI
+settings-skip-ai-music-detail = Menghapus lagu yang ditandai dibuat oleh AI oleh layanan streaming Anda atau daftar komunitas dari antrean dan radio. Lagu yang Anda putar sendiri tetap diputar
+soloist-signing-in = Masuk dengan Soloist ke akun Spotify Anda…
+soloist-pair-manual = Soloist tidak dapat masuk secara otomatis. Pilih dari aplikasi Spotify sebagai gantinya.
+settings-discord-cover-official = Gunakan server sampul resmi
+settings-discord-cover-server-hint = https://covers.example.com
+settings-provider-plan-refused = Sedang digunakan · Memerlukan paket berbayar
+settings-ai = Pelajari cara kami menggunakan AI dalam pengembangan
+
+keybind-open-home = Buka Beranda
+
+keybind-open-history = Buka Baru Diputar
+
+keybind-open-songs = Buka Lagu
+
+keybind-open-albums = Buka Album
+
+keybind-open-artists = Buka Artis
+
+keybind-open-playlists = Buka Daftar Putar
+
+keybind-open-radio = Buka Radio
+
+keybind-toggle-sidebar = Tampilkan atau sembunyikan bilah sisi
+
+settings-background-image = Gambar latar
+
+settings-background-image-detail = Tampilkan gambar atau GIF di balik seluruh aplikasi. Opasitas mengatur seberapa jelas tampilannya
+
+settings-background-image-choose = Pilih gambar
+
+settings-background-image-change = Ubah
+
+settings-background-image-remove = Hapus gambar latar
+
+settings-lyrics-provider-unison = Unison

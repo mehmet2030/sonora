@@ -1,8 +1,10 @@
 # track menu
 menu-new-playlist = Новий плейлист
+menu-new-folder = Нова папка
 menu-import-playlist = Імпортувати плейлист…
 menu-no-playlists = Немає плейлистів
 menu-search-playlists = Пошук плейлиста
+menu-search-folders = Пошук папки
 menu-save-library = Медіатека
 menu-add-to-library = До улюбленого
 menu-remove-from-library = Прибрати з улюбленого
@@ -22,7 +24,9 @@ menu-downloading = Завантажується. Натисніть, щоб зу
 menu-start-radio = Запустити радіо
 menu-go-to-album = Перейти до альбому
 menu-go-to-artist = Перейти до виконавця
-menu-go-to-playlist = Перейти до плейлиста
+menu-go-to-folder = Перейти до папки
+menu-move-to-folder = Перемістити в папку
+menu-folder-top = Без папки
 menu-view-details = Докладніше
 menu-copy-link = Копіювати посилання
 menu-select-all = Вибрати все
@@ -122,6 +126,11 @@ playlist-cover-not-a-picture = Це не зображення JPEG, PNG чи Web
 
 # cover viewer
 playlist-delete-title = Видалити плейлист
+folder-name-placeholder = Назва папки
+folder-create-title = Створити папку
+folder-rename-title = Перейменувати папку
+folder-delete-title = Видалити папку
+folder-delete-confirm = Видалити «{ $name }»? Плейлисти з неї залишаться в медіатеці.
 playlist-again-title = Додати ще раз?
 playlist-again-confirm = Цей трек уже є в «{ $name }». Додати копію?
 playlist-again-add = Додати ще раз
@@ -148,6 +157,8 @@ confirm-remove-soloist-title = Видалити Soloist?
 confirm-remove-soloist = Sonora видалить програму Soloist, ваш API-ключ і її вхід в акаунт. Spotify повернеться до вбудованого плеєра.
 confirm-remove-downloads-title = Видалити всі завантаження?
 confirm-remove-downloads = Усі завантажені треки з усіх сервісів буде видалено з цього комп'ютера. Вони знову гратимуть із мережі, доки ви не завантажите їх ще раз.
+confirm-remove-friend-title = Видалити { $name } з друзів?
+confirm-remove-friend = Ви й { $name } більше не бачитимете одне одного серед друзів. Публічний профіль і далі видно всім. Щоб знову стати друзями, доведеться надіслати новий запит.
 confirm-delete-named = Видалити «{ $name }»? Цю дію неможливо скасувати.
 confirm-open-website-title = Відкрити сайт?
 confirm-open-website = Посилання { $url } відкриється в браузері.

@@ -58,7 +58,7 @@ devices-jam-invite-detail = { $count ->
    *[other] { $count } personnes sont déjà dans cette Jam.
 }
 devices-jam-invite-join = Rejoindre
-player-sessions = Sessions
+player-devices = Appareils
 devices-spotify-jams = Jams Spotify
 devices-session-start = Lancer une Session
 devices-session-join = Rejoindre une Session…
@@ -100,5 +100,4 @@ lyrics-copy = Copier les paroles
 lyrics-source = Paroles fournies par { $source }
 lyrics-source-local = Paroles du fichier local
 lyrics-writers = Écrit par { $writers }
-lyrics-via = Via { $service }
 lyrics-instrumental-break = Pause instrumentale

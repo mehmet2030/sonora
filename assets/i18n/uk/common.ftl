@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } кбіт/с
 unit-gb = { $value } ГБ
 unit-mb = { $value } МБ
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } с
 runtime-minutes = { $minutes } хв { $seconds } с
@@ -71,7 +70,6 @@ nav-back = Назад
 nav-forward = Вперед
 nav-trail = Історія переходів
 nav-sidebar = Показати або сховати бічну панель
-nav-sidebar-right = Показати або сховати текст і чергу
 nav-pinned = Закріплене
 nav-unpin = Відкріпити
 nav-pin-hint = Перетягніть сюди, щоб закріпити
@@ -139,6 +137,7 @@ column-album = Альбом
 column-genre = Жанр
 column-date-added = Дата додавання
 column-date-liked = В улюбленому з
+column-random = Випадковий порядок
 column-added-by = Додав
 column-modified = Змінено
 column-length = Тривалість
@@ -154,6 +153,7 @@ history-empty = Прослухані треки з’являться тут.
 history-not-loaded = Не вдалося завантажити історію прослуховувань.
 history-clear = Очистити історію
 history-clear-title = Очистити історію прослуховувань
+history-clear-confirm-account = Буде видалено все, що ви слухали на всіх пристроях і в усіх сервісах. Скасувати це не можна.
 history-clear-confirm = Усі прослуховування буде вилучено з цього пристрою. Скасувати це неможливо.
 filter-library = Фільтр медіатеки
 filter-album = Фільтр треків альбому
@@ -188,6 +188,7 @@ kind-song = Трек
 kind-artist = Виконавець
 kind-album = Альбом
 kind-playlist = Плейлист
+kind-folder = Папка
 
 # song languages
 language-ar = Арабська
@@ -218,6 +219,18 @@ count-tracks =
         [one] { $count } трек
         [few] { $count } треки
        *[other] { $count } треків
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } плейлист
+        [few] { $count } плейлисти
+       *[other] { $count } плейлистів
+    }
+count-folders =
+    { $count ->
+        [one] { $count } папка
+        [few] { $count } папки
+       *[other] { $count } папок
     }
 
 # dates

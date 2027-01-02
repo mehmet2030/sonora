@@ -50,7 +50,7 @@ impl ScrollPosition for ListState {
 const EASE: f32 = 0.12;
 const HERTZ: f32 = 180.;
 const STALL: Duration = Duration::from_millis(64);
-const REST: Pixels = px(0.5);
+const REST: Pixels = px(0.1);
 const SPRING_REST: Pixels = px(0.05);
 /// How long a requested frame may take before the glide asks for another, in case the window
 /// never delivered the first and the glide would otherwise wait on it forever.
@@ -73,6 +73,9 @@ struct Drift {
     /// somewhere else carries the glide along by as much, so a hold that kept content in place
     /// mid-glide is not undone.
     placed: Option<Point<Pixels>>,
+    /// The whole-pixel offset a fine placement wrote and the fraction of a pixel it left for the
+    /// compositor to draw. It counts only while the scroll still stands at that offset.
+    rest: Option<(Point<Pixels>, Point<Pixels>)>,
 }
 
 #[derive(Clone)]
@@ -143,6 +146,7 @@ impl Glide {
             drift.velocity = Point::default();
             drift.eased = None;
             drift.placed = Some(drift.shown);
+            drift.rest = None;
             scroll.set_offset(drift.shown);
         }
         self.schedule_frame(scroll, window);
@@ -154,10 +158,11 @@ impl Glide {
             match drift.gliding {
                 true => drift.carry(scroll),
                 false => {
-                    drift.shown = scroll.offset();
-                    drift.placed = Some(drift.shown);
+                    drift.shown = scroll.offset() + drift.resting(scroll);
+                    drift.placed = Some(scroll.offset());
                 }
             }
+            drift.rest = None;
             drift.target = held(to, scroll);
             drift.gliding = true;
             let springing = self.spring.is_some();
@@ -180,9 +185,19 @@ impl Glide {
             drift.velocity = Point::default();
             drift.beat = None;
             drift.eased = None;
+            drift.rest = None;
             drift.shown
         };
         scroll.set_offset(landed);
+    }
+
+    /// Puts the scroll at `to` like [`Self::jump`], with the layout on the nearest whole device
+    /// pixel it can reach and the fraction left over drawn through [`Self::presentation`]. A view
+    /// that creeps less than a pixel a frame moves smoothly this way, where a jump would step.
+    pub fn jump_fine(&self, scroll: &impl ScrollPosition, to: Point<Pixels>, window: &Window) {
+        let to = held(to, scroll);
+        self.jump(scroll, landing(to, scroll, window));
+        self.drift.borrow_mut().rest = Some((scroll.offset(), to - scroll.offset()));
     }
 
     /// Stops a glide under way where the scroll stands now, for input that places the view
@@ -217,12 +232,15 @@ impl Glide {
         }
     }
 
+    /// The fraction of a pixel a glide under way still has to draw past the scroll's own offset.
+    /// What stands pinned over a gliding page leaves it out, or it would come loose from what is
+    /// beside it.
     pub fn presentation(&self, scroll: &impl ScrollPosition) -> Point<Pixels> {
         let drift = self.drift.borrow();
 
-        match drift.gliding && drift.springing {
+        match drift.gliding {
             true => drift.shown - scroll.offset(),
-            false => Point::default(),
+            false => drift.resting(scroll),
         }
     }
 
@@ -264,8 +282,8 @@ impl Glide {
                 .replace(now)
                 .map(|beat| now.duration_since(beat).min(STALL))
                 .unwrap_or_else(|| Duration::from_secs_f32(1. / HERTZ));
-            let target = held(drift.target, scroll);
             let springing = drift.springing;
+            let target = landing(drift.target, scroll, window);
             let settled = if springing {
                 let spring = self.spring.expect("a springing glide has a spring");
                 let x = spring.step(
@@ -305,11 +323,8 @@ impl Glide {
                     drift.eased = None;
                     target
                 }
-                // layout walks the pixel grid
-                false => match springing {
-                    true => grid(held(drift.shown, scroll), window),
-                    false => held(drift.shown, scroll),
-                },
+                // layout walks the pixel grid, leaving the sub-pixel remainder for presentation
+                false => grid(held(drift.shown, scroll), window),
             }
         };
 
@@ -318,15 +333,27 @@ impl Glide {
         match self.watched {
             Some(view) => {
                 mark_scrolling(cx);
-                cx.notify(view);
+                window.notify_scrolled(view, cx);
             }
             None => window.refresh(),
         }
-        self.schedule_frame(scroll, window);
+        // A glide that has landed asks for no frame, since the next would find nothing to do.
+        if self.drift.borrow().gliding {
+            self.schedule_frame(scroll, window);
+        }
     }
 }
 
 impl Drift {
+    /// The fraction of a pixel a fine placement left to draw, or none once anything else moved
+    /// the scroll.
+    fn resting(&self, scroll: &impl ScrollPosition) -> Point<Pixels> {
+        match self.rest {
+            Some((laid, fraction)) if laid == scroll.offset() => fraction,
+            _ => Point::default(),
+        }
+    }
+
     /// Carries the glide along by as far as something else moved the scroll since the glide last
     /// wrote it, and takes the scroll where it is now as the glide's own.
     fn carry<S: ScrollPosition>(&mut self, scroll: &S) {
@@ -372,6 +399,29 @@ fn grid(at: Point<Pixels>, window: &Window) -> Point<Pixels> {
     point(snapped(at.x, window), snapped(at.y, window))
 }
 
+/// Where a spring heading for `at` comes to rest: the nearest whole device pixel the scroll can
+/// reach. The offset a spring leaves behind is drawn rounded, so a rest between pixels would jump
+/// to one on the frame the spring lets go.
+fn landing(at: Point<Pixels>, scroll: &impl ScrollPosition, window: &Window) -> Point<Pixels> {
+    let (at, reach, scale) = (held(at, scroll), scroll.max_offset(), window.scale_factor());
+    point(
+        pixel_within(at.x, reach.x, scale),
+        pixel_within(at.y, reach.y, scale),
+    )
+}
+
+/// The whole device pixel nearest an offset that already lies between `-reach` and zero, rounded
+/// inward when the nearest one lies past `-reach`.
+fn pixel_within(offset: Pixels, reach: Pixels, scale: f32) -> Pixels {
+    let device = offset.as_f32() * scale;
+    let nearest = device.round();
+    let pixel = match nearest < -reach.max(Pixels::ZERO).as_f32() * scale {
+        true => device.ceil(),
+        false => nearest,
+    };
+    px(pixel / scale)
+}
+
 fn held(at: Point<Pixels>, scroll: &impl ScrollPosition) -> Point<Pixels> {
     let reach = scroll.max_offset();
 
@@ -379,4 +429,18 @@ fn held(at: Point<Pixels>, scroll: &impl ScrollPosition) -> Point<Pixels> {
         at.x.clamp(-reach.x.max(Pixels::ZERO), Pixels::ZERO),
         at.y.clamp(-reach.y.max(Pixels::ZERO), Pixels::ZERO),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spring_rests_on_the_nearest_device_pixel_it_can_reach() {
+        // -70.8 lies on -88.5 device pixels at a scale of 1.25
+        assert_eq!(pixel_within(px(-70.8), px(500.), 1.25), px(-71.2));
+        assert_eq!(pixel_within(px(-70.4), px(500.), 1.25), px(-70.4));
+        assert_eq!(pixel_within(px(-10.6), px(10.6), 1.), px(-10.));
+        assert_eq!(pixel_within(px(0.), px(0.), 2.), px(0.));
+    }
 }

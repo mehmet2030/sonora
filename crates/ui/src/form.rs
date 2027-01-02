@@ -4,10 +4,14 @@ use std::sync::Arc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    SharedString, StyleRefinement, Window, actions, div,
+    AnyElement, AnyView, App, Div, ElementId, Entity, FocusHandle, Focusable, SharedString,
+    StyleRefinement, Window, actions, div,
 };
 
+use i18n::t;
+
+use crate::clipped_text::ClippedText;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
 
@@ -140,8 +144,8 @@ impl RenderOnce for Form {
                 .collect(),
         );
         let forward = order.clone();
-        // fields stand well apart one under another and closer side by side
-        let gap = theme.metrics.inset;
+        // fields stand a little further apart side by side than one under another
+        let gap = theme.metrics.pad * 1.5;
         let across = theme.metrics.pad * 2.;
 
         let lines = items.into_iter().map(|item| match item {
@@ -193,6 +197,9 @@ impl RenderOnce for Form {
 /// label's line, and a muted note or an error under the control. The error replaces the note
 /// and is announced to screen readers as it appears.
 ///
+/// A required field ends its label in a danger-coloured asterisk, which screen readers hear as
+/// the group's description.
+///
 /// A labelled field reaches screen readers as a group named for its label. The control inside
 /// still speaks its own name, so a control whose hint says something other than the label takes
 /// the label as its name where it is built.
@@ -206,6 +213,7 @@ pub struct Field {
     end: Option<AnyElement>,
     note: Option<SharedString>,
     error: Option<SharedString>,
+    required: bool,
 }
 
 impl Field {
@@ -220,7 +228,14 @@ impl Field {
             end: None,
             note: None,
             error: None,
+            required: false,
         }
+    }
+
+    /// Marks the field as one the form cannot be sent without.
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
     }
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
@@ -240,7 +255,7 @@ impl Field {
         self
     }
 
-    /// A muted line under the control that says what goes in it.
+    /// A small muted line under the control that says what goes in it.
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into());
         self
@@ -271,6 +286,7 @@ impl RenderOnce for Field {
             end,
             note,
             error,
+            required,
         } = self;
         let theme = cx.theme();
         let overrides = std::mem::take(base.style());
@@ -290,13 +306,17 @@ impl RenderOnce for Field {
                 .gap_2()
                 .children(label.map(|label| {
                     div()
+                        .flex()
                         .min_w_0()
-                        .truncate()
+                        .gap_0p5()
                         .text_size(body)
                         .line_height(body)
-                        .font_weight(FontWeight::MEDIUM)
+                        .emphasis(Emphasis::Name)
                         .text_color(foreground)
-                        .child(label)
+                        .child(div().min_w_0().child(ClippedText::new("label", label)))
+                        .when(required, |line| {
+                            line.child(div().flex_none().text_color(danger).child("*"))
+                        })
                 }))
                 .children(aside)
         });
@@ -316,7 +336,7 @@ impl RenderOnce for Field {
                     .id(ElementId::NamedChild(owner, "field-note".into()))
                     .role(Role::Paragraph)
                     .aria_label(note.clone())
-                    .text_size(body)
+                    .text_size(theme.text(Text::Small))
                     .text_color(muted)
                     .child(note)
                     .into_any_element()
@@ -326,11 +346,16 @@ impl RenderOnce for Field {
         let mut field = base
             .id(whole)
             .when_some(named, |field, label| {
-                field.role(Role::Group).aria_label(label)
+                field
+                    .role(Role::Group)
+                    .aria_label(label)
+                    .when(required, |field| {
+                        field.aria_description(t!("common-required"))
+                    })
             })
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_1p5()
             .min_w_0()
             .children(heading)
             .child(

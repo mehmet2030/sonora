@@ -7,12 +7,15 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Context, Div, Pixels, Render, Window, div};
+use lyrics::romanize::Reading;
 use music::{LyricsLine, LyricsWord, RomanizedText, WritingSystem};
-use state::{RomanizationScripts, Sonora};
+use state::Sonora;
 use ui::{ActiveTheme as _, Theme};
 
+use super::PreviewFrame;
 use super::Stage;
 use crate::chrome::{VerseLook, verse, verse_gap, verse_sizes};
+use crate::root::lyrics_font;
 use crate::screens::settings::Layout;
 use crate::shared::ambient::Landed;
 
@@ -54,7 +57,8 @@ pub(in crate::screens::settings) struct LyricsPreview {
 struct Look {
     karaoke: bool,
     blur: bool,
-    scripts: Option<RomanizationScripts>,
+    reading: Reading,
+    translation: bool,
 }
 
 impl LyricsPreview {
@@ -72,7 +76,7 @@ impl Render for LyricsPreview {
         let height = (Layout::of(window, cx).width * ASPECT).round();
         let settings = Sonora::global(cx).settings.clone();
         let field = settings.read(cx).ambient().then(|| {
-            let cover = self.stage.playing_or_picked(cx).large_cover(cx);
+            let cover = self.stage.sample(cx).large_cover(cx);
             self.stage.ambient(cover, cx)
         });
         // over the field the lines wear what fullscreen would, not the theme around them
@@ -85,9 +89,8 @@ impl Render for LyricsPreview {
         let look = Look {
             karaoke: settings.karaoke_lyrics(),
             blur: settings.blur_lyrics(),
-            scripts: settings
-                .romanized_lyrics()
-                .then(|| settings.romanization_scripts()),
+            reading: settings.lyrics_reading(),
+            translation: settings.lyrics_translation_enabled(),
         };
         let sizes = verse_sizes(false, settings.fullscreen_lyrics_scale(), &theme);
         let on = settings.lyrics_enabled();
@@ -97,10 +100,10 @@ impl Render for LyricsPreview {
             .h(height)
             .bg(theme.background)
             .children(field)
-            .child(lines(look, sizes, height, &theme))
+            .child(lines(look, sizes, height, &theme).font(lyrics_font(settings)))
             .when(!on, |sheet| sheet.opacity(super::DIMMED));
 
-        super::framed(sheet, cx)
+        PreviewFrame::new(sheet)
     }
 }
 
@@ -126,7 +129,9 @@ fn lines(look: Look, sizes: (Pixels, Pixels), height: Pixels, theme: &Theme) -> 
                 size,
                 lane,
                 karaoke: look.karaoke,
-                scripts: look.scripts,
+                reading: look.reading,
+                translation: (index == SUNG_LINE && look.translation)
+                    .then(|| i18n::lookup("settings-lyrics-sample-translated", None).to_string()),
                 haze,
             },
             position,
@@ -175,9 +180,13 @@ fn sample() -> Vec<LyricsLine> {
         .map(|(index, key)| {
             let text = i18n::lookup(key, None).to_string();
             let start = SPACING * index as u32;
-            let romanized = (index == SUNG_LINE).then(|| RomanizedText {
-                text: i18n::lookup(ROMANIZED, None).to_string(),
-                writing_system: WritingSystem::Japanese,
+            let romanized = (index == SUNG_LINE).then(|| {
+                let text = i18n::lookup(ROMANIZED, None).to_string();
+                RomanizedText {
+                    words: Some(timed(&text, start)),
+                    text,
+                    writing_system: WritingSystem::Japanese,
+                }
             });
             LyricsLine {
                 start,

@@ -1,20 +1,25 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
+use std::path::PathBuf;
+
 use gpui::{
-    AnyElement, App, Context, Div, Hsla, Pixels, SharedString, Window, div, px, relative, svg,
+    AnyElement, App, Context, Div, Hsla, PathPromptOptions, Pixels, SharedString, Window, div, px,
+    relative, svg,
 };
 use i18n::t;
-use router::NavEntry;
-use state::SYSTEM_FONT;
+use router::{Destination, navigate};
+use state::{AccountIcon, AppSettings, Outcome, SYSTEM_FONT, Toasts};
 use ui::{
-    ActiveTheme as _, Button, Look, MAX_FONT, MAX_TRANSPARENCY, MIN_FONT, MenuItem, OptionCard,
-    Pace, Picker, Rounding, RowSize, Scrubber, Stillness, Switch, Theme, ThemeKind,
+    ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_SCALE, MAX_TRANSPARENCY, MIN_FONT,
+    MIN_SCALE, MenuItem, OptionCard, Pace, Picker, Rounding, RowSize, SCALE_STEP, Scrubber,
+    Smooth as _, Stillness, Switch, Theme, ThemeKind,
 };
 
-use super::rows::{Announced as _, chip, chips, grid, outward, segmented};
-use super::{Group, SettingsView, Slot, TYPEFACES};
-use crate::shared::nav::{entry_shown, set_entry_shown};
+use super::Row;
+use super::rows::{Announced as _, Stepper, grid};
+use super::{Group, SettingsView, Slot};
 use crate::shared::popups::matches_query;
+use crate::shared::row_button::RowButton as _;
 
 /// The website's gallery of themes people made, whose install buttons hand a theme to Sonora.
 const COMMUNITY_THEMES: &str = "https://sonorahq.org/themes";
@@ -29,28 +34,81 @@ const TYPEFACE_BATCH: usize = 3;
 /// How tall the line between the text size and the typeface stands, as a share of a small
 /// control.
 const SEPARATOR: f32 = 0.7;
-const ENTRIES: &str = "entries";
 const ROW_SIZE: &str = "row-size";
+
+/// The text a font picker sets, each with a setting of its own.
+#[derive(Clone, Copy)]
+pub(super) enum Typeface {
+    Interface,
+    Lyrics,
+}
+
+impl Typeface {
+    const ALL: [Self; 2] = [Self::Interface, Self::Lyrics];
+
+    /// The key its picker opens under.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Interface => "typefaces",
+            Self::Lyrics => "lyrics-typefaces",
+        }
+    }
+
+    pub(super) fn title(self) -> SharedString {
+        match self {
+            Self::Interface => t!("settings-typeface"),
+            Self::Lyrics => t!("settings-lyrics-font"),
+        }
+    }
+
+    /// What the picker calls [`SYSTEM_FONT`], the choice of no font in particular.
+    fn unset(self) -> SharedString {
+        match self {
+            Self::Interface => t!("settings-typeface-system"),
+            Self::Lyrics => t!("settings-lyrics-font-interface"),
+        }
+    }
+
+    fn chosen(self, settings: &AppSettings) -> &str {
+        match self {
+            Self::Interface => settings.font(),
+            Self::Lyrics => settings.lyrics_font(),
+        }
+    }
+
+    fn choose(self, name: &str, settings: &mut AppSettings, cx: &mut Context<AppSettings>) {
+        match self {
+            Self::Interface => settings.set_font(name, cx),
+            Self::Lyrics => settings.set_lyrics_font(name, cx),
+        }
+    }
+}
 
 impl SettingsView {
     /// The Appearance page: the theme, the icons and corners as cards, then how the interface
     /// reads and moves, and how the window looks on the desktop.
     pub(super) fn appearance_groups(&self) -> Vec<Group> {
         vec![
-            Group::new("settings-theme")
-                .cards(Slot::Theme)
-                .rows([Slot::Adaptive, Slot::CommunityThemes]),
+            Group::new("settings-theme").cards(Slot::Theme).rows([
+                Slot::Adaptive,
+                Slot::SystemAccent,
+                Slot::CommunityThemes,
+            ]),
             Group::new("settings-icons").cards(Slot::Icons),
             Group::new("settings-corners").cards(Slot::Corners),
             Group::new("settings-group-interface").rows([
+                Slot::Scale,
                 Slot::Font,
                 Slot::RowSize,
                 Slot::Motion,
                 Slot::Pace,
-                Slot::Entries,
+                Slot::AccountIcon,
+                Slot::Panels,
+                Slot::Bento,
+                Slot::SidebarCollapsed,
             ]),
             Group::new("settings-group-window").rows(
-                [Slot::Opacity, Slot::Blur]
+                [Slot::BackgroundImage, Slot::Opacity, Slot::Blur]
                     .into_iter()
                     .chain(Self::decoration_slots()),
             ),
@@ -66,50 +124,48 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn typeface_entries(&self) -> Vec<SharedString> {
+    /// The text whose font picker is open, if one is.
+    pub(super) fn picking_typeface(&self) -> Option<Typeface> {
+        Typeface::ALL
+            .into_iter()
+            .find(|typeface| self.popovers.shows(typeface.key()))
+    }
+
+    /// Where the font in effect stands in the open picker's list.
+    pub(super) fn typeface_place(&self, typeface: Typeface, cx: &App) -> Option<usize> {
+        let chosen = typeface.chosen(self.settings.read(cx));
+        self.typeface_entries(typeface)
+            .iter()
+            .position(|(name, _)| name.as_ref() == chosen)
+    }
+
+    /// The fonts the search leaves in the picker, each by its name and the label it goes by.
+    fn typeface_entries(&self, typeface: Typeface) -> Vec<(SharedString, SharedString)> {
         let asked = self.typefaces.query();
         let installed = self.installed.as_deref().unwrap_or_default();
 
-        std::iter::once(SharedString::from(SYSTEM_FONT))
-            .chain(installed.iter().cloned())
-            .filter(|name| {
-                let label = match name.as_ref() == SYSTEM_FONT {
-                    true => t!("settings-typeface-system"),
-                    false => name.clone(),
-                };
-                matches_query(name, &label, &asked)
-            })
+        std::iter::once((SharedString::from(SYSTEM_FONT), typeface.unset()))
+            .chain(installed.iter().map(|name| (name.clone(), name.clone())))
+            .filter(|(name, label)| matches_query(name, label, &asked))
             .take(TYPEFACE_LIMIT)
             .collect()
     }
 
-    /// The picker of the typeface, which searches the installed faces and draws each one it
-    /// lists in its own face.
-    fn typeface_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chosen = self.settings.read(cx).font().to_owned();
+    /// The picker of the font `typeface` is set in, which searches the installed faces and draws
+    /// each one it lists in its own face.
+    pub(super) fn typeface_picker(&self, typeface: Typeface, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = typeface.chosen(self.settings.read(cx)).to_owned();
         let bundled = chosen == SYSTEM_FONT;
         let current = match bundled {
-            true => t!("settings-typeface-system"),
+            true => typeface.unset(),
             false => SharedString::from(chosen.clone()),
         };
 
-        let picking = self.popovers.shows(TYPEFACES);
-        let asked = self.typefaces.query();
-        let installed = self.installed.as_deref().unwrap_or_default();
-
-        let mut entries = Vec::new();
-        if picking {
-            entries.push((
-                SharedString::from(SYSTEM_FONT),
-                t!("settings-typeface-system"),
-            ));
-            entries.extend(installed.iter().map(|name| (name.clone(), name.clone())));
-            entries = entries
-                .into_iter()
-                .filter(|(id, label)| matches_query(id, label, &asked))
-                .take(TYPEFACE_LIMIT)
-                .collect();
-        }
+        let picking = self.popovers.shows(typeface.key());
+        let entries = match picking {
+            true => self.typeface_entries(typeface),
+            false => Vec::new(),
+        };
 
         let barren = picking && entries.is_empty();
         let count = entries.len();
@@ -175,9 +231,8 @@ impl SettingsView {
                         .checked(chosen == name.as_ref())
                         .when(shows, |item| item.face(preview))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let name = name.to_string();
                             this.settings
-                                .update(cx, |settings, cx| settings.set_font(name, cx));
+                                .update(cx, |settings, cx| typeface.choose(&name, settings, cx));
                             this.popovers.close();
                             cx.notify();
                         }))
@@ -196,8 +251,8 @@ impl SettingsView {
             .detach();
         }
 
-        let picker = Picker::new(TYPEFACES, &self.popovers, current)
-            .name(t!("settings-typeface"))
+        let picker = Picker::new(typeface.key(), &self.popovers, current)
+            .name(typeface.title())
             .width(Picker::WIDE)
             .menu(self.typefaces.menu("typefaces-menu", Picker::WIDE))
             .items(items)
@@ -219,7 +274,7 @@ impl SettingsView {
                     return;
                 };
                 this.settings
-                    .update(cx, |settings, cx| settings.set_font(name.to_string(), cx));
+                    .update(cx, |settings, cx| typeface.choose(name, settings, cx));
                 this.popovers.close();
                 cx.notify();
             },
@@ -236,83 +291,30 @@ impl SettingsView {
     pub(super) fn blur_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look(cx);
         let overrides = self.settings.read(cx).theme_overrides();
-        let opaque = !look.transparent && !ui::COMPOSITOR_OPACITY;
+        let backed = self.settings.read(cx).background_image().is_some();
+        let opaque = (!look.transparent || backed) && !ui::COMPOSITOR_OPACITY;
         let window = ui::WindowBlur::supported(cx).then(|| {
             let overrides = overrides.clone();
-            chip(
-                "blur-window",
-                "icons/monitor.svg",
-                t!("settings-blur-window-short"),
-                t!("settings-blur-window"),
-                look.blur_window && !opaque,
-                cx,
-            )
-            .disabled(opaque)
-            .tooltip(match ui::COMPOSITOR_OPACITY {
-                true => "settings-blur-window-compositor-detail",
-                false => "settings-blur-window-detail",
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let blur_window = !look.blur_window;
-                this.settings
-                    .update(cx, |settings, cx| settings.set_blur_window(blur_window, cx));
-                Theme::set(
-                    Look {
-                        blur_window,
-                        ..look
-                    },
-                    &overrides,
+            Button::new("blur-window")
+                .icon("icons/monitor.svg")
+                .chip(
+                    t!("settings-blur-window-short"),
+                    Some(t!("settings-blur-window")),
+                    look.blur_window && !opaque,
                     cx,
-                );
-                cx.notify();
-            }))
-        });
-        let interface = chip(
-            "blur",
-            "icons/blend.svg",
-            t!("settings-blur-ui-short"),
-            t!("settings-blur"),
-            look.blur,
-            cx,
-        )
-        .tooltip("settings-blur-detail")
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let blur = !look.blur;
-            this.settings
-                .update(cx, |settings, cx| settings.set_blur(blur, cx));
-            Theme::set(Look { blur, ..look }, &overrides, cx);
-            cx.notify();
-        }));
-
-        self.row(
-            t!("settings-blur-title"),
-            chips(window.into_iter().chain([interface])).into_any_element(),
-        )
-    }
-
-    /// The text in one row: the size's stepper, then the typeface's picker.
-    pub(super) fn font_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = *cx.theme();
-        let look = self.look(cx);
-        let overrides = self.settings.read(cx).theme_overrides();
-        let typeface = self.typeface_picker(cx);
-
-        let step = move |id: &'static str, label: &'static str, name: &'static str, delta: f32| {
-            let overrides = overrides.clone();
-            let wanted = (look.font + delta).clamp(MIN_FONT, MAX_FONT);
-
-            Button::new(id)
-                .label(label)
-                .name(i18n::lookup(name, None))
-                .small()
-                .outline()
-                .disabled(wanted == look.font)
+                )
+                .disabled(opaque)
+                .tooltip(match ui::COMPOSITOR_OPACITY {
+                    true => "settings-blur-window-compositor-detail",
+                    false => "settings-blur-window-detail",
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    let blur_window = !look.blur_window;
                     this.settings
-                        .update(cx, |settings, cx| settings.set_font_size(wanted, cx));
+                        .update(cx, |settings, cx| settings.set_blur_window(blur_window, cx));
                     Theme::set(
                         Look {
-                            font: wanted,
+                            blur_window,
                             ..look
                         },
                         &overrides,
@@ -320,22 +322,101 @@ impl SettingsView {
                     );
                     cx.notify();
                 }))
+        });
+        let interface = Button::new("blur")
+            .icon("icons/blend.svg")
+            .chip(
+                t!("settings-blur-ui-short"),
+                Some(t!("settings-blur")),
+                look.blur,
+                cx,
+            )
+            .tooltip("settings-blur-detail")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let blur = !look.blur;
+                this.settings
+                    .update(cx, |settings, cx| settings.set_blur(blur, cx));
+                Theme::set(Look { blur, ..look }, &overrides, cx);
+                cx.notify();
+            }));
+
+        Row::new(
+            t!("settings-blur-title"),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(window.into_iter().chain([interface])),
+        )
+        .into_any_element()
+    }
+
+    /// How large the whole interface draws, stepped by a tenth of the display's own scale.
+    pub(super) fn scale_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let scale = self.settings.read(cx).interface_scale();
+        let step = |delta: f32| {
+            let wanted = (scale + delta).clamp(MIN_SCALE, MAX_SCALE);
+            (wanted != scale).then_some(wanted)
         };
 
-        let size = div()
-            .id("settings-font-size")
-            .role(Role::Group)
-            .aria_label(t!("settings-font"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(step("font-smaller", "−", "settings-font-smaller", -1.))
-            .child(ui::spoken_steady(
-                "settings-font-value",
-                font_px(look.font),
-                [font_px(MIN_FONT), font_px(MAX_FONT)],
-            ))
-            .child(step("font-larger", "+", "settings-font-larger", 1.));
+        let stepper = Stepper::new(
+            Label::new(percent(scale))
+                .steady([percent(MIN_SCALE), percent(MAX_SCALE)])
+                .spoken("settings-scale-value"),
+            [
+                (
+                    "scale-smaller",
+                    t!("settings-scale-smaller"),
+                    step(-SCALE_STEP),
+                ),
+                (
+                    "scale-larger",
+                    t!("settings-scale-larger"),
+                    step(SCALE_STEP),
+                ),
+            ],
+        )
+        .group("settings-scale", t!("settings-scale"))
+        .on_step(cx.listener(move |this, wanted: &f32, window, cx| {
+            let scale = *wanted;
+            this.settings
+                .update(cx, |settings, cx| settings.set_interface_scale(scale, cx));
+            window.set_zoom(this.settings.read(cx).interface_scale(), cx);
+            cx.notify();
+        }));
+
+        Row::new(t!("settings-scale"), stepper).into_any_element()
+    }
+
+    /// The text in one row: the size's stepper, then the typeface's picker.
+    pub(super) fn font_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let look = self.look(cx);
+        let overrides = self.settings.read(cx).theme_overrides();
+        let typeface = self.typeface_picker(Typeface::Interface, cx);
+
+        let step = |delta: f32| {
+            let wanted = (look.font + delta).clamp(MIN_FONT, MAX_FONT);
+            (wanted != look.font).then_some(wanted)
+        };
+
+        let size = Stepper::new(
+            Label::new(font_px(look.font))
+                .steady([font_px(MIN_FONT), font_px(MAX_FONT)])
+                .spoken("settings-font-value"),
+            [
+                ("font-smaller", t!("settings-font-smaller"), step(-1.)),
+                ("font-larger", t!("settings-font-larger"), step(1.)),
+            ],
+        )
+        .group("settings-font-size", t!("settings-font"))
+        .on_step(cx.listener(move |this, wanted: &f32, _, cx| {
+            let font = *wanted;
+            this.settings
+                .update(cx, |settings, cx| settings.set_font_size(font, cx));
+            Theme::set(Look { font, ..look }, &overrides, cx);
+            cx.notify();
+        }));
         let actions = div()
             .flex()
             .items_center()
@@ -344,7 +425,7 @@ impl SettingsView {
             .child(ui::Separator::vertical().h(theme.metrics.control_small * SEPARATOR))
             .child(typeface);
 
-        self.row(t!("settings-typeface"), actions.into_any_element())
+        Row::new(t!("settings-typeface"), actions).into_any_element()
     }
 
     /// One card per icon pack, its thumbnail drawn with five of the pack's own glyphs.
@@ -406,6 +487,114 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// The image behind the window: a button that picks one, and once there is one its file's
+    /// name, a button that picks another and one that takes it away.
+    pub(super) fn background_image_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let name = self
+            .settings
+            .read(cx)
+            .background_image()
+            .map(|path| match path.file_name() {
+                Some(name) => SharedString::from(name.to_string_lossy().into_owned()),
+                None => SharedString::from(path.to_string_lossy().into_owned()),
+            });
+        let label = match name {
+            Some(_) => t!("settings-background-image-change"),
+            None => t!("settings-background-image-choose"),
+        };
+        let choose = Button::new("background-image-choose")
+            .label(label)
+            .small()
+            .secondary()
+            .on_click(cx.listener(|this, _, window, cx| this.choose_background_image(window, cx)));
+
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .when_some(name, |this, name| {
+                this.child(
+                    Label::new(name)
+                        .spoken("settings-background-image-name")
+                        .min_w_0()
+                        .max_w(theme.metrics.cover)
+                        .truncate()
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    Button::new("background-image-remove")
+                        .ghost()
+                        .small()
+                        .icon("icons/x.svg")
+                        .tint(theme.muted_foreground)
+                        .tooltip("settings-background-image-remove")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.background_task = None;
+                            this.set_background_image(None, cx);
+                        })),
+                )
+            })
+            .child(choose);
+
+        Row::new(t!("settings-background-image"), control).into_any_element()
+    }
+
+    /// Asks for an image file and lays it behind the window once it decodes. A file that does
+    /// not decode is refused with a toast and leaves the current background as it was.
+    fn choose_background_image(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let room = crate::chrome::wallpaper::room(window, cx);
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        self.background_task = Some(cx.spawn(async move |this, cx| {
+            let path = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Err(error)) => {
+                    log::warn!("settings: cannot open the file dialog: {error:#}");
+                    cx.update(|cx| Toasts::show(Outcome::Failed, "toast-file-dialog-failed", cx));
+                    None
+                }
+                _ => None,
+            };
+            let Some(path) = path else {
+                return;
+            };
+            let decoded = cx
+                .update(|cx| crate::chrome::wallpaper::decode_pick(path.clone(), room, cx))
+                .await;
+            this.update(cx, |this, cx| match decoded {
+                Ok(image) => {
+                    crate::chrome::wallpaper::hand_over(path.clone(), image, cx);
+                    this.set_background_image(Some(path), cx);
+                }
+                Err(error) => {
+                    log::warn!(
+                        "settings: cannot show {} behind the window: {error}",
+                        path.display()
+                    );
+                    Toasts::show(Outcome::Failed, "toast-background-image-failed", cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Stores the background image and draws the theme again, since the window is thinned over
+    /// an image by the image's own transparency.
+    fn set_background_image(&mut self, image: Option<PathBuf>, cx: &mut Context<Self>) {
+        let overrides = self.settings.update(cx, |settings, cx| {
+            settings.set_background_image(image, cx);
+            settings.theme_overrides()
+        });
+        Theme::set(self.look(cx), &overrides, cx);
+        cx.notify();
+    }
+
     pub(super) fn opacity_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let look = self.look(cx);
@@ -452,21 +641,21 @@ impl SettingsView {
                     ),
             )
             .child(
-                ui::spoken(
-                    "settings-opacity-value",
-                    t!("unit-percent", value = percent),
-                )
-                .flex_none()
-                .w(theme.metrics.control * 1.5)
-                .whitespace_nowrap()
-                .text_right(),
+                Label::new(t!("unit-percent", value = percent))
+                    .spoken("settings-opacity-value")
+                    .flex_none()
+                    .w(theme.metrics.control * 1.5)
+                    .whitespace_nowrap()
+                    .text_right(),
             );
 
-        self.row(t!("settings-opacity"), control.into_any_element())
+        Row::new(t!("settings-opacity"), control).into_any_element()
     }
 
     pub(super) fn community_themes_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        outward("community-themes", t!("settings-theme-explore"), None, cx)
+        Button::new("community-themes")
+            .label(t!("settings-theme-explore"))
+            .outward(cx)
             .on_click(|_, _, cx| cx.open_url(COMMUNITY_THEMES))
             .into_any_element()
     }
@@ -484,30 +673,41 @@ impl SettingsView {
         };
         let look = self.look(cx);
 
-        self.row(
+        Row::switch(
             t!("settings-adaptive"),
-            Switch::new("adaptive-theme", on)
-                .name(t!("settings-adaptive"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let adaptive = !on;
-                    let reset = adaptive && !neutral;
-                    let kind = match reset {
-                        true => ThemeKind::Dark,
-                        false => look.kind,
-                    };
-                    let overrides = this.settings.update(cx, |settings, cx| {
-                        settings.set_adaptive_theme(adaptive, cx);
-                        if reset {
-                            settings.set_theme(kind.id(), cx);
-                        }
-                        settings.theme_overrides()
-                    });
+            Switch::new("adaptive-theme", on).on_click(cx.listener(move |this, _, _, cx| {
+                let adaptive = !on;
+                let reset = adaptive && !neutral;
+                let kind = match reset {
+                    true => ThemeKind::Dark,
+                    false => look.kind,
+                };
+                let overrides = this.settings.update(cx, |settings, cx| {
+                    settings.set_adaptive_theme(adaptive, cx);
                     if reset {
-                        Theme::fade(Look { kind, ..look }, &overrides, cx);
+                        settings.set_theme(kind.id(), cx);
                     }
-                }))
-                .into_any_element(),
+                    settings.theme_overrides()
+                });
+                if reset {
+                    Theme::fade(Look { kind, ..look }, &overrides, cx);
+                }
+            })),
         )
+        .into_any_element()
+    }
+
+    pub(super) fn system_accent_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).system_accent();
+
+        Row::switch(
+            t!("settings-system-accent"),
+            Switch::new("system-accent", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_system_accent(!on, cx));
+            })),
+        )
+        .into_any_element()
     }
 
     /// The rows about the window's own frame, which differ by platform.
@@ -526,7 +726,7 @@ impl SettingsView {
         let look = self.look(cx);
         let overrides = self.settings.read(cx).theme_overrides();
 
-        let choices = segmented(
+        let choices = ui::TabBar::segmented(
             ROW_SIZE,
             RowSize::ALL.map(|rows| (rows, rows.label())),
             look.rows,
@@ -537,70 +737,76 @@ impl SettingsView {
                 Theme::set(Look { rows, ..look }, &overrides, cx);
                 cx.notify();
             }),
-        );
-
-        self.row(
-            t!("settings-row-size"),
-            choices.name(t!("settings-row-size")).into_any_element(),
         )
+        .flex_none();
+
+        Row::tabs(t!("settings-row-size"), choices).into_any_element()
     }
 
-    pub(super) fn entries_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let picker = Picker::new(ENTRIES, &self.popovers, t!("settings-entries-pick"))
-            .width(Picker::REGULAR)
-            .sticky()
-            .items(NavEntry::ALL.map(|entry| {
-                let shown = entry_shown(entry, self.settings.read(cx));
-
-                MenuItem::new(entry.id(), i18n::lookup(entry.key(), None))
-                    .selected(shown)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.update(cx, |settings, cx| {
-                            set_entry_shown(entry, !shown, settings, cx)
-                        });
-                        cx.notify();
-                    }))
-            }));
-
-        self.row(
-            t!("settings-entries"),
-            picker.name(t!("settings-entries")).into_any_element(),
+    /// What the account button in the title bar shows.
+    pub(super) fn account_icon_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).account_icon();
+        let picker = Picker::new(
+            "account-icon",
+            &self.popovers,
+            i18n::lookup(chosen.key(), None),
         )
+        .width(Picker::NARROW)
+        .items(AccountIcon::ALL.map(|icon| {
+            MenuItem::new(icon.id(), i18n::lookup(icon.key(), None))
+                .selected(icon == chosen)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_account_icon(icon, cx));
+                    cx.notify();
+                }))
+        }));
+
+        Row::picker(t!("settings-account-icon"), picker)
+            .detail(t!("settings-account-icon-detail"))
+            .into_any_element()
+    }
+
+    /// The way into the customize page, where the bars are arranged.
+    pub(super) fn panels_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("customize-panels")
+            .label(t!("panels-customize"))
+            .drill(cx)
+            .on_click(|_, _, cx| navigate(Destination::Customize, cx))
+            .into_any_element()
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub(super) fn server_side_decorations_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.settings.read(cx).server_side_decorations();
 
-        self.row(
+        Row::switch(
             t!("settings-server-side-decorations"),
-            Switch::new("server-side-decorations", enabled)
-                .name(t!("settings-server-side-decorations"))
-                .on_click(cx.listener(move |this, _, window, cx| {
+            Switch::new("server-side-decorations", enabled).on_click(cx.listener(
+                move |this, _, window, cx| {
                     let decorations = this.settings.update(cx, |settings, cx| {
                         settings.set_server_side_decorations(!enabled, cx);
                         settings.window_decorations()
                     });
                     window.request_decorations(decorations);
-                }))
-                .into_any_element(),
+                },
+            )),
         )
+        .into_any_element()
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     pub(super) fn decorations_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).window_controls();
 
-        self.row(
+        Row::switch(
             t!("settings-window-controls"),
-            Switch::new("window-controls", on)
-                .name(t!("settings-window-controls"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_window_controls(!on, cx));
-                }))
-                .into_any_element(),
+            Switch::new("window-controls", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_window_controls(!on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     /// Whether Sonora draws the window's controls itself, which the side only shapes while it
@@ -629,7 +835,7 @@ impl SettingsView {
         let left = self.settings.read(cx).controls_on_left();
         let shown = self.own_controls(window, cx);
 
-        let sides = segmented(
+        let sides = ui::TabBar::segmented(
             "controls-side",
             [(true, t!("common-left")), (false, t!("common-right"))],
             left,
@@ -642,20 +848,18 @@ impl SettingsView {
                     .update(cx, |settings, cx| settings.set_controls_on_left(left, cx));
             }),
         )
+        .flex_none()
         .when(!shown, |bar| bar.opacity(0.4));
 
-        super::Row::new(
-            t!("settings-controls-side"),
-            sides.name(t!("settings-controls-side")).into_any_element(),
-        )
-        .disabled(!shown)
-        .into_any_element()
+        super::Row::tabs(t!("settings-controls-side"), sides)
+            .disabled(!shown)
+            .into_any_element()
     }
 
     pub(super) fn motion_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings.read(cx).stillness();
 
-        let choices = segmented(
+        let choices = ui::TabBar::segmented(
             "motion",
             Stillness::ALL.map(|choice| (choice, choice.label())),
             current,
@@ -665,18 +869,16 @@ impl SettingsView {
                     .update(cx, |settings, cx| settings.set_stillness(choice, cx));
                 cx.notify();
             }),
-        );
-
-        self.row(
-            t!("settings-motion"),
-            choices.name(t!("settings-motion")).into_any_element(),
         )
+        .flex_none();
+
+        Row::tabs(t!("settings-motion"), choices).into_any_element()
     }
 
     pub(super) fn pace_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings.read(cx).pace();
 
-        let choices = segmented(
+        let choices = ui::TabBar::segmented(
             "pace",
             Pace::ALL.map(|choice| (choice, choice.label())),
             current,
@@ -686,12 +888,50 @@ impl SettingsView {
                     .update(cx, |settings, cx| settings.set_pace(choice, cx));
                 cx.notify();
             }),
-        );
-
-        self.row(
-            t!("settings-pace"),
-            choices.name(t!("settings-pace")).into_any_element(),
         )
+        .flex_none();
+
+        Row::tabs(t!("settings-pace"), choices).into_any_element()
+    }
+
+    /// How a closed sidebar shows: its icons as a strip, or nothing at all.
+    pub(super) fn collapsed_sidebar_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let icons = self.settings.read(cx).sidebar_collapsed_icons();
+
+        let choices = ui::TabBar::segmented(
+            "sidebar-collapsed",
+            [
+                (true, t!("settings-sidebar-collapsed-icons")),
+                (false, t!("settings-sidebar-collapsed-closed")),
+            ],
+            icons,
+            cx.listener(move |this, icons: &bool, _, cx| {
+                let icons = *icons;
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_sidebar_collapsed_icons(icons, cx)
+                });
+                cx.notify();
+            }),
+        )
+        .flex_none();
+
+        Row::tabs(t!("settings-sidebar-collapsed"), choices).into_any_element()
+    }
+
+    pub(super) fn bento_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).bento();
+
+        Row::new(
+            t!("settings-bento"),
+            Switch::new("bento", on)
+                .name(t!("settings-bento"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_bento(!on, cx));
+                }))
+                .into_any_element(),
+        )
+        .into_any_element()
     }
 }
 
@@ -734,7 +974,7 @@ fn corner(rounding: Rounding, cx: &App) -> Div {
             .left(relative(0.25))
             .w_full()
             .h_full()
-            .rounded(rounding.radius())
+            .smooth(rounding.radius())
             .border_2()
             .border_color(theme.muted_foreground)
             .bg(theme.secondary),
@@ -749,6 +989,11 @@ fn centred(content: impl IntoElement) -> Div {
         .items_center()
         .justify_center()
         .child(content)
+}
+
+/// An interface scale as the percent its stepper shows.
+fn percent(scale: f32) -> SharedString {
+    t!("unit-percent", value = (scale * 100.).round() as i64)
 }
 
 /// A font size as the pixels its stepper shows.

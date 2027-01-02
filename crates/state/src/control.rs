@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cli::commands::{
-    self, Item, Kind, Level, PlaybackCommand, PlaylistCommand, ProviderCommand, QueueCommand,
-    Request, SearchQuery, SessionCommand, Switch, Time, Watch,
+    self, Item, Kind, Level, OutputChoice, OutputCommand, PlaybackCommand, PlaylistCommand,
+    ProviderCommand, QueueCommand, Request, SearchQuery, SessionCommand, Switch, Time, Watch,
 };
 use cli::wire::{
     self, Current, Failure, LyricsStatus, QueueEntry, QueueEntryKind, QueueSnapshot, Reply,
@@ -13,13 +13,16 @@ use cli::wire::{
 };
 use futures::future;
 use gpui::{App, Context, Entity, Subscription, Task};
+use logic::links;
+use logic::search::{self, Catalog};
+use lyrics::romanize::{Romanizer, Scripts};
 use music::link::Linked;
 use music::{
-    Found, Lyrics as Sheet, LyricsHit, MediaKind, MusicApi, MusicProvider, RadioSeed, Track,
+    Encoding, Features, Found, ItemId, Lyrics as Sheet, LyricsHit, MediaKind, MusicApi,
+    MusicProvider, RadioSeed, Track, TrackId,
 };
 use tokio::sync::{mpsc, oneshot};
 
-use crate::search::{self, Catalog};
 use crate::{
     Addition, Hit, Io, Library, LibraryPart, LyricsState, Origin, Playback, PlaybackState,
     QueueKind, QueuePlacement, QueuePosition, Repeat, Session, SessionState, Shelf, Sonora, Whence,
@@ -45,11 +48,14 @@ pub struct Control {
     issued: u64,
     /// A provider switch waiting for the session to settle before it answers.
     switching: Option<Switching>,
+    /// Playlist lists asked for before the library had any to show.
+    listing: Vec<oneshot::Sender<Reply>>,
     /// Command lines following what plays, as `sonora watch`.
     watchers: Vec<Watcher>,
     /// What keeps the watchers told, held only while there are any.
     watching: Option<([Subscription; 2], Task<()>)>,
     _session: Subscription,
+    _library: Subscription,
 }
 
 /// A `sonora watch` and what it was last told.
@@ -106,7 +112,11 @@ impl Control {
         library: Entity<Library>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let _session = cx.observe(&session, |this, _, cx| this.settle(cx));
+        let _session = cx.observe(&session, |this, _, cx| {
+            this.settle(cx);
+            this.list_playlists(cx);
+        });
+        let _library = cx.observe(&library, |this, _, cx| this.list_playlists(cx));
         Self {
             session,
             playback,
@@ -114,9 +124,11 @@ impl Control {
             pending: HashMap::new(),
             issued: 0,
             switching: None,
+            listing: Vec::new(),
             watchers: Vec::new(),
             watching: None,
             _session,
+            _library,
         }
     }
 
@@ -170,7 +182,7 @@ impl Control {
             watcher.told = Some(seen);
             watcher
                 .sink
-                .send(Reply::Value(Value::Current(now.clone())))
+                .send(Reply::Value(Value::Current(now.clone().map(Box::new))))
                 .is_ok()
         });
         if self.watchers.is_empty() {
@@ -193,9 +205,10 @@ impl Control {
             Request::Queue(command) => return self.queue(command, reply, cx),
             Request::Playlists(command) => return self.playlists(command, reply, cx),
             Request::Provider(command) => return self.provider(command, reply, cx),
+            Request::Output(command) => return self.output(command, reply, cx),
             Request::Search(query) => return self.search(query, reply, cx),
             Request::Session(command) => session(command, cx),
-            Request::Lyrics => Reply::Value(Value::Lyrics(lyrics(self.playback.read(cx), cx))),
+            Request::Lyrics => return lyrics(self.playback.read(cx), reply, cx),
             Request::Like(switch) => return self.like(switch, reply, cx),
             // a watch is answered as a stream, by `watch`, and never reaches here
             Request::Watch(_) => Reply::Failed(Failure::Malformed),
@@ -214,11 +227,11 @@ impl Control {
             reply.send(Reply::Failed(Failure::NoCurrentTrack)).ok();
             return;
         };
-        let Some(id) = track.id.as_deref() else {
+        let Some(id) = track.id.as_ref() else {
             reply.send(Reply::Failed(Failure::MissingTrackId)).ok();
             return;
         };
-        let shelf = Shelf::of(id);
+        let shelf = Shelf::of_track(id);
         if self.session.read(cx).client_of(shelf).is_none() {
             reply.send(Reply::Failed(Failure::Unsupported)).ok();
             return;
@@ -243,15 +256,27 @@ impl Control {
         let completed = self
             .library
             .update(cx, |library, cx| library.save_track(track, wanted, cx));
+        self.answer_once(completed, Failure::FavoriteUpdateFailed, reply, cx);
+    }
+
+    /// Answers a change once `completed` tells how it ended, with `refusal` when it did not go
+    /// through.
+    fn answer_once(
+        &mut self,
+        completed: oneshot::Receiver<bool>,
+        refusal: Failure,
+        reply: oneshot::Sender<Reply>,
+        cx: &mut Context<Self>,
+    ) {
         let key = self.issued;
         self.issued += 1;
         let task = cx.spawn(async move |this, cx| {
             let answer = match completed.await {
                 Ok(true) => Reply::Done,
-                Ok(false) => Reply::Failed(Failure::FavoriteUpdateFailed),
-                Err(error) => {
-                    log::warn!("control: favorite update ended before it completed: {error}");
-                    Reply::Failed(Failure::FavoriteUpdateFailed)
+                Ok(false) => Reply::Failed(refusal),
+                Err(_) => {
+                    log::warn!("control: a change ended before it completed: {refusal:?}");
+                    Reply::Failed(refusal)
                 }
             };
             this.update(cx, |this, _| {
@@ -338,23 +363,23 @@ impl Control {
         reply: oneshot::Sender<Reply>,
         cx: &mut Context<Self>,
     ) {
-        if let PlaylistCommand::List = command {
-            let library = self.library.read(cx);
-            let items = [Shelf::Streaming, Shelf::Local]
-                .into_iter()
-                .flat_map(|shelf| library.state(shelf).playlists())
-                .map(|playlist| wire::PlaylistSummary {
-                    id: playlist.id.clone(),
-                    name: playlist.name.clone(),
-                    public: playlist.public,
-                    owned: playlist.owned,
-                })
-                .collect();
-            reply.send(Reply::Value(Value::Playlists(items))).ok();
-            return;
-        }
+        let command = match command {
+            PlaylistCommand::List => {
+                self.listing.push(reply);
+                return self.list_playlists(cx);
+            }
+            PlaylistCommand::Tracks { id } => return self.playlist_tracks(id, reply, cx),
+            PlaylistCommand::Play { id } => {
+                let shelf = Shelf::of(&ItemId::read(id.as_str()));
+                let client = self.session.read(cx).client_of(shelf);
+                let source = Source::Link(id.clone(), Linked::Playlist(id));
+                return self.fetch_into(vec![source], client, shelf, Place::Now, reply, cx);
+            }
+            command => command,
+        };
 
-        let (shelf, id) = match &command {
+        // The playlist a command names arrives as text from the command line and is read here.
+        let (shelf, item) = match &command {
             PlaylistCommand::Create { local, .. } => (
                 match local {
                     true => Shelf::Local,
@@ -364,41 +389,59 @@ impl Control {
             ),
             PlaylistCommand::Rename { id, .. }
             | PlaylistCommand::Visibility { id, .. }
-            | PlaylistCommand::Delete { id } => (Shelf::of(id), Some(id.clone())),
+            | PlaylistCommand::Delete { id } => {
+                let item = ItemId::read(id.as_str());
+                (Shelf::of(&item), Some(item))
+            }
             PlaylistCommand::AddTracks { id, tracks }
             | PlaylistCommand::RemoveTracks { id, tracks } => {
                 if tracks.is_empty() {
                     reply.send(Reply::Failed(Failure::Malformed)).ok();
                     return;
                 }
+                let item = ItemId::read(id.as_str());
                 if self
                     .library
                     .read(cx)
-                    .playlist(id)
-                    .is_some_and(|playlist| playlist.read_only)
+                    .playlist(&item)
+                    .is_some_and(|playlist| !playlist.takes_tracks())
                 {
                     reply.send(Reply::Failed(Failure::ReadOnlyPlaylist)).ok();
                     return;
                 }
-                (Shelf::of(id), Some(id.clone()))
+                (Shelf::of(&item), Some(item))
             }
-            PlaylistCommand::List => unreachable!(),
+            PlaylistCommand::List
+            | PlaylistCommand::Tracks { .. }
+            | PlaylistCommand::Play { .. } => unreachable!(),
         };
+
+        if let PlaylistCommand::Create { tracks, .. } | PlaylistCommand::AddTracks { tracks, .. } =
+            &command
+            && let Some(foreign) = tracks.iter().find(|id| {
+                let track = TrackId::from(*id);
+                track.is_station() || Shelf::of_track(&track) != shelf
+            })
+        {
+            let failure = Failure::ForeignTrack(foreign.clone());
+            reply.send(Reply::Failed(failure)).ok();
+            return;
+        }
 
         // These are the same conditions the library refuses a change under, so the reply says
         // busy rather than claiming an edit that never started.
         let blocked = {
             let library = self.library.read(cx);
-            library.playlist_busy() || id.as_deref().is_some_and(|id| library.reordering(id))
+            library.playlist_busy() || item.as_ref().is_some_and(|id| library.reordering(id))
         };
         let client = self.session.read(cx).client_of(shelf);
         let answer = if blocked {
             Reply::Failed(Failure::Busy)
         } else if let Some(client) = client {
-            match command {
+            match (command, item) {
                 // The library counts one row per copy of a track, so read the playlist to keep
                 // the count and Undo right when the same id appears more than once.
-                PlaylistCommand::RemoveTracks { id, tracks } => {
+                (PlaylistCommand::RemoveTracks { id, tracks }, Some(item)) => {
                     let epoch = self.library.read(cx).shelf_epoch(shelf);
                     let fetch_id = id.clone();
                     // `playlist_tracks` walks every page; `playlist` only returns the first one
@@ -410,14 +453,14 @@ impl Control {
                     let task = cx.spawn(async move |this, cx| {
                         let fetched = join(fetch).await;
                         this.update(cx, |this, cx| {
-                            let wanted: HashSet<&str> =
-                                tracks.iter().map(String::as_str).collect();
+                            let wanted: HashSet<TrackId> =
+                                tracks.iter().map(TrackId::from).collect();
                             let rows = match fetched {
                                 Ok(tracks) => Some(
                                     tracks
                                         .into_iter()
                                         .filter_map(|track| track.id)
-                                        .filter(|track_id| wanted.contains(track_id.as_str()))
+                                        .filter(|track_id| wanted.contains(track_id))
                                         .collect::<Vec<_>>(),
                                 ),
                                 Err(error) => {
@@ -443,7 +486,7 @@ impl Control {
                                     Some(rows) => {
                                         let started = this.library.update(cx, |library, cx| {
                                             library
-                                                .remove_tracks_from_playlist(id.clone(), rows, cx)
+                                                .remove_tracks_from_playlist(item.clone(), rows, cx)
                                         });
                                         match started {
                                             true => Reply::Done,
@@ -462,25 +505,24 @@ impl Control {
                     return;
                 }
                 change => {
-                    self.library.update(cx, |library, cx| match change {
-                        PlaylistCommand::Create { name, tracks, .. } => {
-                            library.create_playlist(name, Addition::Tracks(tracks), shelf, cx)
-                        }
-                        PlaylistCommand::Rename { id, name } => {
+                    let changed = self.library.update(cx, |library, cx| match change {
+                        (PlaylistCommand::Create { name, tracks, .. }, _) => library
+                            .create_playlist(name, Addition::Tracks(typed(tracks)), shelf, cx),
+                        (PlaylistCommand::Rename { name, .. }, Some(id)) => {
                             library.rename_playlist(id, name, cx)
                         }
-                        PlaylistCommand::Visibility { id, public } => {
+                        (PlaylistCommand::Visibility { public, .. }, Some(id)) => {
                             library.set_playlist_public(id, public, cx)
                         }
-                        PlaylistCommand::AddTracks { id, tracks } => {
-                            library.add_tracks_to_playlist(id, Addition::Tracks(tracks), cx)
+                        (PlaylistCommand::AddTracks { tracks, .. }, Some(id)) => {
+                            library.add_tracks_to_playlist(id, Addition::Tracks(typed(tracks)), cx)
                         }
-                        PlaylistCommand::Delete { id } => library.delete_playlist(id, cx),
-                        PlaylistCommand::RemoveTracks { .. } | PlaylistCommand::List => {
-                            unreachable!()
+                        (PlaylistCommand::Delete { .. }, Some(id)) => {
+                            library.delete_playlist(id, cx)
                         }
+                        _ => unreachable!(),
                     });
-                    Reply::Done
+                    return self.answer_once(changed, Failure::PlaylistUpdateFailed, reply, cx);
                 }
             }
         } else {
@@ -489,10 +531,178 @@ impl Control {
         reply.send(answer).ok();
     }
 
-    /// Applies a remove, move or clear to the local queue and says how it went. While another
-    /// device has playback the queue on show is its own and read-only, so every edit is refused.
+    /// Answers every waiting `sonora playlist list`. Right after a start nothing is there to list
+    /// until the account has signed in and its playlists arrive, so they wait for that.
+    fn list_playlists(&mut self, cx: &mut Context<Self>) {
+        if self.listing.is_empty() {
+            return;
+        }
+        let library = self.library.read(cx);
+        let streaming = library.state(Shelf::Streaming).playlists();
+        let session = self.session.read(cx);
+        // with no client, as when the account cannot be reached, nothing is on its way
+        let arriving = session.is_pending()
+            || (session.client().is_some()
+                && library.waiting(Shelf::Streaming, LibraryPart::Playlists, cx));
+        if streaming.is_empty() && arriving {
+            return;
+        }
+        let items: Vec<_> = streaming
+            .iter()
+            .chain(library.state(Shelf::Local).playlists())
+            .map(|playlist| wire::PlaylistSummary {
+                id: playlist.id.to_string(),
+                name: playlist.name.clone(),
+                public: playlist.public,
+                owned: playlist.owned,
+                editable: playlist.takes_tracks(),
+            })
+            .collect();
+        for reply in self.listing.drain(..) {
+            reply
+                .send(Reply::Value(Value::Playlists(items.clone())))
+                .ok();
+        }
+    }
+
+    /// Answers with every track of a playlist. The page Sonora keeps of it answers at once while
+    /// it matches the library, and the provider lists it otherwise. Tracks whose removal still
+    /// waits for its toast are left out, as the playlist's page leaves them out.
+    fn playlist_tracks(
+        &mut self,
+        id: String,
+        reply: oneshot::Sender<Reply>,
+        cx: &mut Context<Self>,
+    ) {
+        let item = ItemId::read(id.as_str());
+        let shelf = Shelf::of(&item);
+        let session = self.session.read(cx);
+        let (Some(catalog), Some(client)) = (session.catalog(shelf), session.client_of(shelf))
+        else {
+            reply.send(Reply::Failed(Failure::SignedOut)).ok();
+            return;
+        };
+        let library = self.library.read(cx);
+        let row = library.playlist(&item).cloned();
+        let contents = library.contents(&item).cloned();
+        let withheld = library.withheld(&item);
+        let read = Io::global(cx).spawn(async move {
+            let kept = match &row {
+                Some(row) if catalog.kept_matches(row).await => {
+                    catalog.kept_playlist(&item).await.filter(|kept| {
+                        contents.is_none_or(|contents| {
+                            let listed = kept.tracks.iter().filter_map(|track| track.id.as_ref());
+                            contents == listed.cloned().collect()
+                        })
+                    })
+                }
+                _ => None,
+            };
+            let detail = match kept {
+                Some(kept) => kept,
+                None => catalog.whole_playlist(&item).await?,
+            };
+            let tracks = detail
+                .tracks
+                .iter()
+                .filter(|track| track.id.as_ref().is_none_or(|id| !withheld.contains(id)))
+                .map(|track| wire_track(track, Some(client.as_ref())))
+                .collect();
+            anyhow::Ok(tracks)
+        });
+        let key = self.issued;
+        self.issued += 1;
+        let task = cx.spawn(async move |this, cx| {
+            let read = join(read).await;
+            this.update(cx, |this, cx| {
+                let answer = match read {
+                    Ok(tracks) => Reply::Value(Value::Tracks(tracks)),
+                    Err(error) => {
+                        log::warn!("control: cannot list a playlist: {error:#}");
+                        noted(&error, cx);
+                        Reply::Failed(Failure::Unfetched(id))
+                    }
+                };
+                reply.send(answer).ok();
+                this.pending.remove(&key);
+            })
+            .ok();
+        });
+        self.pending.insert(key, task);
+    }
+
+    /// Lists the output devices, tells the chosen one or moves playback onto another. The
+    /// devices are read again first, since one plugged in lately is only found by asking. A
+    /// move answers once the device has opened, or would not.
+    fn output(
+        &mut self,
+        command: OutputCommand,
+        reply: oneshot::Sender<Reply>,
+        cx: &mut Context<Self>,
+    ) {
+        let outputs = Sonora::global(cx).outputs.clone();
+        let read = outputs.update(cx, |outputs, cx| outputs.refresh(cx));
+        let key = self.issued;
+        self.issued += 1;
+        let task = cx.spawn(async move |this, cx| {
+            read.await.ok();
+            this.update(cx, |this, cx| {
+                this.pending.remove(&key);
+                let held = outputs.read(cx);
+                let chosen = held.chosen();
+                let listed = held.devices().iter().map(|device| wire::Output {
+                    id: device.id.clone(),
+                    name: device.name.clone(),
+                    detail: device.detail.clone(),
+                    current: chosen == Some(device.id.as_str()),
+                    system: device.system,
+                    direct: device.direct,
+                });
+                let choice = match command {
+                    OutputCommand::List => {
+                        let value = Value::Outputs(listed.collect());
+                        reply.send(Reply::Value(value)).ok();
+                        return;
+                    }
+                    OutputCommand::Current => {
+                        let value = Value::Output(listed.into_iter().find(|output| output.current));
+                        reply.send(Reply::Value(value)).ok();
+                        return;
+                    }
+                    OutputCommand::Choose(choice) => choice,
+                };
+                let (id, name) = match choice {
+                    OutputChoice::System => (None, "the system default".to_owned()),
+                    OutputChoice::Device(wanted) => {
+                        let devices: Vec<_> = listed.collect();
+                        let found = devices
+                            .iter()
+                            .find(|output| output.id == wanted)
+                            .or_else(|| devices.iter().find(|output| output.name == wanted));
+                        let Some(found) = found else {
+                            let failure = Failure::UnknownOutput(wanted);
+                            reply.send(Reply::Failed(failure)).ok();
+                            return;
+                        };
+                        (Some(found.id.clone()), found.name.clone())
+                    }
+                };
+                if held.switching() {
+                    reply.send(Reply::Failed(Failure::Busy)).ok();
+                    return;
+                }
+                let moved = outputs.update(cx, |outputs, cx| outputs.choose(id, cx));
+                this.answer_once(moved, Failure::OutputFailed(name), reply, cx);
+            })
+            .ok();
+        });
+        self.pending.insert(key, task);
+    }
+
+    /// Applies a remove, move or clear to the queue on show and says how it went. Only another Sonora app lets
+    /// its queue be changed from here, so an edit is refused while any other device has playback.
     fn edit_queue(&mut self, edit: QueueCommand, cx: &mut Context<Self>) -> Reply {
-        if self.playback.read(cx).steered(cx).is_some() {
+        if !self.playback.read(cx).shown_queue(cx).editable() {
             return Reply::Failed(Failure::SteeredReadOnly);
         }
         self.playback.update(cx, |playback, cx| {
@@ -551,7 +761,7 @@ impl Control {
             return;
         }
         let client = self.session.read(cx).local_client();
-        self.fetch_into(sources, client, placement, reply, cx);
+        self.fetch_into(sources, client, Shelf::Local, placement, reply, cx);
     }
 
     /// Fetches every item at once and queues them together, in the order they were given. One
@@ -575,24 +785,28 @@ impl Control {
             }
         };
         let client = self.session.read(cx).client();
-        self.fetch_into(sources, client, placement, reply, cx);
+        self.fetch_into(sources, client, Shelf::Streaming, placement, reply, cx);
     }
 
-    /// Fetches what `sources` stand for, links through `client`, then places the tracks together
-    /// and answers. One that fails refuses the whole command, so nothing is queued half.
+    /// Fetches what `sources` stand for, links through `client` of `shelf`, then places the
+    /// tracks together and answers. One that fails refuses the whole command, so nothing is
+    /// queued half.
     fn fetch_into(
         &mut self,
         sources: Vec<Source>,
         client: Option<Arc<dyn MusicApi>>,
+        shelf: Shelf,
         placement: Place,
         reply: oneshot::Sender<Reply>,
         cx: &mut Context<Self>,
     ) {
-        let local = self.session.read(cx).local_provider();
+        let session = self.session.read(cx);
+        let local = session.local_provider();
+        let features = session.features_of(shelf).clone();
         let fetch = Io::global(cx).spawn(async move {
             let fetches = sources
                 .into_iter()
-                .map(|source| fetch(source, &local, client.as_ref()));
+                .map(|source| fetch(source, &local, client.as_ref(), &features, shelf));
             anyhow::Ok(future::try_join_all(fetches).await)
         });
         let key = self.issued;
@@ -698,18 +912,23 @@ impl Control {
             albums,
             playlists,
             artists,
+            mixed,
         } = found;
+        // a kind that failed has no place in the provider's order, so the rest is ranked by text
+        let whole = tracks.is_ok() && albums.is_ok() && playlists.is_ok() && artists.is_ok();
         let catalog = Catalog {
             tracks: tracks.unwrap_or_default(),
             albums: albums.unwrap_or_default(),
             playlists: playlists.unwrap_or_default(),
             artists: artists.unwrap_or_default(),
+            mixed: mixed.filter(|_| whole),
         };
         let library = self.library.read(cx).state(Shelf::Streaming);
         let ranked = search::rank(
             &[library.tracks()],
             &[library.albums()],
             &[library.playlists()],
+            &[],
             &catalog,
             &HashMap::new(),
             &query.text,
@@ -819,10 +1038,14 @@ impl Control {
             return Err(Failure::SignedOut);
         }
         match linked {
-            Linked::Track(_) | Linked::Album(_) | Linked::Playlist(_) | Linked::Artist(_) => {
-                Ok(Source::Link(link, linked))
-            }
-            Linked::User(_) | Linked::Jam(_) | Linked::Short => Err(Failure::Unqueueable(link)),
+            // whether an account puts out music is only known once it is read
+            Linked::Track(_)
+            | Linked::Album(_)
+            | Linked::Playlist(_)
+            | Linked::Artist(_)
+            | Linked::User(_) => Ok(Source::Link(link, linked)),
+            // A station has no list to queue: it is picked as it plays.
+            Linked::Station(_) | Linked::Jam(_) | Linked::Short => Err(Failure::Unqueueable(link)),
         }
     }
 
@@ -912,7 +1135,7 @@ fn play(playback: &mut Playback, command: PlaybackCommand, cx: &mut Context<Play
             playback.seek(target, cx);
         }
         PlaybackCommand::CurrentTrack => {
-            return Reply::Value(Value::Current(current(playback, cx)));
+            return Reply::Value(Value::Current(current(playback, cx).map(Box::new)));
         }
         PlaybackCommand::Volume(None) => {
             return Reply::Value(Value::Volume(percent(playback.shown_volume(cx))));
@@ -955,22 +1178,29 @@ fn play(playback: &mut Playback, command: PlaybackCommand, cx: &mut Context<Play
     Reply::Done
 }
 
+/// The track ids a command names, read from their text.
+fn typed(ids: Vec<String>) -> Vec<TrackId> {
+    ids.into_iter().map(TrackId::from).collect()
+}
+
 /// A search hit as the command line lists it, or `None` for one with no link to act on, as an
-/// artist drawn from a track that names no id.
+/// artist drawn from a track that names no id or a radio station. A provider's station has no
+/// list a command could queue.
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
     let (kind, media, id, title, by, duration) = match hit {
+        Hit::Radio(_) | Hit::Station(_) | Hit::Account(_) => return None,
         Hit::Song(track) => (
             Kind::Song,
             MediaKind::Track,
-            track.id?,
+            track.id?.to_string(),
             track.name,
-            track.artists,
+            track.artists.to_string(),
             Some(track.duration.as_secs()),
         ),
         Hit::Album(album) => (
             Kind::Album,
             MediaKind::Album,
-            album.id,
+            album.id.to_string(),
             album.name,
             album.artists,
             None,
@@ -978,7 +1208,7 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
         Hit::Artist(artist) => (
             Kind::Artist,
             MediaKind::Artist,
-            artist.id?,
+            artist.id?.to_string(),
             artist.name,
             String::new(),
             None,
@@ -986,7 +1216,7 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
         Hit::Playlist(playlist) => (
             Kind::Playlist,
             MediaKind::Playlist,
-            playlist.id,
+            playlist.id.to_string(),
             playlist.name,
             playlist.owner,
             None,
@@ -1059,14 +1289,15 @@ fn current(playback: &Playback, cx: &App) -> Option<Current> {
         }
     };
     let sonora = Sonora::global(cx);
-    let id = track.id.as_deref();
-    let provider = match id.is_some_and(|id| Shelf::of(id).local()) {
+    let session = sonora.session.read(cx);
+    let id = track.id.as_ref();
+    let provider = match id.is_some_and(TrackId::is_local) {
         true => Some(LOCAL.to_owned()),
-        false => sonora.session.read(cx).provider_slug().map(str::to_owned),
+        false => session.provider_slug().map(str::to_owned),
     };
     Some(Current {
         state,
-        track: wire_track(&track),
+        track: wire_track(&track, session.client().as_deref()),
         position: position.as_secs(),
         volume: percent(playback.shown_volume(cx)),
         shuffle: playback.shown_shuffle(cx),
@@ -1074,6 +1305,31 @@ fn current(playback: &Playback, cx: &App) -> Option<Current> {
         provider,
         liked: id.is_some_and(|id| sonora.library.read(cx).saved(id)),
         origin: playback.origin(cx).map(wire_origin),
+        audio: audio(playback, cx).map(Box::new),
+    })
+}
+
+/// What Sonora knows of the sound it plays itself: how the track is encoded and where it goes.
+/// `None` while another device plays it.
+fn audio(playback: &Playback, cx: &App) -> Option<wire::Audio> {
+    if playback.steered(cx).is_some() {
+        return None;
+    }
+    let track = playback.track_signal()?;
+    let sonora = Sonora::global(cx);
+    let direct = match track {
+        Some(track) => track.direct,
+        // Soloist reports nothing about a track, and only ever plays the provider's
+        None => !playback.local_active() && sonora.soloist.read(cx).plays(cx),
+    };
+    let encoding = track.and_then(|track| track.encoding);
+    Some(wire::Audio {
+        codec: encoding.and_then(Encoding::codec).map(str::to_owned),
+        sample_rate: track.map(|track| track.rate),
+        bit_depth: encoding.and_then(Encoding::depth),
+        bitrate: encoding.and_then(Encoding::kbps),
+        transcoded: track.and_then(|track| track.converted),
+        output_device: sonora.outputs.read(cx).label(direct),
     })
 }
 
@@ -1083,9 +1339,10 @@ fn current(playback: &Playback, cx: &App) -> Option<Current> {
 /// provider to answer. With nothing queued it is empty in every section.
 fn queue_snapshot(playback: &Playback, cx: &App) -> QueueSnapshot {
     let view = playback.shown_queue(cx);
+    let client = Sonora::global(cx).session.read(cx).client();
     let entry = |position: QueuePosition| {
         view.track(position, cx).map(|track| QueueEntry {
-            track: wire_track(&track),
+            track: wire_track(&track, client.as_deref()),
             kind: wire_kind(view.kind(position, cx)),
             uid: playback.queue_uid(position, cx),
         })
@@ -1103,22 +1360,24 @@ fn queue_snapshot(playback: &Playback, cx: &App) -> QueueSnapshot {
     QueueSnapshot::bounded(previous, current, upcoming)
 }
 
-/// The lyrics of the current track as `sonora lyrics` prints them. It reads only what `Lyrics`
-/// already holds for the track shown, on the steered device when there is one, and never asks
-/// a source for anything.
-fn lyrics(playback: &Playback, cx: &App) -> wire::LyricsSnapshot {
+/// Sends the held lyrics at the current playback position, including on a steered device.
+/// The snapshot is built in the background because the CLI romanizes every supported script.
+fn lyrics(playback: &Playback, reply: oneshot::Sender<Reply>, cx: &App) {
     let sonora = Sonora::global(cx);
     let held = sonora.lyrics.read(cx);
     let at = match playback.steered(cx) {
         Some(steered) => steered.state.live_position(),
         None => playback.live_position(),
     };
-    lyrics_snapshot(
-        held.state(),
-        sonora.settings.read(cx).lyrics_enabled(),
-        held.current(),
-        at,
-    )
+    let state = held.state().clone();
+    let enabled = sonora.settings.read(cx).lyrics_enabled();
+    let hit = held.current().cloned();
+    cx.background_executor()
+        .spawn(async move {
+            let snapshot = lyrics_snapshot(&state, enabled, hit.as_ref(), at);
+            reply.send(Reply::Value(Value::Lyrics(snapshot))).ok();
+        })
+        .detach();
 }
 
 /// What `state` and the lyrics on show say at `at` into the track. Lyrics that are not ready
@@ -1148,8 +1407,12 @@ fn lyrics_snapshot(
         instrumental: hit.instrumental,
         ..snapshot
     };
-    match &hit.lyrics {
-        Sheet::Plain { text, romanized } => {
+    let mut sheet = hit.lyrics.clone();
+    Romanizer::new(Scripts::ALL).sheet(&mut sheet);
+    match &sheet {
+        Sheet::Plain {
+            text, romanized, ..
+        } => {
             let romanized: Vec<&str> = romanized
                 .iter()
                 .flat_map(|romanized| romanized.text.lines())
@@ -1206,19 +1469,22 @@ fn wire_origin(origin: &Origin) -> wire::Origin {
         Whence::CollectionRadio(RadioSeed::Album) => wire::OriginKind::AlbumRadio,
         Whence::CollectionRadio(RadioSeed::Playlist) => wire::OriginKind::PlaylistRadio,
         Whence::CollectionRadio(RadioSeed::Artist) => wire::OriginKind::ArtistRadio,
+        Whence::Station => wire::OriginKind::Station,
         Whence::Saved => wire::OriginKind::Liked,
         Whence::Local => wire::OriginKind::Local,
     };
     wire::Origin {
         kind,
-        id: origin.id.clone(),
+        id: origin.id.to_string(),
         name: origin.name.as_ref().map(ToString::to_string),
     }
 }
 
-fn wire_track(track: &Track) -> wire::Track {
+/// A track as the command line lists it. `client` is the signed-in provider's, which knows the
+/// web pages of its tracks.
+fn wire_track(track: &Track, client: Option<&dyn MusicApi>) -> wire::Track {
     let artists = match track.artist_refs.is_empty() {
-        true => vec![track.artists.clone()],
+        true => vec![track.artists.to_string()],
         false => track
             .artist_refs
             .iter()
@@ -1226,12 +1492,17 @@ fn wire_track(track: &Track) -> wire::Track {
             .collect(),
     };
     wire::Track {
-        id: track.id.clone(),
+        id: track.id.as_ref().map(TrackId::to_string),
         title: track.name.clone(),
         artists,
-        album: track.album.clone(),
-        cover: track.cover.clone(),
+        album: track.album.to_string(),
+        cover: track.cover.as_deref().map(str::to_owned),
         duration: track.duration.as_secs(),
+        link: track
+            .id
+            .as_ref()
+            .and_then(TrackId::provider)
+            .and_then(|id| client?.share_url(MediaKind::Track, id)),
     }
 }
 
@@ -1258,32 +1529,69 @@ fn search_kind(kind: Kind) -> search::Kind {
     }
 }
 
-/// What a local match plays or queues: a song as it is, an album, artist or playlist fetched
-/// from the local provider. An artist without an id has nothing to fetch.
+/// What a local match plays or queues: a song or a station as it is, an album, artist or
+/// playlist fetched from the local provider. An artist without an id has nothing to fetch.
 fn local_source(hit: Hit) -> Option<Source> {
     match hit {
         Hit::Song(track) => Some(Source::Track(track)),
-        Hit::Album(album) => Some(Source::Link(album.name, Linked::Album(album.id))),
-        Hit::Artist(artist) => Some(Source::Link(artist.name, Linked::Artist(artist.id?))),
-        Hit::Playlist(playlist) => Some(Source::Link(playlist.name, Linked::Playlist(playlist.id))),
+        Hit::Album(album) => Some(Source::Link(
+            album.name,
+            Linked::Album(album.id.to_string()),
+        )),
+        Hit::Artist(artist) => Some(Source::Link(
+            artist.name,
+            Linked::Artist(artist.id?.to_string()),
+        )),
+        Hit::Playlist(playlist) => Some(Source::Link(
+            playlist.name,
+            Linked::Playlist(playlist.id.to_string()),
+        )),
+        Hit::Radio(station) => Some(Source::Track(Box::new(station.track()))),
+        Hit::Station(_) | Hit::Account(_) => None,
     }
 }
 
 /// The tracks a checked item stands for. A file is read by the local provider, a link
-/// fetched from the provider it belongs to.
+/// fetched through `client`, the provider of `shelf` it belongs to.
 async fn fetch(
     source: Source,
     local: &Arc<dyn MusicProvider>,
     client: Option<&Arc<dyn MusicApi>>,
+    features: &Features,
+    shelf: Shelf,
 ) -> Result<Batch, Missed> {
     let (link, linked) = match source {
         Source::Path(path) => {
-            let track = local.track_from_path(&path).ok_or_else(|| Missed {
+            let unreadable = || Missed {
                 failure: Failure::Unreadable(path.display().to_string()),
                 error: None,
-            })?;
+            };
+            let provider = local.clone();
+            let read = path.clone();
+            // reading the tags blocks on the disk, which a tokio worker must not
+            let tracks = tokio::task::spawn_blocking(move || {
+                let files = provider
+                    .files_from_playlist(&read)
+                    .or_else(|| provider.files_from_folder(&read))
+                    .unwrap_or_else(|| vec![read.clone()]);
+                files
+                    .iter()
+                    .filter_map(|file| {
+                        let track = provider.track_from_path(file);
+                        if track.is_none() {
+                            log::warn!("local: cannot open {}", file.display());
+                        }
+                        track
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .map_err(|_| unreadable())?;
+            if tracks.is_empty() {
+                return Err(unreadable());
+            }
             return Ok(Batch {
-                tracks: vec![track],
+                tracks,
                 origin: None,
             });
         }
@@ -1301,6 +1609,18 @@ async fn fetch(
             error: None,
         });
     };
+    let unfetched = |link: String, error: anyhow::Error| {
+        log::warn!("control: cannot fetch {link}: {error:#}");
+        Missed {
+            failure: Failure::Unfetched(link),
+            error: Some(error),
+        }
+    };
+    let account = matches!(linked, Linked::User(_));
+    let linked = match links::as_music(linked, features).await {
+        Ok(linked) => linked,
+        Err(error) => return Err(unfetched(link, error)),
+    };
     let fetched = match linked {
         Linked::Track(id) => client.track(&id).await.map(|track| Batch {
             tracks: vec![track],
@@ -1308,7 +1628,7 @@ async fn fetch(
         }),
         Linked::Album(id) => client.album_tracks(&id).await.map(|tracks| {
             let name = tracks.first().map(|track| track.album.clone());
-            let origin = Origin::album(id);
+            let origin = Origin::album(shelf.id(id));
             Batch {
                 origin: Some(match name {
                     Some(name) => origin.named(name),
@@ -1319,13 +1639,13 @@ async fn fetch(
         }),
         Linked::Playlist(id) => client.playlist_tracks(&id).await.map(|tracks| Batch {
             tracks,
-            origin: Some(Origin::playlist(id)),
+            origin: Some(Origin::playlist(shelf.id(id))),
         }),
         Linked::Artist(id) => {
             let (profile, tracks) =
                 tokio::join!(client.artist_profile(&id), client.artist_tracks(&id));
             tracks.map(|tracks| {
-                let origin = Origin::artist(id.clone());
+                let origin = Origin::artist(shelf.id(id.as_str()));
                 Batch {
                     tracks,
                     origin: Some(match profile {
@@ -1335,20 +1655,22 @@ async fn fetch(
                 }
             })
         }
-        Linked::User(_) | Linked::Jam(_) | Linked::Short => {
+        Linked::Station(_) | Linked::User(_) | Linked::Jam(_) | Linked::Short => {
             return Err(Missed {
                 failure: Failure::Unqueueable(link),
                 error: None,
             });
         }
     };
-    fetched.map_err(|error| {
-        log::warn!("control: cannot fetch {link}: {error:#}");
-        Missed {
-            failure: Failure::Unfetched(link),
-            error: Some(error),
-        }
-    })
+    match fetched {
+        // the artist page of an account that never put out music
+        Ok(batch) if account && batch.tracks.is_empty() => Err(Missed {
+            failure: Failure::Unqueueable(link),
+            error: None,
+        }),
+        Ok(batch) => Ok(batch),
+        Err(error) => Err(unfetched(link, error)),
+    }
 }
 
 #[cfg(test)]

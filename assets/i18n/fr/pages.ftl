@@ -3,10 +3,8 @@ members-empty = Lancez ou rejoignez une Session pour voir qui écoute avec vous
 members-picked = A ajouté le titre en cours à la file d'attente
 
 # login
-login-restoring = Vérification de votre session enregistrée…
 login-authorizing = En attente de l'autorisation dans votre navigateur…
 login-browser-confirmed = Connexion réussie. Vous pouvez revenir dans Sonora.
-login-signed-in = Connecté en tant que { $name }
 login-failed-title = Échec de la connexion
 login-window-title = Se connecter à { $provider }
 login-problem-region = Spotify n'ouvre pas de session depuis le pays où vous êtes. Connectez-vous depuis votre pays d'origine, ou changez le pays de votre compte Spotify.
@@ -62,10 +60,6 @@ login-library-title = Choisir une bibliothèque musicale
 login-library-detail = Ce serveur a plusieurs bibliothèques musicales. Choisissez celle que Sonora doit afficher.
 login-choose-title = Se connecter à { $provider }
 login-choose-detail = Choisissez comment vous connecter à { $provider }.
-login-providers = Services de musique
-login-welcome-title = Bienvenue dans Sonora
-login-welcome-detail = Vous pourrez ajouter d'autres services plus tard dans les paramètres.
-login-or = ou
 login-offline-title = Hors ligne
 login-offline-use = Continuer hors ligne
 
@@ -94,7 +88,6 @@ artist-filter-singles = Singles
 artist-filter-eps = EP
 artist-appears-on = Apparaît sur
 album-also-like = Vous aimerez peut-être aussi
-album-tab-artists = Artistes
 album-label = ℗ { $label }
 
 # user profile page
@@ -107,8 +100,6 @@ user-following = { $count ->
     [one] { $value } abonnement
    *[other] { $value } abonnements
 }
-user-playlists = Playlists publiques
-user-playlists-empty = Aucune playlist publique pour le moment
 
 # home page
 home-quick-picks = Sélection rapide
@@ -138,7 +129,6 @@ search-best-match = Meilleur résultat
 search-no-matches = Aucun résultat
 search-results = Résultats
 search-artists = Artistes
-search-albums-playlists = Albums et playlists
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -149,28 +139,15 @@ search-saved =
 # song page
 song-eyebrow = Titre
 song-view-album = Voir l'album
-song-about = À propos de ce titre
-song-album = Album
 song-album-artist = Artiste de l'album
-song-released = Sortie
-song-streams = Écoutes
 song-position = Position
 song-label = Label
-song-popularity = Popularité
-song-disc-track = Disque { $disc }, piste { $track }
-song-track = Piste { $track }
 song-credits = Crédits
 song-performed-by = Interprété par
-song-details = Genres et détails
-song-genres = Genres
 song-tempo = Tempo
-song-moods = Ambiances
-song-tags = Tags
 song-language = Langue
-song-content = Contenu
 song-explicit = Explicite
 song-local = Fichier local
-song-clean = Tout public
 artist-about = À propos de l'artiste
 artist-about-fallback = Découvrez les titres populaires et les sorties de l'artiste.
 artist-about-open = Aller à l'artiste
@@ -199,3 +176,4 @@ tags-composer = Compositeur
 tags-publisher = Éditeur
 tags-isrc = ISRC
 tags-comment = Commentaire
+tags-keep-dates = Garder la date du fichier

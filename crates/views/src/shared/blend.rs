@@ -1,7 +1,8 @@
 use gpui::App;
 use i18n::t;
+use music::ItemId;
 use state::{Library, Shelf};
-use ui::{Filter, FilterChange, FlagAxis};
+use ui::{Filter, FilterChange, FlagAxis, Offer};
 
 const LOCAL_ONLY: &str = "filter-local-only";
 const STREAMING_ONLY: &str = "filter-streaming-only";
@@ -30,10 +31,6 @@ impl<'a, T> Joined<'a, T> {
 
     pub(crate) fn len(&self) -> usize {
         self.head.len() + self.tail.len()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.head.is_empty() && self.tail.is_empty()
     }
 
     pub(crate) fn get(&self, row: usize) -> Option<&'a T> {
@@ -99,8 +96,12 @@ pub(crate) struct Reach(Option<Shelf>);
 
 impl Reach {
     /// Whether a row with this id stays on the page.
-    pub(crate) fn keeps(self, id: &str) -> bool {
-        self.0.is_none_or(|shelf| Shelf::of(id) == shelf)
+    pub(crate) fn keeps(self, id: &ItemId) -> bool {
+        self.keeps_shelf(Shelf::of(id))
+    }
+
+    pub(crate) fn keeps_shelf(self, shelf: Shelf) -> bool {
+        self.0.is_none_or(|kept| kept == shelf)
     }
 
     pub(crate) fn active(self) -> bool {
@@ -124,11 +125,13 @@ impl Reach {
                 key: LOCAL_ONLY,
                 label: t!("filter-local-only"),
                 on: self.0 == Some(Shelf::Local),
+                offer: Offer::Active,
             }),
             Filter::Flag(FlagAxis {
                 key: STREAMING_ONLY,
                 label: t!("filter-streaming-only"),
                 on: self.0 == Some(Shelf::Streaming),
+                offer: Offer::Active,
             }),
         ]
     }

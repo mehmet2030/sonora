@@ -3,10 +3,8 @@ members-empty = Inicie uma sessão ou entre em uma para ver quem está ouvindo c
 members-picked = Adicionou à fila a música que está tocando
 
 # login
-login-restoring = Verificando sua sessão salva…
 login-authorizing = Aguardando autorização no seu navegador…
 login-browser-confirmed = Login concluído. Você já pode voltar ao Sonora.
-login-signed-in = Conectado como { $name }
 login-failed-title = Falha no login
 login-window-title = Entrar no { $provider }
 login-problem-region = O Spotify não abrirá uma sessão do país onde você está. Faça login do seu país de origem ou altere o país na sua conta do Spotify.
@@ -62,10 +60,6 @@ login-library-title = Escolha uma biblioteca de música
 login-library-detail = Este servidor tem mais de uma biblioteca de música. Escolha qual o Sonora deve mostrar.
 login-choose-title = Entrar no { $provider }
 login-choose-detail = Escolha como entrar no { $provider }.
-login-providers = Serviços de música
-login-welcome-title = Boas-vindas ao Sonora
-login-welcome-detail = Você pode adicionar mais serviços depois nas configurações.
-login-or = ou
 login-offline-title = Offline
 login-offline-use = Continuar offline
 
@@ -94,7 +88,6 @@ artist-filter-singles = Singles
 artist-filter-eps = EPs
 artist-appears-on = Aparece em
 album-also-like = Você também pode gostar
-album-tab-artists = Artistas
 album-label = ℗ { $label }
 
 # user profile page
@@ -106,8 +99,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } seguindo
 }
-user-playlists = Playlists públicas
-user-playlists-empty = Nenhuma playlist pública ainda
 
 # home page
 home-quick-picks = Escolhas rápidas
@@ -137,7 +128,6 @@ search-best-match = Melhor resultado
 search-no-matches = Nenhum resultado
 search-results = Resultados
 search-artists = Artistas
-search-albums-playlists = Álbuns e playlists
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -148,28 +138,15 @@ search-saved =
 # song page
 song-eyebrow = Música
 song-view-album = Ver álbum
-song-about = Sobre esta música
-song-album = Álbum
 song-album-artist = Artista do álbum
-song-released = Lançada
-song-streams = Reproduções
 song-position = Posição
 song-label = Gravadora
-song-popularity = Popularidade
-song-disc-track = Disco { $disc }, faixa { $track }
-song-track = Faixa { $track }
 song-credits = Créditos
 song-performed-by = Interpretada por
-song-details = Gêneros e detalhes
-song-genres = Gêneros
 song-tempo = Andamento
-song-moods = Climas
-song-tags = Tags
 song-language = Idioma
-song-content = Conteúdo
 song-explicit = Explícito
 song-local = Arquivo local
-song-clean = Limpo
 artist-about = Sobre o artista
 artist-about-fallback = Explore as músicas e lançamentos populares do artista.
 artist-about-open = Ir para o artista
@@ -198,3 +175,4 @@ tags-composer = Compositor
 tags-publisher = Editora
 tags-isrc = ISRC
 tags-comment = Comentário
+tags-keep-dates = Manter data do arquivo

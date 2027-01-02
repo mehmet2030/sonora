@@ -56,7 +56,7 @@ devices-jam-invite-detail = { $count ->
    *[other] Đã có { $count } người trong Jam này.
 }
 devices-jam-invite-join = Tham gia
-player-sessions = Phiên nghe
+player-devices = Thiết bị
 devices-spotify-jams = Spotify Jam
 devices-session-start = Bắt đầu phiên nghe
 devices-session-join = Tham gia phiên nghe…
@@ -97,5 +97,4 @@ lyrics-copy = Sao chép lời bài hát
 lyrics-source = Lời bài hát từ { $source }
 lyrics-source-local = Lời bài hát từ tệp cục bộ
 lyrics-writers = Sáng tác: { $writers }
-lyrics-via = Qua { $service }
 lyrics-instrumental-break = Đoạn nhạc không lời

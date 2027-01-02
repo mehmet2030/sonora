@@ -9,8 +9,6 @@
   ·
   <a href="https://sonorahq.org/docs">Docs</a>
   ·
-  <a href="https://sonorahq.org/docs/roadmap">Roadmap</a>
-  ·
   <a href="https://sonorahq.org/faq">FAQ</a>
 </p>
 
@@ -31,15 +29,15 @@ Stream from your favorite services and play local files — all in one **native*
     <table>
       <tr>
         <td colspan="2">
-          <img width="1660" height="1030" alt="Fullscreen lyrics of The Emptiness Machine" src="./.github/screenshots/now-playing.png" />
+          <img width="1650" height="964" alt="Fullscreen lyrics of bad luck by We Came As Romans" src="./.github/screenshots/now-playing.png" />
         </td>
       </tr>
       <tr>
         <td width="50%">
-          <img width="1660" height="1030" alt="The Eternal Blue album with the queue open" src="./.github/screenshots/album.png" />
+          <img width="1650" height="964" alt="The A Beautiful Place To Drown album with lyrics open" src="./.github/screenshots/album.png" />
         </td>
         <td width="50%">
-          <img width="1660" height="1030" alt="The Kinokoteikoku artist page with romanized lyrics" src="./.github/screenshots/artist.png" />
+          <img width="1650" height="964" alt="The A Day To Remember artist page with lyrics open" src="./.github/screenshots/artist.png" />
         </td>
       </tr>
     </table>
@@ -148,8 +146,8 @@ Configuration with NixOS or Home Manager is provided by the module under `progra
   programs.sonora = {
     enable = true;
     settings = {
-      provider = "youtube";
-      gapless = true;
+      general.provider = "youtube";
+      playback.gapless = true;
       appearance.theme = "dark";
     };
   };
@@ -197,24 +195,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1425/1425 | 100% |
-| Deutsch (`de`) | 1425/1425 | 100% |
-| Español (`es`) | 1425/1425 | 100% |
-| Français (`fr`) | 1425/1425 | 100% |
-| Italiano (`it`) | 1425/1425 | 100% |
-| Bahasa Indonesia (`id`) | 1425/1425 | 100% |
-| 日本語 (`ja`) | 1425/1425 | 100% |
-| 한국어 (`ko`) | 1425/1425 | 100% |
-| Русский (`ru`) | 1425/1425 | 100% |
-| Українська (`uk`) | 1425/1425 | 100% |
-| Polski (`pl`) | 1425/1425 | 100% |
-| Čeština (`cs`) | 1425/1425 | 100% |
-| Português (Brasil) (`pt-BR`) | 1425/1425 | 100% |
-| Português (Portugal) (`pt-PT`) | 1425/1425 | 100% |
-| 简体中文 (`zh-CN`) | 1425/1425 | 100% |
-| Türkçe (`tr`) | 1425/1425 | 100% |
-| Shqip (`sq`) | 1425/1425 | 100% |
-| Tiếng Việt (`vi`) | 1425/1425 | 100% |
+| English (`en-US`) | 1947/1947 | 100% |
+| Deutsch (`de`) | 1748/1947 | 90% |
+| Español (`es`) | 1661/1947 | 85% |
+| Català (`ca`) | 1421/1947 | 73% |
+| Français (`fr`) | 1388/1947 | 71% |
+| Italiano (`it`) | 1388/1947 | 71% |
+| Bahasa Indonesia (`id`) | 1673/1947 | 86% |
+| 日本語 (`ja`) | 1777/1947 | 91% |
+| 한국어 (`ko`) | 1777/1947 | 91% |
+| Русский (`ru`) | 1511/1947 | 78% |
+| Українська (`uk`) | 1490/1947 | 77% |
+| Polski (`pl`) | 1388/1947 | 71% |
+| Čeština (`cs`) | 1488/1947 | 76% |
+| Português (Brasil) (`pt-BR`) | 1388/1947 | 71% |
+| Português (Portugal) (`pt-PT`) | 1388/1947 | 71% |
+| 简体中文 (`zh-CN`) | 1388/1947 | 71% |
+| 繁體中文 (`zh-TW`) | 1658/1947 | 85% |
+| Türkçe (`tr`) | 1679/1947 | 86% |
+| Shqip (`sq`) | 1388/1947 | 71% |
+| Tiếng Việt (`vi`) | 1388/1947 | 71% |
+| فارسی (`fa`) | 1947/1947 | 100% |
 
 <!-- i18n:end -->
 
@@ -237,15 +238,15 @@ Sonora is built with the help of some incredible open-source projects, including
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-The Windows executable and installer are built by GitHub Actions from this repository and signed
-through SignPath. The macOS app and disk image are built the same way, signed with Sonora's
-Developer ID certificate and notarized by Apple.
+The Windows executable and installer are built by GitHub Actions from this repository and are not
+signed yet. The macOS app and disk image are built the same way, signed with Sonora's Developer ID
+certificate and notarized by Apple.
 
-- Reviewers: members of sonorahq
-- Approvers: [@nolight132](https://github.com/nolight132)
+- Authors: [members of sonorahq](https://github.com/orgs/sonorahq/people)
+- Reviewers: [members of sonorahq](https://github.com/orgs/sonorahq/people)
+- Approver: [@nolight132](https://github.com/nolight132)
 
 What Sonora sends over the network, and to whom, is described in the
 [privacy policy](docs/PRIVACY.md).
@@ -257,8 +258,7 @@ Copyright (C) 2026 Sonora Contributors.
 Sonora is free software, released under the [GNU General Public License version
 3 or later](COPYING).
 
-Sonora is an unofficial client and is not affiliated with, endorsed by, or
-sponsored by Spotify AB.
+Sonora is an unofficial client.
 
 The binary also embeds the [Inter](https://github.com/rsms/inter) typeface (SIL
 Open Font License 1.1) and four interchangeable icon sets:

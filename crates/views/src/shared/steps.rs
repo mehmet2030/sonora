@@ -1,7 +1,7 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window, div, px, svg};
-use ui::{ActiveTheme as _, Separator, Text};
+use gpui::{App, Div, IntoElement, Pixels, RenderOnce, SharedString, Window, div, px, svg};
+use ui::{ActiveTheme as _, Emphasis, Emphasized as _, Separator, Smooth as _, Text, Theme};
 
 const BADGE: Pixels = px(28.);
 /// The check in the badge of a step that is done.
@@ -43,23 +43,14 @@ impl RenderOnce for Steps {
                     .gap_3()
                     .w_full()
                     .min_w_0()
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .p_1()
                     .border_color(theme.border)
                     .child(
-                        div()
-                            .flex_none()
-                            .size(BADGE)
-                            .rounded_full()
-                            .border_1()
+                        step_badge(&theme)
                             .border_color(theme.border)
                             .bg(theme.secondary)
                             .text_color(theme.foreground)
-                            .text_size(theme.text(Text::Small))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .child((i + 1).to_string()),
                     )
                     .child(
@@ -116,33 +107,23 @@ impl RenderOnce for Progress {
                         .when(done || here, |rule| rule.bg(theme.primary)),
                 );
             }
-            let badge = div()
-                .flex_none()
-                .size(BADGE)
-                .rounded_full()
-                .border_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(theme.text(Text::Small))
-                .font_weight(FontWeight::SEMIBOLD)
-                .map(|badge| match (done, here) {
-                    (true, _) => badge.border_color(theme.primary).bg(theme.primary).child(
-                        svg()
-                            .path(icons::path("icons/check.svg"))
-                            .size(CHECK)
-                            .text_color(theme.primary_foreground),
-                    ),
-                    (false, true) => badge
-                        .border_color(theme.primary)
-                        .bg(theme.secondary)
-                        .text_color(theme.foreground)
-                        .child((i + 1).to_string()),
-                    (false, false) => badge
-                        .border_color(theme.border)
-                        .text_color(theme.muted_foreground)
-                        .child((i + 1).to_string()),
-                });
+            let badge = step_badge(&theme).map(|badge| match (done, here) {
+                (true, _) => badge.border_color(theme.primary).bg(theme.primary).child(
+                    svg()
+                        .path(icons::path("icons/check.svg"))
+                        .size(CHECK)
+                        .text_color(theme.primary_foreground),
+                ),
+                (false, true) => badge
+                    .border_color(theme.primary)
+                    .bg(theme.secondary)
+                    .text_color(theme.foreground)
+                    .child((i + 1).to_string()),
+                (false, false) => badge
+                    .border_color(theme.border)
+                    .text_color(theme.muted_foreground)
+                    .child((i + 1).to_string()),
+            });
             row = row.child(
                 div()
                     .id(("progress-step", i))
@@ -163,11 +144,24 @@ impl RenderOnce for Progress {
                                 true => theme.foreground,
                                 false => theme.muted_foreground,
                             })
-                            .when(here, |label| label.font_weight(FontWeight::MEDIUM))
+                            .when(here, |label| label.emphasis(Emphasis::Tag))
                             .child(label),
                     ),
             );
         }
         row
     }
+}
+
+fn step_badge(theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .size(BADGE)
+        .rounded_full()
+        .border_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(theme.text(Text::Small))
+        .emphasis(Emphasis::Title)
 }

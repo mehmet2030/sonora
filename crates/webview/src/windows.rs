@@ -8,29 +8,51 @@ use std::rc::{Rc, Weak};
 
 use anyhow::{Context as _, Result};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2,
-    ICoreWebView2Controller, ICoreWebView2Environment10,
+    CreateCoreWebView2EnvironmentWithOptions, GetAvailableCoreWebView2BrowserVersionString,
+    ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller, ICoreWebView2Environment10,
+    ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    ExecuteScriptCompletedHandler, GetCookiesCompletedHandler,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
+    GetCookiesCompletedHandler,
 };
 use windows::Win32::Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    GetSystemMetrics, IsWindow, MINMAXINFO, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
-    ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_GETMINMAXINFO, WM_NCDESTROY, WM_SIZE, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    GetSystemMetrics, IsWindow, MINMAXINFO, PostMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN,
+    SW_SHOW, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_GETMINMAXINFO, WM_NCDESTROY, WM_SIZE,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{GUID, Interface as _, PCWSTR, PWSTR, w};
 
 use crate::native::{Fetch, HEIGHT, MIN_HEIGHT, MIN_WIDTH, Reading, WIDTH};
 use crate::{Cookie, Target};
 
+/// Turns off device bound sessions. With them on, Google ties a sign-in to a key that is deleted
+/// with the window's private profile, and the cookies stop working within hours.
+const BROWSER_ARGUMENTS: &str =
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials";
+
 pub(crate) fn supported() -> bool {
     true
+}
+
+/// The user agent the installed WebView2 runtime sends by itself, read without opening a window.
+/// Chromium keeps everything in it but the major version fixed. `None` without a runtime.
+pub(crate) fn agent() -> Option<String> {
+    let mut version = PWSTR::null();
+    unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }
+        .inspect_err(|error| log::warn!("webview: cannot read the WebView2 version: {error}"))
+        .ok()?;
+    let version = CoTaskMemPWSTR::from(version).to_string();
+    let major: u32 = version.split('.').next()?.parse().ok()?;
+    Some(format!(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+         Chrome/{major}.0.0.0 Safari/537.36 Edg/{major}.0.0.0"
+    ))
 }
 
 thread_local! {
@@ -59,15 +81,17 @@ impl Window {
             hwnd,
             &target.url,
             target.script.clone(),
+            crate::styling(target),
+            target.agent.clone(),
             Rc::downgrade(&browser),
         );
         if let Err(error) = begun {
             let _ = unsafe { DestroyWindow(hwnd) };
             return Err(error);
         }
-        // A scripted window is never looked at. WebView2 renders into a host that was never
+        // A background window is never looked at. WebView2 renders into a host that was never
         // shown all the same, so it stays hidden.
-        if !target.scripted() {
+        if target.shown {
             let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
         }
 
@@ -176,12 +200,15 @@ impl Window {
         }
     }
 
+    /// Closes the view now and leaves destroying the host to the message loop. Destroying a
+    /// window in front activates Sonora's window at once, and GPUI cannot take that while the
+    /// caller is inside an update.
     pub(crate) fn close(&self) {
         if let Some(browser) = self.browser.borrow_mut().take() {
             let _ = unsafe { browser.controller.Close() };
         }
         if !self.closed() {
-            let _ = unsafe { DestroyWindow(self.hwnd) };
+            let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
     }
 }
@@ -197,6 +224,8 @@ fn begin_environment(
     hwnd: HWND,
     url: &str,
     script: Option<String>,
+    style: Option<String>,
+    agent: Option<String>,
     browser: Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
     let url = url.to_string();
@@ -205,7 +234,9 @@ fn begin_environment(
             let result = result
                 .context("WebView2 could not create an environment")
                 .and_then(|()| environment.context("WebView2 returned no environment"))
-                .and_then(|environment| begin_controller(environment, hwnd, url, script, browser));
+                .and_then(|environment| {
+                    begin_controller(environment, hwnd, url, script, style, agent, browser)
+                });
             if let Err(error) = result {
                 fail(hwnd, error);
             }
@@ -213,15 +244,24 @@ fn begin_environment(
         },
     ));
     let folder = user_data_folder()?;
+    let options = environment_options();
     unsafe {
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
             PCWSTR(folder.as_ptr()),
-            None,
+            &options,
             &handler,
         )
     }
     .context("cannot start the WebView2 environment")
+}
+
+/// The options every window starts WebView2 with. They must be the same for all of them, since
+/// WebView2 refuses a second environment on the same data folder with other options.
+fn environment_options() -> ICoreWebView2EnvironmentOptions {
+    let options = CoreWebView2EnvironmentOptions::default();
+    unsafe { options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned()) };
+    options.into()
 }
 
 /// Sonora's own cache folder for WebView2's browser state, as a wide string. WebView2 otherwise
@@ -243,6 +283,8 @@ fn begin_controller(
     hwnd: HWND,
     url: String,
     script: Option<String>,
+    style: Option<String>,
+    agent: Option<String>,
     browser: Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
     let environment = environment
@@ -263,7 +305,15 @@ fn begin_controller(
                 .context("WebView2 could not create a controller")
                 .and_then(|()| controller.context("WebView2 returned no controller"))
                 .and_then(|controller| {
-                    finish_controller(controller, hwnd, &url, script.as_deref(), &browser)
+                    finish_controller(
+                        controller,
+                        hwnd,
+                        &url,
+                        script.as_deref(),
+                        style.as_deref(),
+                        agent.as_deref(),
+                        &browser,
+                    )
                 });
             if let Err(error) = result {
                 fail(hwnd, error);
@@ -281,6 +331,8 @@ fn finish_controller(
     hwnd: HWND,
     url: &str,
     script: Option<&str>,
+    style: Option<&str>,
+    agent: Option<&str>,
     browser: &Weak<RefCell<Option<Browser>>>,
 ) -> Result<()> {
     let Some(browser) = browser.upgrade() else {
@@ -293,14 +345,18 @@ fn finish_controller(
     }
 
     let view = unsafe { controller.CoreWebView2() }.context("cannot open the sign-in webview")?;
-    // A scripted page keeps the runtime's own agent. Google's attestation checks the agent
-    // against the engine, and a rewritten one gets tokens the stream host refuses.
-    if script.is_none() {
+    // A scripted page keeps the runtime's own agent unless the target names one. Google's
+    // attestation checks the agent against the engine, and a rewritten one gets tokens the
+    // stream host refuses.
+    if agent.is_some() || script.is_none() {
         let settings = unsafe { view.Settings() }.context("cannot read webview settings")?;
         let settings = settings
             .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2>()
             .context("the installed WebView2 runtime cannot set a user agent")?;
-        let user_agent = browser_user_agent(&settings)?;
+        let user_agent = match agent {
+            Some(agent) => wide(agent),
+            None => browser_user_agent(&settings)?,
+        };
         unsafe { settings.SetUserAgent(PCWSTR(user_agent.as_ptr())) }
             .context("cannot set the sign-in user agent")?;
     }
@@ -309,7 +365,7 @@ fn finish_controller(
         .context("the installed WebView2 runtime cannot read cookies")?;
     let cookies = unsafe { view2.CookieManager() }.context("cannot open the cookie store")?;
 
-    if let Some(script) = script {
+    for script in script.into_iter().chain(style) {
         inject(&view, script)?;
     }
     resize(controller.clone(), hwnd);

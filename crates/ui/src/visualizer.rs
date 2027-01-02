@@ -1,25 +1,24 @@
 use gpui::prelude::*;
 use std::f32::consts::FRAC_PI_2;
+use std::ops::Range;
 
 use gpui::{
     App, Background, Bounds, Div, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce,
-    SharedString, StyleRefinement, Window, canvas, div, linear_color_stop, linear_gradient, point,
-    px, relative,
+    ShaderInstance, SharedString, StyleRefinement, Window, canvas, div, point, px, relative,
 };
 use i18n::t;
 
+use crate::shader::Effect;
 use crate::snapped;
 use crate::theme::{ActiveTheme as _, legible};
 
 const GAP: f32 = 3.;
 const OPACITY: f32 = 0.32;
-const STROKE: f32 = 2.;
 const CHANNELS: [f32; 2] = [0.62, 1.];
 const GLOW: f32 = 10.;
 /// How many of the glow's standard deviations its blur carries past the line. The glow is cut to
 /// a corner this much wider than the window's, so the blur runs out before the window's curve.
 const GLOW_REACH: f32 = 3.;
-const GLOW_STROKE: f32 = 2.4;
 const GLOW_OPACITY: f32 = 0.9;
 /// A share of the band's own height, not of the box: a fixed share of the box leaves the line
 /// floating over stubby bars on a quiet track.
@@ -27,15 +26,58 @@ const BEDDED: f32 = 0.55;
 const RIDE: f32 = 0.4;
 const FILL: f32 = 0.22;
 const FILL_BASE: f32 = 0.05;
-const LINE_BLUR: f32 = 0.7;
 /// How many times smaller across each side the glow is drawn before it is stretched back over the
 /// box. Nothing in it is sharper than its blur, so the stretch does not show, and the blur runs on
 /// a quarter of the pixels.
 const GLOW_SHRINK: f32 = 2.;
 /// How many straight edges stand in for a quarter circle when a shape is cut to a rounded corner.
 const ARC_STEPS: usize = 12;
-/// How many straight edges stand in for each span of the wave when it is flattened for cutting.
-const WAVE_STEPS: usize = 8;
+/// How many spans of the wave one instance draws, and how many points it takes for them: both ends
+/// of each span and two points beyond on either side. The points, the corner and the place of the
+/// instance fill the parameters of a shader.
+const SPANS: usize = 6;
+const POINTS: usize = SPANS + 5;
+
+/// A line drawn along the wave.
+pub(crate) struct Stroke {
+    pub(crate) effect: Effect,
+    /// Half the line's width.
+    half: Pixels,
+    /// How far past the line its edge still shows.
+    edge: Pixels,
+}
+
+/// A [`Stroke`] with a header for `wave.wgsl` made from the same figures: half the width and the
+/// blur of the line in logical pixels, and whether the body under the line is drawn too.
+macro_rules! stroke {
+    ($label:literal, half: $half:literal, blur: $blur:literal, filled: $filled:literal) => {
+        Stroke {
+            effect: Effect::new(
+                $label,
+                concat!(
+                    "const HALF_WIDTH: f32 = ",
+                    $half,
+                    "; const BLUR: f32 = ",
+                    $blur,
+                    "; const EDGE: f32 = ",
+                    $blur,
+                    " * 3.0 + 1.0; const FILLED: bool = ",
+                    $filled,
+                    ";\n",
+                    include_str!("../shaders/wave.wgsl")
+                ),
+            ),
+            half: px($half),
+            edge: px($blur * 3.0 + 1.0),
+        }
+    };
+}
+
+/// The wave's line and the body under it. The shader works the blur of the line out itself.
+pub(crate) static LINE: Stroke = stroke!("sonora-wave", half: 1.0, blur: 0.7, filled: true);
+/// The line of the wave's glow, which its layer blurs.
+pub(crate) static GLOW_LINE: Stroke =
+    stroke!("sonora-wave-glow", half: 1.2, blur: 0.0, filled: false);
 
 /// How the spectrum is drawn behind the fullscreen artwork.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -281,9 +323,7 @@ fn glow(levels: Levels, color: Hsla, corner: Option<Pixels>) -> Div {
             .child(
                 canvas(
                     |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        wave(bounds, &levels, color, GLOW_SHRINK, true, corner, window)
-                    },
+                    move |bounds, _, window, _| glow_line(bounds, &levels, color, corner, window),
                 )
                 .size_full(),
             ),
@@ -293,192 +333,169 @@ fn glow(levels: Levels, color: Hsla, corner: Option<Pixels>) -> Div {
 fn line(levels: Levels, color: Hsla, corner: Option<Pixels>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| wave(bounds, &levels, color, 1., false, corner, window),
+        move |bounds, _, window, _| wave(bounds, &levels, color, corner, window),
     )
     .absolute()
     .inset_0()
-    .blur(px(LINE_BLUR))
 }
 
-/// Paints the wave into `bounds`, which is the visualizer's box divided by `shrink` across each
-/// side. Every length the wave carries of its own is divided by it too, so the stretched result
-/// matches an unshrunk wave.
+/// Paints the wave's line and the body under it into `bounds`.
 fn wave(
     bounds: Bounds<Pixels>,
     levels: &Levels,
     color: Hsla,
-    shrink: f32,
-    blurred: bool,
     corner: Option<Pixels>,
     window: &mut Window,
 ) {
-    let channels = [&levels.left, &levels.right];
-    if channels.iter().any(|bands| bands.len() < 2) || bounds.size.width <= px(0.) {
-        return;
-    }
-    let width = match blurred {
-        true => STROKE * GLOW_STROKE / shrink,
-        false => STROKE / shrink,
-    };
-    let inset = px(width / 2.);
-    let floor = bounds.origin.y + bounds.size.height;
-    let span = (bounds.size.height - inset * 2.).max(px(0.));
-    let outline = corner.map(|radius| match blurred {
-        true => outline(bounds, (radius + px(GLOW * GLOW_REACH)) / shrink),
-        false => outline(bounds, radius / shrink),
-    });
-
-    for (bands, weight) in channels.into_iter().zip(CHANNELS) {
-        // A band owns a column, not a fence post: its point goes at the middle of the bar the
-        // same band draws.
-        let step = bounds.size.width / bands.len() as f32;
-        let crest = |band: f32| floor - inset - span * band.clamp(0., 1.);
-        let mut points = Vec::with_capacity(bands.len() + 2);
-        points.push(point(bounds.origin.x, crest(bands[0])));
-        points.extend(bands.iter().enumerate().map(|(index, band)| {
-            point(bounds.origin.x + step * (index as f32 + 0.5), crest(*band))
-        }));
-        points.push(point(
-            bounds.origin.x + bounds.size.width,
-            crest(bands[bands.len() - 1]),
-        ));
-
-        let weight = match blurred {
-            true => weight * GLOW_OPACITY,
-            false => weight,
+    let floor = bounds.bottom();
+    for (bands, weight) in [&levels.left, &levels.right].into_iter().zip(CHANNELS) {
+        let Some(crests) = Crests::new(bounds, bands, LINE.half) else {
+            return;
         };
-        if !blurred {
-            fill(&points, floor, color, weight, outline.as_deref(), window);
-        }
-        stroke(
-            &points,
-            px(width),
-            color.opacity(OPACITY * 2. * weight),
-            outline.as_deref(),
+        // The body fades from the top of the whole wave, so every instance starts there.
+        let top = crests.reach(0..bands.len() + 1).start - LINE.half - LINE.edge;
+        crests.paint(
+            &LINE,
+            corner,
             window,
+            |_| top..floor,
+            |instance| {
+                instance
+                    .color(0, color.opacity(OPACITY * 2. * weight))
+                    .color(1, color.opacity(FILL * weight))
+                    .color(2, color.opacity(FILL * FILL_BASE * weight))
+            },
         );
     }
 }
 
-/// The spans of a Catmull-Rom spline through `points`, as the start, the two control points
-/// and the end of a cubic each. Unlike a quadratic through the midpoints it passes through
-/// every point, so a crest lands on its band rather than shy of it.
-fn spans(points: &[Point<Pixels>]) -> impl Iterator<Item = [Point<Pixels>; 4]> + '_ {
-    (0..points.len() - 1).map(move |index| {
-        let before = points[index.saturating_sub(1)];
-        let from = points[index];
-        let to = points[index + 1];
-        let after = points[(index + 2).min(points.len() - 1)];
-        [
-            from,
-            point(
-                from.x + (to.x - before.x) / 6.,
-                from.y + (to.y - before.y) / 6.,
-            ),
-            point(
-                to.x - (after.x - from.x) / 6.,
-                to.y - (after.y - from.y) / 6.,
-            ),
-            to,
-        ]
-    })
-}
-
-fn trace(builder: &mut PathBuilder, points: &[Point<Pixels>]) {
-    builder.move_to(points[0]);
-    for [_, first, second, to] in spans(points) {
-        builder.cubic_bezier_to(to, first, second);
-    }
-}
-
-/// The spline through `points` as a polyline, since a curve can only be cut once it is made of
-/// straight edges.
-fn flatten(points: &[Point<Pixels>]) -> Vec<Point<Pixels>> {
-    let mut flat = vec![points[0]];
-    for [from, first, second, to] in spans(points) {
-        flat.extend((1..=WAVE_STEPS).map(|step| {
-            let t = step as f32 / WAVE_STEPS as f32;
-            let u = 1. - t;
-            let (a, b, c, d) = (u * u * u, 3. * u * u * t, 3. * u * t * t, t * t * t);
-            point(
-                from.x * a + first.x * b + second.x * c + to.x * d,
-                from.y * a + first.y * b + second.y * c + to.y * d,
-            )
-        }));
-    }
-    flat
-}
-
-fn stroke(
-    points: &[Point<Pixels>],
-    width: Pixels,
+/// Paints the line of the glow into `bounds`, which is the visualizer's box divided by
+/// `GLOW_SHRINK` across each side.
+fn glow_line(
+    bounds: Bounds<Pixels>,
+    levels: &Levels,
     color: Hsla,
-    outline: Option<&[Point<Pixels>]>,
+    corner: Option<Pixels>,
     window: &mut Window,
 ) {
-    let mut builder = PathBuilder::stroke(width);
-    match outline {
-        None => trace(&mut builder, points),
-        Some(outline) => {
-            let runs = cut_line(&flatten(points), outline);
-            if runs.is_empty() {
-                return;
-            }
-            for run in runs {
-                builder.add_polygon(&run, false);
-            }
-        }
-    }
-    match builder.build() {
-        Ok(path) => window.paint_path(path, color),
-        Err(error) => log::warn!("visualizer: cannot build the wave: {error}"),
+    let corner = corner.map(|radius| (radius + px(GLOW * GLOW_REACH)) / GLOW_SHRINK);
+    let edge = GLOW_LINE.half + GLOW_LINE.edge;
+    for (bands, weight) in [&levels.left, &levels.right].into_iter().zip(CHANNELS) {
+        let Some(crests) = Crests::new(bounds, bands, GLOW_LINE.half) else {
+            return;
+        };
+        let around = |spans: Range<usize>| {
+            let Range { start, end } = crests.reach(spans);
+            start - edge..(end + edge).min(bounds.bottom())
+        };
+        crests.paint(&GLOW_LINE, corner, window, around, |instance| {
+            instance.color(0, color.opacity(OPACITY * 2. * (weight * GLOW_OPACITY)))
+        });
     }
 }
 
-fn fill(
-    points: &[Point<Pixels>],
-    bottom: Pixels,
-    color: Hsla,
-    weight: f32,
-    outline: Option<&[Point<Pixels>]>,
-    window: &mut Window,
-) {
-    let (Some(first), Some(last)) = (points.first(), points.last()) else {
-        return;
-    };
-    let mut builder = PathBuilder::fill();
-    match outline {
-        None => {
-            trace(&mut builder, points);
-            builder.line_to(point(last.x, bottom));
-            builder.line_to(point(first.x, bottom));
-            builder.close();
-        }
-        Some(outline) => {
-            let mut shape = flatten(points);
-            shape.extend([point(last.x, bottom), point(first.x, bottom)]);
-            let shape = cut(shape, outline);
-            if shape.len() < 3 {
-                return;
-            }
-            builder.add_polygon(&shape, true);
-        }
+/// The points the wave of one channel runs through: one per band at the middle of its column, and
+/// one at each side of the box level with the band beside it.
+struct Crests<'a> {
+    bounds: Bounds<Pixels>,
+    bands: &'a [f32],
+    /// How far above the floor and below the top of the box the wave stays.
+    inset: Pixels,
+}
+
+impl<'a> Crests<'a> {
+    /// Answers `None` where there is no wave to draw.
+    fn new(bounds: Bounds<Pixels>, bands: &'a [f32], inset: Pixels) -> Option<Self> {
+        (bands.len() >= 2 && bounds.size.width > Pixels::ZERO).then_some(Self {
+            bounds,
+            bands,
+            inset,
+        })
     }
-    match builder.build() {
-        Ok(path) => window.paint_path(
-            path,
-            linear_gradient(
-                180.,
-                linear_color_stop(color.opacity(FILL * weight), 0.),
-                linear_color_stop(color.opacity(FILL * FILL_BASE * weight), 1.),
-            ),
-        ),
-        Err(error) => log::warn!("visualizer: cannot build the wave body: {error}"),
+
+    /// The height of point `index`, counted from the one at the left side. Points past an end
+    /// repeat it.
+    fn height(&self, index: isize) -> Pixels {
+        let band = (index - 1).clamp(0, self.bands.len() as isize - 1) as usize;
+        let span = (self.bounds.size.height - self.inset * 2.).max(px(0.));
+        self.bounds.bottom() - self.inset - span * self.bands[band].clamp(0., 1.)
+    }
+
+    /// How high and how low the wave can stand in `spans`, bends past its points included.
+    fn reach(&self, spans: Range<usize>) -> Range<Pixels> {
+        let (mut high, mut low) = (Pixels::MAX, Pixels::MIN);
+        for index in spans.start as isize - 1..=spans.end as isize + 1 {
+            let at = self.height(index);
+            let bend = (self.height(index + 1) - self.height(index - 1)).abs() / 6.;
+            high = high.min(at - bend);
+            low = low.max(at + bend);
+        }
+        high..low
+    }
+
+    /// Paints the wave with `stroke`, `SPANS` spans of it per instance. `rows` says from where to where
+    /// the instance of some spans stands and `dress` gives it its colours. The shader rounds the
+    /// bottom corners of the box by `corner`, which it finds from the floor, so an instance that
+    /// reaches into one stands on it.
+    fn paint(
+        &self,
+        stroke: &Stroke,
+        corner: Option<Pixels>,
+        window: &mut Window,
+        rows: impl Fn(Range<usize>) -> Range<Pixels>,
+        dress: impl Fn(ShaderInstance) -> ShaderInstance,
+    ) {
+        let box_left = self.bounds.left();
+        let width = self.bounds.size.width;
+        let step = width / self.bands.len() as f32;
+        let count = self.bands.len() + 1;
+        let edge = |point: usize, window: &Window| match point {
+            0 => box_left,
+            point if point >= count => box_left + width,
+            _ => snapped(box_left + step * (point as f32 - 0.5), window),
+        };
+        let corner = corner
+            .unwrap_or_default()
+            .min(width / 2.)
+            .min(self.bounds.size.height / 2.);
+        for first in (0..count).step_by(SPANS) {
+            let spans = first..(first + SPANS).min(count);
+            let (left, right) = (edge(spans.start, window), edge(spans.end, window));
+            let rows = rows(spans);
+            let cornered = left < box_left + corner || right > box_left + width - corner;
+            let bottom = match cornered {
+                true => self.bounds.bottom(),
+                false => rows.end,
+            };
+            let top = snapped(rows.start, window);
+            if right <= left || bottom <= top {
+                continue;
+            }
+            let start = first as isize - 2;
+            let heights: [f32; POINTS] =
+                std::array::from_fn(|slot| (self.height(start + slot as isize) - top).as_f32());
+            let place = [
+                start as f32,
+                (left - box_left).as_f32(),
+                step.as_f32(),
+                width.as_f32(),
+            ];
+            stroke.effect.paint(
+                Bounds::from_corners(point(left, top), point(right, bottom)),
+                dress(
+                    ShaderInstance::default()
+                        .params(0, &heights)
+                        .param(POINTS, corner.as_f32())
+                        .params(POINTS + 1, &place),
+                ),
+                window,
+            );
+        }
     }
 }
 
 /// `bounds` with its bottom corners rounded by `radius`, as a convex polygon wound clockwise on
-/// screen, which is the side `cut` and `cut_line` keep.
+/// screen, which is the side `cut` keeps.
 fn outline(bounds: Bounds<Pixels>, radius: Pixels) -> Vec<Point<Pixels>> {
     let radius = radius
         .min(bounds.size.width / 2.)
@@ -525,37 +542,6 @@ fn cut(shape: Vec<Point<Pixels>>, outline: &[Point<Pixels>]) -> Vec<Point<Pixels
     kept
 }
 
-/// Keeps the parts of the open line through `points` inside the convex `outline`, as the runs
-/// it breaks into. Each segment is cut by Cyrus-Beck.
-fn cut_line(points: &[Point<Pixels>], outline: &[Point<Pixels>]) -> Vec<Vec<Point<Pixels>>> {
-    let mut runs: Vec<Vec<Point<Pixels>>> = Vec::new();
-    let mut open = false;
-    for pair in points.windows(2) {
-        let (from, to) = (pair[0], pair[1]);
-        let (mut enter, mut exit) = (0f32, 1f32);
-        for (index, &edge) in outline.iter().enumerate() {
-            let next = outline[(index + 1) % outline.len()];
-            let (near, far) = (side(edge, next, from), side(edge, next, to));
-            match (near >= 0., far >= 0.) {
-                (false, false) => exit = -1.,
-                (false, true) => enter = enter.max(near / (near - far)),
-                (true, false) => exit = exit.min(near / (near - far)),
-                (true, true) => {}
-            }
-        }
-        if enter > exit {
-            open = false;
-            continue;
-        }
-        match runs.last_mut() {
-            Some(run) if open && enter <= 0. => run.push(between(from, to, exit)),
-            _ => runs.push(vec![between(from, to, enter), between(from, to, exit)]),
-        }
-        open = exit >= 1.;
-    }
-    runs
-}
-
 /// Which side of the edge from `from` to `to` a point is on. Positive or zero is inside an
 /// outline wound clockwise on screen.
 fn side(from: Point<Pixels>, to: Point<Pixels>, at: Point<Pixels>) -> f32 {
@@ -576,5 +562,18 @@ fn polygon(points: &[Point<Pixels>], color: impl Into<Background>, window: &mut 
     match builder.build() {
         Ok(path) => window.paint_path(path, color),
         Err(error) => log::warn!("visualizer: cannot build a bar: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shader that does not validate paints nothing at all, so the wave would just be missing.
+    #[test]
+    fn the_wave_shaders_validate() {
+        for stroke in [&LINE, &GLOW_LINE] {
+            assert!(stroke.effect.valid());
+        }
     }
 }

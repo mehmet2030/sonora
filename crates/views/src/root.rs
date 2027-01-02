@@ -1,16 +1,23 @@
+use std::time::Duration;
+
 use gpui::{AnyView, Context, Entity, MouseButton, NavigationDirection, Render, Task};
 use gpui::{App, Font, FontFallbacks, SharedString, StyleRefinement, font, prelude::*};
 use gpui::{Pixels, Window, deferred, div};
 use input::{
-    CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenFilter, OpenSearch,
-    OpenSettings, Refresh, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
-    ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
+    CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenAlbums, OpenArtists,
+    OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch, OpenSettings,
+    OpenSongs, Refresh, ShowFriends, ShowMembers, Throttle as _, ToggleComments, ToggleFriends,
+    ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleSidebar,
+    ToggleWindowFullscreen, ZoomWindow,
 };
-use router::{Destination, NavigationEvent, back, forward, navigate};
+use music::features::Playcounts;
+use music::{Circle, TrackId};
+use router::{Destination, LibraryTab, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, Detail, GenreDetails, Genres, HistoryState, Home, Io, Library, LibraryState,
-    Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan, Search, Session,
-    SessionState, Shelf, SideTab, SongDetail, Sonora,
+    AppSettings, ArtistDetail, ArtistSongs, BrowsePage, Detail, FolderShuffle, GenreDetails,
+    Genres, HistoryState, Home, Io, Library, LibraryState, Network, People, Playback, Profile,
+    Queue, Reconnected, SYSTEM_FONT, Scan, Search, Session, SessionState, Shelf, SideTab,
+    SongDetail, Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -20,33 +27,45 @@ use ui::{
 };
 
 use crate::chrome::{
-    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
-    TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled,
+    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionInvite, SessionJoin,
+    ThemeInvite, TitleBar, TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
 };
+use crate::screens::customize::{self, CustomizeView};
+use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
 use crate::screens::settings::SettingsHeader;
 use crate::shared::ambient::{self, Ambient};
 use crate::shared::confirm::Confirm;
+use crate::shared::menus::CardMenu;
+use crate::shared::overlay::Overlays;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
+use crate::shared::shell_swap::{Phase, ShellSwap};
+use crate::shared::shelved::routed;
 use crate::shared::smart_playlist::SmartPlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
+use crate::shared::station_editor::StationEditor;
 use crate::shared::tag_editor::TagEditor;
-use crate::shared::tracks::{LIBRARY_COLUMNS, album_columns};
-use crate::shared::transport::{Backdrops, CoverAway, CoverFade, CoverRoom, ShellSwap};
+use crate::shared::tracks::{PLAYLIST_COLUMNS, album_columns};
 use crate::shared::widevine::WidevinePrompt;
 use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
-    Adaptive, ArtistView, DetailView, EqualizerView, FullscreenView, GenreView, HistoryView,
-    HomeView, LibraryView, LoginView, SettingsView, SongView, UserView,
+    Adaptive, ArtistSongsView, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView,
+    GenreView, HistoryView, HomeView, LibraryView, OnboardingView, PeopleView, ReleasesView,
+    SettingsView, SongView, UserView,
 };
 
+/// How long a page has to be up before what starting or the page before it left behind is freed.
+const SETTLE: Duration = Duration::from_secs(4);
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
 /// the window.
 const SHELL_ZOOM: f32 = 0.03;
 /// How close the opening zoom comes to its end before it counts as landed.
 const SHELL_ZOOM_REST: f32 = 1e-3;
+/// The most a fading layer shows of itself. It still lands every pixel whole yet keeps the layer
+/// a backdrop root, which a layer at full opacity is not.
+const NEARLY_WHOLE: f32 = 0.9999;
 /// The paint layer toasts take. Dialogs paint at 0 and menus at 1, so a toast shows over an
 /// open dialog and a menu opened after it still shows over the toast.
 const TOAST_LAYER: usize = 1;
@@ -54,17 +73,24 @@ const TOAST_LAYER: usize = 1;
 struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
+    releases: Entity<ReleasesView>,
+    customize: Entity<CustomizeView>,
     library: Entity<LibraryView>,
+    radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
     artist_detail: Option<Entity<ArtistDetail>>,
+    artist_songs: Option<(Entity<ArtistSongsView>, Entity<ArtistSongs>)>,
     album: Option<Entity<DetailView>>,
     album_detail: Option<Entity<Detail>>,
     song: Entity<SongView>,
     song_detail: Entity<SongDetail>,
     user: Entity<UserView>,
     user_profile: Entity<Profile>,
+    people: Entity<PeopleView>,
+    people_list: Entity<People>,
     playlist: Option<Entity<DetailView>>,
     playlist_detail: Option<Entity<Detail>>,
+    folder: Option<Entity<FolderView>>,
     search: Entity<SearchView>,
     genres: Entity<Genres>,
     genre: Option<Entity<GenreView>>,
@@ -89,6 +115,7 @@ struct Shells {
 struct Dialogs {
     playlist_editor: Entity<PlaylistEditor>,
     smart_playlist_editor: Entity<SmartPlaylistEditor>,
+    station_editor: Entity<StationEditor>,
     tag_editor: Entity<TagEditor>,
     confirm: Entity<Confirm>,
     widevine: Entity<WidevinePrompt>,
@@ -97,6 +124,7 @@ struct Dialogs {
     jam_code: Entity<JamCode>,
     session_join: Entity<SessionJoin>,
     session_code: Entity<SessionCode>,
+    session_invite: Entity<SessionInvite>,
 }
 
 impl Dialogs {
@@ -104,6 +132,7 @@ impl Dialogs {
         Self {
             playlist_editor: PlaylistEditor::entity(cx),
             smart_playlist_editor: SmartPlaylistEditor::entity(cx),
+            station_editor: StationEditor::entity(cx),
             tag_editor: TagEditor::entity(cx),
             confirm: Confirm::entity(cx),
             widevine: cx.new(WidevinePrompt::new),
@@ -112,22 +141,29 @@ impl Dialogs {
             jam_code: cx.new(JamCode::new),
             session_join: cx.new(SessionJoin::new),
             session_code: cx.new(SessionCode::new),
+            session_invite: cx.new(SessionInvite::new),
         }
     }
 
-    fn views(&self) -> [AnyView; 10] {
+    /// The dialogs open now, in the order they stack. See [`Overlays`].
+    fn mount(&self, overlays: &mut Overlays, window: &Window, cx: &App) -> Vec<AnyView> {
         [
-            self.playlist_editor.clone().into(),
-            self.smart_playlist_editor.clone().into(),
-            self.tag_editor.clone().into(),
-            self.confirm.clone().into(),
-            self.widevine.clone().into(),
-            self.soloist.clone().into(),
-            self.jam_join.clone().into(),
-            self.jam_code.clone().into(),
-            self.session_join.clone().into(),
-            self.session_code.clone().into(),
+            overlays.mount(&self.playlist_editor, window, cx),
+            overlays.mount(&self.smart_playlist_editor, window, cx),
+            overlays.mount(&self.station_editor, window, cx),
+            overlays.mount(&self.tag_editor, window, cx),
+            overlays.mount(&self.confirm, window, cx),
+            overlays.mount(&self.widevine, window, cx),
+            overlays.mount(&self.soloist, window, cx),
+            overlays.mount(&self.jam_join, window, cx),
+            overlays.mount(&self.jam_code, window, cx),
+            overlays.mount(&self.session_join, window, cx),
+            overlays.mount(&self.session_code, window, cx),
+            overlays.mount(&self.session_invite, window, cx),
         ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
@@ -169,7 +205,7 @@ pub struct Root {
     session: Entity<Session>,
     playback: Entity<Playback>,
     io: Io,
-    login: Entity<LoginView>,
+    onboarding: Entity<OnboardingView>,
     title_bar: Entity<TitleBar>,
     ambient: Entity<Ambient>,
     /// The question before a Jam link is joined, drawn over whichever shell is up so a link
@@ -180,6 +216,8 @@ pub struct Root {
     /// The quick search, drawn over whichever shell is up so it opens in fullscreen too.
     powerbar: Entity<Powerbar>,
     dialogs: Dialogs,
+    /// Which of the dialogs, prompts and menus over the shells are mounted.
+    overlays: Overlays,
     /// The toasts, hung above the player bar or the fullscreen dock, whichever shell is up.
     toasts: Entity<ToastStack>,
     shells: Shells,
@@ -188,6 +226,8 @@ pub struct Root {
     toolbar: Option<Entity<Toolbar>>,
     pending: Option<Focus>,
     navigation_transition: Option<Task<()>>,
+    /// Frees what starting or the last page left behind, once the page now up has been for a while.
+    settling: Option<Task<()>>,
     /// The entrance the shell plays as the window moves from one shell to another.
     shell_entrance: Option<Entrance>,
     /// How much of the fullscreen player its opening still hides, springing from 1 as it opens
@@ -211,14 +251,17 @@ pub struct Root {
     screens: Screens,
     adaptive: Entity<Adaptive>,
     background: Option<gpui::WindowBackgroundAppearance>,
+    /// The image laid behind the window, when the settings name one.
+    pub(crate) wallpaper: Wallpaper,
     /// The font the window is set in and the name it was built from, rebuilt only when the
     /// chosen font changes since the root renders every frame anything below it animates.
     font: Option<(String, Font)>,
     #[cfg(target_os = "windows")]
     rounded: Option<ui::Rounding>,
-    /// The corners and traffic-light position last handed to AppKit.
+    /// The corners and traffic-light position last handed to AppKit, with the zoom gpui scaled
+    /// that position by.
     #[cfg(target_os = "macos")]
-    framed: Option<(ui::Rounding, gpui::Point<gpui::Pixels>)>,
+    framed: Option<(ui::Rounding, gpui::Point<gpui::Pixels>, f32)>,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     decorations: gpui::WindowDecorations,
 }
@@ -232,6 +275,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        window.replay_root();
         cx.observe(&session, |this, session, cx| {
             if matches!(session.read(cx).state(), SessionState::SignedOut) {
                 this.navigation_transition = None;
@@ -244,6 +288,7 @@ impl Root {
                     .update(cx, |workspace, cx| workspace.finish_transition(cx));
                 this.screens.artist = None;
                 this.screens.artist_detail = None;
+                this.screens.artist_songs = None;
                 this.screens.album = None;
                 this.screens.album_detail = None;
                 this.screens.playlist = None;
@@ -253,15 +298,19 @@ impl Root {
         })
         .detach();
 
-        let login = cx.new(|cx| LoginView::new(session.clone(), cx));
+        let onboarding = cx.new(|cx| OnboardingView::new(session.clone(), cx));
+        cx.observe(&onboarding, |_, _, cx| cx.notify()).detach();
 
         let navigation = router::trail(cx);
 
         cx.subscribe(&navigation, |this, _, event, cx| {
             let NavigationEvent::Moved(destination) = event;
             this.transition_to(destination.clone(), cx);
+            this.settling = Some(settle(cx));
         })
         .detach();
+
+        ui::on_covers_freed(cx, |cx| Io::global(cx).trim_heap_after_burst());
 
         cx.subscribe(&Network::global(cx), |this, _, _: &Reconnected, cx| {
             this.reload(cx)
@@ -272,18 +321,42 @@ impl Root {
             cx.new(|cx| LibraryView::new(library.clone(), playback.clone(), window, cx));
 
         let io = Io::global(cx);
-        let home_state = cx.new(|cx| Home::new(library.clone(), session.clone(), io.clone(), cx));
+        let newest = Sonora::global(cx).releases.clone();
+        let settings = Sonora::global(cx).settings.clone();
+        let plays = Sonora::global(cx).history.clone();
+        let home_state = cx.new(|cx| {
+            Home::new(
+                library.clone(),
+                session.clone(),
+                settings,
+                newest,
+                plays,
+                io.clone(),
+                cx,
+            )
+        });
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
+        let releases = Sonora::global(cx).releases.clone();
+        let releases = cx.new(|cx| ReleasesView::new(releases, playback.clone(), cx));
+        let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
+        let customize = cx.new(CustomizeView::new);
 
-        let queries = cx.new(|cx| {
-            Search::new(session.clone(), library.clone(), io.clone(), cx).with_column_previews()
-        });
-        let suggestions =
-            cx.new(|cx| Search::new(session.clone(), library.clone(), io.clone(), cx));
+        let stations = Sonora::global(cx).radio_stations.clone();
+        let searcher = |cx: &mut Context<Search>| {
+            Search::new(
+                session.clone(),
+                library.clone(),
+                stations.clone(),
+                io.clone(),
+                cx,
+            )
+        };
+        let queries = cx.new(|cx| searcher(cx).whole());
+        let suggestions = cx.new(searcher);
         // The quick search asks on its own, so typing in it leaves the search screen as it was.
-        let quick = cx.new(|cx| Search::new(session.clone(), library.clone(), io.clone(), cx));
+        let quick = cx.new(searcher);
         let powerbar = Powerbar::entity(quick, playback.clone(), cx);
         cx.subscribe(&powerbar, |this, _, event, cx| match event {
             PowerbarEvent::Search(query) => this.search_for(query, cx),
@@ -310,8 +383,19 @@ impl Root {
         let song_detail = cx.new(|cx| SongDetail::new(session.clone(), io.clone(), cx));
         let song = cx.new(|cx| SongView::new(song_detail.clone(), playback.clone(), cx));
 
-        let user_profile = cx.new(|cx| Profile::new(session.clone(), io.clone(), cx));
+        let user_profile =
+            cx.new(|cx| Profile::new(library.clone(), session.clone(), io.clone(), cx));
         let user = cx.new(|cx| UserView::new(user_profile.clone(), playback.clone(), cx));
+        let people_list = cx.new(|cx| {
+            People::new(
+                user_profile.clone(),
+                library.clone(),
+                session.clone(),
+                io.clone(),
+                cx,
+            )
+        });
+        let people = cx.new(|cx| PeopleView::new(people_list.clone(), cx));
 
         let start = navigation.read(cx).current();
         let workspace = cx.new(|cx| {
@@ -325,12 +409,8 @@ impl Root {
         let fullscreen = cx.new(|cx| FullscreenView::new(playback.clone(), queue.clone(), cx));
         let ambient = cx.new(Ambient::new);
 
-        let title_bar = cx.new(TitleBar::new);
+        let title_bar = cx.new(|cx| TitleBar::new(search.clone(), cx));
         cx.subscribe(&title_bar, |this, _, event, cx| match event {
-            TitleBarEvent::ToggleSidebar => this
-                .shells
-                .workspace
-                .update(cx, |workspace, cx| workspace.toggle_sidebar(cx)),
             TitleBarEvent::ToggleSidebarRight => this
                 .shells
                 .workspace
@@ -345,12 +425,6 @@ impl Root {
             if !window.is_window_active() {
                 return;
             }
-            // Pick up plays made on other devices while Sonora was in the background, off the
-            // window coming back to the foreground rather than a poll.
-            Sonora::global(cx)
-                .history
-                .clone()
-                .update(cx, |history, cx| history.refresh(cx));
             ui::refresh_primary_paste(cx);
             let settings = Sonora::global(cx).settings.clone();
             let (stillness, pace) = {
@@ -371,7 +445,7 @@ impl Root {
         // A focused element that leaves the page takes the focus with it, and the shell takes it
         // up again.
         cx.on_focus_lost(window, |_, window, cx| {
-            if let Some(fallback) = ui::focus_fallback(cx) {
+            if let Some(fallback) = ui::FocusFallback::get(cx) {
                 window.focus(&fallback, cx);
             }
         })
@@ -407,7 +481,7 @@ impl Root {
             session,
             playback,
             io,
-            login,
+            onboarding,
             title_bar,
             shells: Shells {
                 workspace,
@@ -418,6 +492,7 @@ impl Root {
             toolbar: None,
             pending: None,
             navigation_transition: None,
+            settling: Some(settle(cx)),
             shell_entrance: None,
             shell_zoom: None,
             shell_leave: None,
@@ -428,20 +503,27 @@ impl Root {
             screens: Screens {
                 home,
                 history,
+                releases,
+                customize,
                 library: library_view,
+                radio,
                 artist: None,
                 artist_detail: None,
+                artist_songs: None,
                 album: None,
                 album_detail: None,
                 song,
                 song_detail,
                 user,
                 user_profile,
+                people,
+                people_list,
                 playlist: None,
                 playlist_detail: None,
                 search,
                 genres,
                 genre: None,
+                folder: None,
                 genre_detail: None,
                 settings,
                 settings_header,
@@ -454,8 +536,10 @@ impl Root {
             theme_invite: cx.new(ThemeInvite::new),
             powerbar,
             dialogs: Dialogs::new(cx),
+            overlays: Overlays::default(),
             toasts: cx.new(ToastStack::new),
             background: None,
+            wallpaper: Wallpaper::default(),
             font: None,
             #[cfg(target_os = "windows")]
             rounded: None,
@@ -487,6 +571,58 @@ impl Root {
         (view, detail)
     }
 
+    fn artist_songs(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> (Entity<ArtistSongsView>, Entity<ArtistSongs>) {
+        if let Some(held) = &self.screens.artist_songs {
+            return held.clone();
+        }
+        let songs = cx.new(|cx| {
+            ArtistSongs::new(
+                self.session.clone(),
+                Sonora::global(cx).library.clone(),
+                self.io.clone(),
+                cx,
+            )
+        });
+        let view = cx.new(|cx| ArtistSongsView::new(songs.clone(), self.playback.clone(), cx));
+        self.screens.artist_songs = Some((view.clone(), songs.clone()));
+        (view, songs)
+    }
+
+    fn folder(&mut self, cx: &mut Context<Self>) -> Entity<FolderView> {
+        if let Some(view) = &self.screens.folder {
+            return view.clone();
+        }
+        let shuffle = cx.new(|cx| {
+            FolderShuffle::new(
+                self.session.clone(),
+                self.playback.clone(),
+                self.io.clone(),
+                cx,
+            )
+        });
+        let view = cx.new(|cx| {
+            FolderView::new(
+                Sonora::global(cx).library.clone(),
+                self.playback.clone(),
+                shuffle,
+                cx,
+            )
+        });
+        self.screens.folder = Some(view.clone());
+        view
+    }
+
+    /// The page that lists the `circle` side of the account `id`.
+    fn people(&self, id: &str, circle: Circle, cx: &mut Context<Self>) -> AnyView {
+        self.screens
+            .people_list
+            .update(cx, |people, cx| people.open(id, circle, cx));
+        self.screens.people.clone().into()
+    }
+
     fn genre(&mut self, cx: &mut Context<Self>) -> (Entity<GenreView>, Entity<GenreDetails>) {
         if let (Some(view), Some(detail)) = (&self.screens.genre, &self.screens.genre_detail) {
             return (view.clone(), detail.clone());
@@ -505,7 +641,11 @@ impl Root {
         if let (Some(view), Some(detail)) = (&self.screens.album, &self.screens.album_detail) {
             return (view.clone(), detail.clone());
         }
-        let playcounts = self.session.read(cx).capabilities().playcounts;
+        let playcounts = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .has::<Playcounts>();
         let detail = cx.new(|cx| {
             Detail::new(
                 self.session.clone(),
@@ -546,7 +686,7 @@ impl Root {
             DetailView::new(
                 detail.clone(),
                 self.playback.clone(),
-                LIBRARY_COLUMNS,
+                PLAYLIST_COLUMNS,
                 true,
                 "playlist",
                 cx,
@@ -594,6 +734,17 @@ impl Root {
         self.shells
             .workspace
             .update(cx, |workspace, cx| workspace.show_side(tab, cx));
+    }
+
+    /// Shows or hides the left sidebar, from the shortcut or the title bar. Only the workspace
+    /// has one, so fullscreen and the sign-in screen leave it as it is.
+    fn toggle_sidebar(&self, cx: &mut Context<Self>) {
+        if self.signing_in || !matches!(self.view, RootView::Workspace) {
+            return;
+        }
+        self.shells
+            .workspace
+            .update(cx, |workspace, cx| workspace.toggle_sidebar(cx));
     }
 
     /// Opens the right sidebar on `tab`, leaving it be when it already shows there.
@@ -644,7 +795,7 @@ impl Root {
             (false, RootView::Workspace) => Some(self.shells.workspace.read(cx).focus_handle()),
             (false, RootView::Fullscreen) => Some(self.shells.fullscreen.read(cx).focus_handle()),
         };
-        ui::set_focus_fallback(fallback, cx);
+        ui::FocusFallback::set(fallback, cx);
     }
 
     fn toggle_fullscreen(&mut self, cx: &mut Context<Self>) {
@@ -695,19 +846,15 @@ impl Root {
                     artist.update(cx, |view, cx| view.escape(cx));
                 }
             }
-            Destination::Song(_) => {
-                self.screens.song.update(cx, |view, cx| view.escape(cx));
-            }
+            Destination::Customize => customize::done(cx),
             _ => {}
         }
     }
 
     fn options(&self, cx: &Context<Self>) -> TitleBarOptions {
-        let content = self.toolbar.clone().map(Into::into);
-
         match self.view {
-            RootView::Workspace => self.shells.workspace.read(cx).title_bar(content, cx),
-            RootView::Fullscreen => self.shells.fullscreen.read(cx).title_bar(content, cx),
+            RootView::Workspace => self.shells.workspace.read(cx).title_bar(cx),
+            RootView::Fullscreen => self.shells.fullscreen.read(cx).title_bar(cx),
         }
     }
 
@@ -751,6 +898,14 @@ impl Root {
                 let history = Sonora::global(cx).history.clone();
                 Box::new(move |cx| matches!(history.read(cx).state(), HistoryState::Loading))
             }
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                Box::new(move |cx| releases.read(cx).is_loading())
+            }
+            Destination::Radio => {
+                let radio = self.screens.radio.clone();
+                Box::new(move |cx| radio.read(cx).is_loading(cx))
+            }
             Destination::Library(_) => {
                 let session = Sonora::global(cx).session.clone();
                 let streaming = shelf(Shelf::Streaming);
@@ -769,7 +924,11 @@ impl Root {
                 let detail = self.screens.artist_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
             }
-            Destination::Genre(_) => {
+            Destination::ArtistSongs { .. } => {
+                let (_, songs) = self.screens.artist_songs.clone()?;
+                Box::new(move |cx| songs.read(cx).is_reading())
+            }
+            Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 let detail = self.screens.genre_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
             }
@@ -781,10 +940,20 @@ impl Root {
                 let profile = self.screens.user_profile.clone();
                 Box::new(move |cx| profile.read(cx).is_loading())
             }
+            Destination::Followers(_) | Destination::Following(_) => {
+                let people = self.screens.people_list.clone();
+                Box::new(move |cx| people.read(cx).is_loading())
+            }
+            Destination::Folder(id) => {
+                let shelf = Shelf::of(&routed(id));
+                let library = library.clone();
+                Box::new(move |cx| library.read(cx).outlining(shelf, cx))
+            }
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer
-            | Destination::Fullscreen => return None,
+            | Destination::Fullscreen
+            | Destination::Customize => return None,
         })
     }
 
@@ -797,28 +966,53 @@ impl Root {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.reload(cx));
             }
-            Destination::Library(_) => library.update(cx, |library, cx| {
-                library.reload(Shelf::Streaming, cx);
-                library.reload(Shelf::Local, cx);
-            }),
+            Destination::Releases => {
+                let releases = Sonora::global(cx).releases.clone();
+                releases.update(cx, |releases, cx| releases.reload(cx));
+            }
+            Destination::Radio => self.screens.radio.update(cx, |radio, cx| radio.reload(cx)),
+            Destination::Library(_) => {
+                library.update(cx, |library, cx| {
+                    library.reload(Shelf::Streaming, cx);
+                    library.reload(Shelf::Local, cx);
+                });
+                self.screens
+                    .library
+                    .update(cx, |view, cx| view.reshuffle(cx));
+            }
             Destination::Album(id) => {
                 if let Some(detail) = self.screens.album_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
-                library.update(cx, |library, cx| library.refresh(Shelf::of(&id), cx));
+                if let Some(view) = self.screens.album.clone() {
+                    view.update(cx, |view, cx| view.reshuffle(cx));
+                }
+                library.update(cx, |library, cx| {
+                    library.refresh(Shelf::of(&routed(&id)), cx)
+                });
             }
             Destination::Playlist(id) => {
                 if let Some(detail) = self.screens.playlist_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
-                library.update(cx, |library, cx| library.refresh(Shelf::of(&id), cx));
+                if let Some(view) = self.screens.playlist.clone() {
+                    view.update(cx, |view, cx| view.reshuffle(cx));
+                }
+                library.update(cx, |library, cx| {
+                    library.refresh(Shelf::of(&routed(&id)), cx)
+                });
             }
             Destination::Artist(_) => {
                 if let Some(detail) = self.screens.artist_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
             }
-            Destination::Genre(_) => {
+            Destination::ArtistSongs { .. } => {
+                if let Some((_, songs)) = self.screens.artist_songs.clone() {
+                    songs.update(cx, |songs, cx| songs.refresh(cx));
+                }
+            }
+            Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 if let Some(detail) = self.screens.genre_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
@@ -831,10 +1025,18 @@ impl Root {
                 .screens
                 .user_profile
                 .update(cx, |profile, cx| profile.refresh(cx)),
+            Destination::Followers(_) | Destination::Following(_) => self
+                .screens
+                .people_list
+                .update(cx, |people, cx| people.refresh(cx)),
+            Destination::Folder(id) => library.update(cx, |library, cx| {
+                library.refresh(Shelf::of(&routed(&id)), cx)
+            }),
             Destination::Search
             | Destination::Settings(_)
             | Destination::Equalizer
-            | Destination::Fullscreen => {}
+            | Destination::Fullscreen
+            | Destination::Customize => {}
         }
     }
 
@@ -863,9 +1065,12 @@ impl Root {
             if moving && !cx.reduce_motion() {
                 // Set here rather than in render, so the cached player bar hears of it before
                 // the first frame of the move draws.
-                cx.set_global(match next {
-                    RootView::Fullscreen => ShellSwap::Opening,
-                    RootView::Workspace => ShellSwap::Closing,
+                cx.set_global(ShellSwap {
+                    phase: match next {
+                        RootView::Fullscreen => Phase::Opening,
+                        RootView::Workspace => Phase::Closing,
+                    },
+                    ..ShellSwap::global(cx)
                 });
                 match next {
                     RootView::Fullscreen => self.shell_zoom = Some(Sprung::at(1.)),
@@ -910,14 +1115,20 @@ impl Root {
         }));
     }
 
-    /// The font the window is set in, built again only once a different font is chosen.
+    /// The font the window is set in, built again only once a different font is chosen or Persian
+    /// is turned on or off, since Persian swaps the bundled interface font.
     fn font(&mut self, cx: &App) -> Font {
         let chosen = Sonora::global(cx).settings.read(cx).font();
+        let persian = i18n::language() == i18n::Language::Persian;
+        let key = match persian {
+            true => format!("{chosen}:fa"),
+            false => chosen.to_owned(),
+        };
         match &self.font {
-            Some((name, font)) if name == chosen => font.clone(),
+            Some((name, font)) if *name == key => font.clone(),
             _ => {
-                let font = ui_font(chosen);
-                self.font = Some((chosen.to_owned(), font.clone()));
+                let font = ui_font(chosen, persian);
+                self.font = Some((key, font.clone()));
                 font
             }
         }
@@ -1024,6 +1235,9 @@ impl Root {
             self.shells
                 .fullscreen
                 .update(cx, |fullscreen, cx| fullscreen.set_shown(opening, cx));
+            if opening {
+                self.ambient.update(cx, |ambient, _| ambient.enter());
+            }
         }
         // Leaving settings is what clears the note about the last scan, so every move tells it.
         let settings = destination.in_settings();
@@ -1062,6 +1276,16 @@ impl Root {
                 toolbar = Some(history.read(cx).toolbar());
                 history.into()
             }
+            Destination::Releases => {
+                let releases = self.screens.releases.clone();
+                releases.update(cx, |releases, cx| releases.refresh(cx));
+                releases.into()
+            }
+            Destination::Radio => {
+                let radio = self.screens.radio.clone();
+                toolbar = Some(radio.read(cx).toolbar());
+                radio.into()
+            }
             Destination::Library(tab) => {
                 self.screens
                     .library
@@ -1072,21 +1296,26 @@ impl Root {
             }
             Destination::Album(id) => {
                 let (album, detail) = self.album(cx);
-                detail.update(cx, |detail, cx| detail.open_album(&id, cx));
+                detail.update(cx, |detail, cx| detail.open_album(&routed(&id), cx));
                 toolbar = Some(album.read(cx).toolbar());
                 album.into()
             }
             Destination::Song(id) => {
-                self.screens
-                    .song_detail
-                    .update(cx, |detail, cx| detail.open(&id, cx));
+                self.screens.song_detail.update(cx, |detail, cx| {
+                    detail.open(&TrackId::from(id.as_ref()), cx)
+                });
                 self.screens.song.clone().into()
             }
             Destination::Playlist(id) => {
                 let (playlist, detail) = self.playlist(cx);
-                detail.update(cx, |detail, cx| detail.open_playlist(&id, cx));
+                detail.update(cx, |detail, cx| detail.open_playlist(&routed(&id), cx));
                 toolbar = Some(playlist.read(cx).toolbar());
                 playlist.into()
+            }
+            Destination::Folder(id) => {
+                let folder = self.folder(cx);
+                folder.update(cx, |folder, cx| folder.open(&id, cx));
+                folder.into()
             }
             Destination::User(id) => {
                 self.screens
@@ -1094,15 +1323,37 @@ impl Root {
                     .update(cx, |profile, cx| profile.open(&id, cx));
                 self.screens.user.clone().into()
             }
+            Destination::Followers(id) => self.people(&id, Circle::Followers, cx),
+            Destination::Following(id) => self.people(&id, Circle::Following, cx),
             Destination::Artist(id) => {
                 let (artist, detail) = self.artist(cx);
-                detail.update(cx, |artist, cx| artist.open(&id, cx));
+                detail.update(cx, |artist, cx| artist.open(&routed(&id), cx));
                 toolbar = Some(artist.read(cx).toolbar());
                 artist.into()
             }
+            Destination::ArtistSongs { id, favorites } => {
+                let (songs, _) = self.artist_songs(cx);
+                songs.update(cx, |view, cx| view.open(&id, favorites, cx));
+                toolbar = Some(songs.read(cx).toolbar());
+                songs.into()
+            }
             Destination::Genre(id) => {
                 let (genre, detail) = self.genre(cx);
-                detail.update(cx, |detail, cx| detail.open(&id, cx));
+                let page = BrowsePage::Genre(routed(&id));
+                detail.update(cx, |detail, cx| detail.open(&page, cx));
+                toolbar = Some(genre.read(cx).toolbar());
+                genre.into()
+            }
+            Destination::Picks => {
+                let (genre, detail) = self.genre(cx);
+                detail.update(cx, |detail, cx| detail.open(&BrowsePage::Picks, cx));
+                toolbar = Some(genre.read(cx).toolbar());
+                genre.into()
+            }
+            Destination::Shelf(id) => {
+                let (genre, detail) = self.genre(cx);
+                let page = BrowsePage::Shelf(id.to_string());
+                detail.update(cx, |detail, cx| detail.open(&page, cx));
                 toolbar = Some(genre.read(cx).toolbar());
                 genre.into()
             }
@@ -1118,8 +1369,13 @@ impl Root {
                 header = Some(self.screens.settings_header.clone().into());
                 self.screens.settings.clone().into()
             }
+            Destination::Customize => self.screens.customize.clone().into(),
         };
 
+        // Library sections share a toolbar, so it rests on every move rather than on a new one.
+        if let Some(toolbar) = &toolbar {
+            toolbar.update(cx, |toolbar, cx| toolbar.rest(cx));
+        }
         self.toolbar = toolbar;
 
         self.shells.workspace.update(cx, |workspace, cx| {
@@ -1129,12 +1385,28 @@ impl Root {
     }
 }
 
+/// Waits out `SETTLE`, then frees the memory only starting or the last pages needed.
+fn settle(cx: &mut Context<Root>) -> Task<()> {
+    cx.spawn(async move |_, cx| {
+        cx.background_executor().timer(SETTLE).await;
+        cx.update(|cx| {
+            ui::settle_artwork_cache(cx);
+            cx.compact_windows();
+            Io::global(cx).trim_heap_after_burst();
+        });
+    })
+}
+
 const UI_FONT: &str = "Inter";
 /// The embedded Hangul-only font that draws Korean. It has no Latin, so it is never offered as
 /// the interface font.
 pub(crate) const HANGUL_FONT: &str = "Sonora Hangul";
 
-const SCRIPTS: [&str; 19] = [
+/// The embedded font that takes over from Inter while Persian is active. Persian text that falls
+/// back from Inter keeps Inter's line metrics and sits too low in buttons.
+const VAZIRMATN: &str = "Vazirmatn";
+
+const SCRIPTS: [&str; 20] = [
     HANGUL_FONT,
     "Source Han Sans",
     "Noto Sans CJK JP",
@@ -1142,6 +1414,7 @@ const SCRIPTS: [&str; 19] = [
     "Noto Sans CJK TC",
     "Noto Sans CJK KR",
     "Noto Sans Arabic",
+    VAZIRMATN,
     "Noto Sans Hebrew",
     "Noto Sans Thai",
     "Noto Sans Devanagari",
@@ -1156,17 +1429,29 @@ const SCRIPTS: [&str; 19] = [
     "Segoe UI Emoji",
 ];
 
-fn ui_font(chosen: &str) -> Font {
+pub(crate) fn ui_font(chosen: &str, persian: bool) -> Font {
     match chosen == SYSTEM_FONT {
         true => Font {
             fallbacks: Some(scripts(false).clone()),
-            ..font(UI_FONT)
+            ..font(match persian {
+                true => VAZIRMATN,
+                false => UI_FONT,
+            })
         },
         false => Font {
             fallbacks: Some(scripts(true).clone()),
             ..font(SharedString::from(chosen.to_owned()))
         },
     }
+}
+
+/// The font lyrics are set in, which is the interface's until one is picked for them.
+pub(crate) fn lyrics_font(settings: &AppSettings) -> Font {
+    let chosen = match settings.lyrics_font() {
+        SYSTEM_FONT => settings.font(),
+        chosen => chosen,
+    };
+    ui_font(chosen, i18n::language() == i18n::Language::Persian)
 }
 
 fn scripts(custom: bool) -> &'static FontFallbacks {
@@ -1251,8 +1536,12 @@ impl Render for Root {
             SessionState::SignedOut | SessionState::Failed(_) => true,
             SessionState::Restoring | SessionState::SignedIn(_) | SessionState::Offline(_) => false,
             SessionState::Authorizing(_) => self.signing_in,
-        };
+        } || self.onboarding.read(cx).open(cx);
         self.signing_in = show_sign_in;
+        // The setup and the app give way to each other, so for a moment both are drawn.
+        let lift = self.onboarding.update(cx, |onboarding, cx| {
+            onboarding.lift(show_sign_in, window, cx)
+        });
         self.follow_focus_fallback(cx);
 
         match self.pending.take() {
@@ -1272,9 +1561,11 @@ impl Render for Root {
         }
         self.follow_os_fullscreen(window, cx);
 
-        let options = match show_sign_in {
+        let covered = lift == 1. || (show_sign_in && OnboardingView::cover(lift) == 1.);
+        let options = match covered {
             // The sign-in screen runs under the bar, so the bar keeps only the window controls
-            // and its drag area over it.
+            // and its drag area over it. Until it covers the app the bar is still the app's, and it
+            // changes while it is covered itself, a frame before it is drawn over the setup.
             true => TitleBarOptions {
                 border: false,
                 transparent: true,
@@ -1287,7 +1578,12 @@ impl Render for Root {
 
         let theme = *cx.theme();
         window.set_rem_size(theme.font_size);
-        let appearance = ui::backdrop(theme.blur_window, theme.transparent);
+        window.set_zoom(Sonora::global(cx).settings.read(cx).interface_scale(), cx);
+        // An image behind the window covers it whole, so the desktop never shows through and
+        // the window is opaque to it however thin its fills are.
+        let backed = self.wallpaper.follow(window, cx);
+        ui::Backed::set(backed, cx);
+        let appearance = ui::backdrop(theme.blur_window, theme.transparent && !backed);
         if self.background != Some(appearance) {
             self.background = Some(appearance);
             window.set_background_appearance(appearance);
@@ -1328,7 +1624,9 @@ impl Render for Root {
                     crate::chrome::traffic_lights(
                         settings,
                         ui::snapped(theme.metrics.title_bar, window),
+                        window.zoom(),
                     ),
+                    window.zoom(),
                 );
                 if self.framed != Some(framed) {
                     self.framed = Some(framed);
@@ -1378,21 +1676,22 @@ impl Render for Root {
         // A see-through workspace paints its chrome and its sheet itself, each once, and the
         // page colour under them would stack a second alpha beneath both.
         let grounded = dissolving && !show_sign_in && matches!(self.view, RootView::Workspace);
-        // Opening fullscreen fades the player in while it zooms up from a little smaller. The zoom is a paint filter, which drops the backdrop
-        // blurs inside it, so it lets go as soon as what is left of it is under half a pixel and
-        // the frosted controls get their blur back while the fade finishes.
+        // Opening fullscreen fades the player in while it zooms up from a little smaller. The zoom
+        // lets go as soon as what is left of it is under half a pixel. The player fades as one
+        // layer, so the visualizer's band blurs only the player and arrives with it at full
+        // strength rather than frosting the workspace under the fade.
         let zooming = self.fullscreen_hidden(window, cx);
         let left = self.fullscreen_left(window, cx);
         let away = (zooming > 0. || left.is_some_and(|left| left > 0.))
             && self.shells.fullscreen.read(cx).cover_flies(window);
-        if cx.try_global::<CoverAway>().is_none_or(|was| was.0 != away) {
-            cx.set_global(CoverAway(away));
-        }
         // A player opening on its artwork tab below `Room::Wide` tucks the bar's cover away as
         // it fades in, and one closing from there brings it back as it fades out, so the player
         // bar under the fade moves along with the player's. The player is read only while it is
         // drawn, so a closed one redraws nothing when it changes.
         let drawn = matches!(self.view, RootView::Fullscreen) || left.is_some();
+        // Everything the player shows ends with the window, so a blur that read past the right or
+        // the bottom edge would find nothing there and darken towards it.
+        window.keep_backdrops_within_edges(drawn);
         let room = match drawn && self.shells.fullscreen.read(cx).tucks_cover(window) {
             false => 1.,
             true => match self.view {
@@ -1400,48 +1699,47 @@ impl Render for Root {
                 RootView::Workspace => left.map_or(1., |left| 1. - left),
             },
         };
-        if cx.try_global::<CoverRoom>().is_none_or(|was| was.0 != room) {
-            cx.set_global(CoverRoom(room));
-        }
         let fade = 1. - zooming;
-        if cx.try_global::<CoverFade>().is_none_or(|was| was.0 != fade) {
-            cx.set_global(CoverFade(fade));
-        }
         // The fullscreen button swaps in place for the whole move, the workspace's entrance
         // included, since that scrim would otherwise dim the player bar's button once it is back.
         let swap = match self.view {
-            RootView::Fullscreen if zooming > 0. => ShellSwap::Opening,
-            RootView::Workspace if left.is_some() || hidden > 0. => ShellSwap::Closing,
-            _ => ShellSwap::Settled,
+            RootView::Fullscreen if zooming > 0. => Phase::Opening,
+            RootView::Workspace if left.is_some() || hidden > 0. => Phase::Closing,
+            _ => Phase::Settled,
+        };
+        let viewport = window.viewport_size();
+        let reach = f32::from(viewport.width.max(viewport.height));
+        // Below `Room::Wide` the player keeps its controls where the player bar has them, so it
+        // only fades in, since a zoom would slide them off the bar's under the fade. A see-through
+        // window only fades it in too. The zoom is a layer, and a backdrop blurred into a layer
+        // already holds the window's alpha, which the layer then lays over the window once more,
+        // so the visualizer's band would stand darker until the zoom let go and then jump.
+        let grows = ui::Room::of(viewport.width).fits(ui::Room::Wide) && !dissolving;
+        // How many pixels the zoom still takes off the window's longer side. It lets go once
+        // that is under one, half a pixel at each edge.
+        let spread = zooming * SHELL_ZOOM * reach;
+        let zoom = (grows && spread / 2. >= 0.5).then_some(1. - SHELL_ZOOM * zooming);
+        let swap = ShellSwap {
+            phase: swap,
+            away,
+            room,
+            fade,
         };
         if cx.try_global::<ShellSwap>().is_none_or(|was| *was != swap) {
             cx.set_global(swap);
         }
-        let viewport = window.viewport_size();
-        let reach = f32::from(viewport.width.max(viewport.height));
-        // Below `Room::Wide` the player keeps its controls where the player bar has them, so it
-        // only fades in, since a zoom would slide them off the bar's under the fade.
-        let grows = ui::Room::of(viewport.width).fits(ui::Room::Wide);
-        // How many pixels the zoom still takes off the window's longer side. It lets go once
-        // that is under one, half a pixel at each edge, and the backdrops it dropped rise from
-        // there.
-        let spread = zooming * SHELL_ZOOM * reach;
-        let zoom = (grows && spread / 2. >= 0.5).then_some(1. - SHELL_ZOOM * zooming);
-        let backdrops = match grows {
-            true => (1. - spread).clamp(0., 1.),
-            false => 1.,
-        };
-        if cx
-            .try_global::<Backdrops>()
-            .is_none_or(|was| was.0 != backdrops)
-        {
-            cx.set_global(Backdrops(backdrops));
-        }
-        // A settled player replays while the ambient field under it drifts. Every move between
+        // A settled shell replays while something inside it redraws alone: the ambient field
+        // under the player, or the page and the lyrics sheet in the workspace. Every move between
         // the shells renders it whole, since a cached view would replay the opacity and zoom it
         // was cached under.
         let settled = zooming == 0. && hidden == 0. && left.is_none();
         let shell = match self.view {
+            RootView::Workspace if settled => self
+                .shells
+                .workspace
+                .clone()
+                .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+                .into_any_element(),
             RootView::Workspace => self.shells.workspace.clone().into_any_element(),
             RootView::Fullscreen if settled => self
                 .shells
@@ -1451,11 +1749,12 @@ impl Render for Root {
                 .into_any_element(),
             RootView::Fullscreen => self.shells.fullscreen.clone().into_any_element(),
         };
-        // How far above the bottom of the window the toasts hang.
-        let floor = match self.view {
-            RootView::Workspace => PlayerBar::height(window, cx),
-            RootView::Fullscreen => FullscreenView::dock_height(cx),
+        let footing = match self.view {
+            RootView::Workspace => self.shells.workspace.read(cx).footing(window, cx),
+            RootView::Fullscreen => self.shells.fullscreen.read(cx).footing(window, cx),
         };
+        self.toasts
+            .update(cx, |toasts, cx| toasts.stand(footing, cx));
         // The shell on its way out keeps the theme it wore, so a light workspace stays light
         // under the dark fullscreen coming in and the dark player stays dark over the workspace.
         let parted = self.parted.unwrap_or(theme);
@@ -1513,7 +1812,9 @@ impl Render for Root {
                     .when(hidden > 0. && dissolving, |this| {
                         this.opacity(stacked(hidden, parted.background.a))
                     })
-                    .when(zooming > 0., |this| this.opacity(1. - zooming).occlude())
+                    .when(zooming > 0., |this| {
+                        this.layer_opacity(1. - zooming).occlude()
+                    })
                     .when_some(zoom, |this, zoom| this.layer_scale(zoom))
                     .child(shell),
             )
@@ -1531,7 +1832,10 @@ impl Render for Root {
                         .opacity(hidden),
                 )
             })
-            // The fullscreen player fades out over the workspace it gives way to.
+            // The fullscreen player fades out over the workspace it gives way to, as one layer
+            // that keeps the visualizer's band blurring at full strength until it is gone. The
+            // layer stays just short of whole from its first frame, so the band never blurs the
+            // workspace under it.
             // Its cover draws above the fade and flies down onto the player bar's. Over a
             // see-through workspace it fades out with that workspace's entrance instead.
             .when_some(left, |this, left| {
@@ -1542,10 +1846,13 @@ impl Render for Root {
                         .right_0()
                         .bottom_0()
                         .top(-bar)
-                        .opacity(match grounded {
-                            true => hidden,
-                            false => left * left,
-                        })
+                        .layer_opacity(
+                            match grounded {
+                                true => hidden,
+                                false => left * left,
+                            }
+                            .min(NEARLY_WHOLE),
+                        )
                         .child(parting(
                             &parted,
                             bar,
@@ -1568,14 +1875,18 @@ impl Render for Root {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .h(floor)
                     .child(deferred(self.toasts.clone()).with_priority(TOAST_LAYER)),
             )
-            .children(self.dialogs.views())
-            .child(self.jam_invite.clone())
-            .child(self.theme_invite.clone())
-            .child(self.powerbar.clone());
+            // Mounted over both shells, so a menu left open while they swap draws once.
+            .children(self.overlays.mount(&CardMenu::entity(cx), window, cx))
+            .children(self.dialogs.mount(&mut self.overlays, window, cx))
+            .children(self.overlays.mount(&self.jam_invite, window, cx))
+            .children(self.overlays.mount(&self.theme_invite, window, cx))
+            .children(self.overlays.mount(&self.powerbar, window, cx));
 
+        // Whether the page colour goes down under everything. The ambient field, the ground
+        // fading in under an opening player and a see-through workspace each bring their own.
+        let paged = !ambient && !opening && !grounded;
         let root = div()
             .relative()
             .flex()
@@ -1589,36 +1900,34 @@ impl Render for Root {
             .when_some(radius, |this, radius| {
                 this.rounded(radius).overflow_hidden()
             })
-            .when(!ambient && !opening && !grounded, |this| {
-                this.bg(theme.background)
-            })
+            .when(paged && !backed, |this| this.bg(theme.background))
             .text_color(theme.foreground)
             .capture_any_mouse_down(|_, window, cx| {
-                if ui::cancel_middle_scroll(cx) {
+                if ui::MiddleScroll::cancel(cx) {
                     window.refresh();
                     cx.stop_propagation();
                 }
             })
             .capture_any_mouse_up(|event, window, cx| {
                 if event.button == MouseButton::Middle
-                    && ui::release_middle_scroll(event.position, cx)
+                    && ui::MiddleScroll::release(event.position, cx)
                 {
                     window.refresh();
                 }
             })
             .on_mouse_up_out(MouseButton::Middle, |event, window, cx| {
-                if ui::release_middle_scroll(event.position, cx) {
+                if ui::MiddleScroll::release(event.position, cx) {
                     window.refresh();
                 }
             })
             .capture_key_down(|event, window, cx| {
-                if event.keystroke.key == "escape" && ui::cancel_middle_scroll(cx) {
+                if event.keystroke.key == "escape" && ui::MiddleScroll::cancel(cx) {
                     window.refresh();
                     cx.stop_propagation();
                 }
             })
             .on_mouse_move(|event, window, cx| {
-                ui::update_middle_scroll(event.position, window, cx);
+                ui::MiddleScroll::follow(event.position, window, cx);
             })
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
@@ -1628,11 +1937,26 @@ impl Render for Root {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 |_, _, cx| forward(cx),
             )
+            // A held toggle key would open and close its screen on every repeat.
+            .throttle_toggles()
             .on_action(cx.listener(|_, _: &NavigateBack, _, cx| back(cx)))
             .on_action(cx.listener(|_, _: &NavigateForward, _, cx| forward(cx)))
             .on_action(cx.listener(|this, _: &OpenFilter, window, cx| this.open_filter(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSearch, _, cx| this.open_search(cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
+            .on_action(|_: &OpenHome, _, cx| navigate(Destination::Home, cx))
+            .on_action(|_: &OpenHistory, _, cx| navigate(Destination::History, cx))
+            .on_action(|_: &OpenSongs, _, cx| navigate(Destination::Library(LibraryTab::Songs), cx))
+            .on_action(|_: &OpenAlbums, _, cx| {
+                navigate(Destination::Library(LibraryTab::Albums), cx)
+            })
+            .on_action(|_: &OpenArtists, _, cx| {
+                navigate(Destination::Library(LibraryTab::Artists), cx)
+            })
+            .on_action(|_: &OpenPlaylists, _, cx| {
+                navigate(Destination::Library(LibraryTab::Playlists), cx)
+            })
+            .on_action(|_: &OpenRadio, _, cx| navigate(Destination::Radio, cx))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
             .on_action(cx.listener(|this, _: &ToggleFullscreen, _, cx| this.toggle_fullscreen(cx)))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
@@ -1646,6 +1970,7 @@ impl Render for Root {
             .on_action(
                 cx.listener(|this, _: &ToggleLyrics, _, cx| this.show_side(SideTab::Lyrics, cx)),
             )
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &TogglePowerbar, window, cx| {
                 // The sign-in screen stands in for every shell, so there is nothing to search.
                 if !this.signing_in {
@@ -1655,13 +1980,31 @@ impl Render for Root {
             .on_action(
                 cx.listener(|this, _: &ShowMembers, _, cx| this.reveal_side(SideTab::Members, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &ShowFriends, _, cx| this.reveal_side(SideTab::Friends, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleFriends, _, cx| this.show_side(SideTab::Friends, cx)),
+            )
+            // The background image lies under all of it and takes the page colour over itself.
+            .when(backed, |this| {
+                this.child(
+                    self.wallpaper
+                        .layer(radius, paged.then_some(theme.background), cx),
+                )
+            })
+            .on_action(
+                cx.listener(|this, _: &ToggleComments, _, cx| {
+                    this.show_side(SideTab::Comments, cx)
+                }),
+            )
             // The ambient background sits behind everything, title bar included.
             .when(ambient && !opening, |this| this.child(self.ambient.clone()))
             .children(leaving)
             .children(arriving)
             // The sign-in screen fills the whole window, under the bar.
-            .when(show_sign_in, |this| {
-                this.child(div().absolute().inset_0().child(self.login.clone()))
+            .when(lift == 1., |this| {
+                this.child(div().absolute().inset_0().child(self.onboarding.clone()))
             })
             // The bar only changes when it is told to, so a frame drawn for the lyrics or the
             // progress bar replays it rather than building it again.
@@ -1684,7 +2027,17 @@ impl Render for Root {
                         ),
                     ),
             )
-            .when(!show_sign_in, |this| this.child(shell));
+            .when(lift < 1., |this| this.child(shell))
+            // On its way in or out it lies over the app, bar included, which changes under it.
+            .when(lift > 0. && lift < 1., |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(OnboardingView::cover(lift))
+                        .child(self.onboarding.clone()),
+                )
+            });
         // A closed menu or dialog fades out here, over everything else in the window.
         let root = root.child(ui::lingers());
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]

@@ -131,7 +131,7 @@ impl EqualizerView {
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .child(div().min_w_0().truncate().child(label))
+                    .child(div().min_w_0().child(ui::ClippedText::new("label", label)))
                     .when_some(marker, |line, marker| {
                         line.child(
                             div()
@@ -153,7 +153,7 @@ impl EqualizerView {
                     .gap_2()
                     .w(theme.metrics.cover * SOUND_COLUMN)
                     .children(shape)
-                    .child(div().min_w_0().truncate().child(sound)),
+                    .child(div().min_w_0().child(ui::ClippedText::new("sound", sound))),
             )
             .child(remove)
             .into_any_element()
@@ -177,7 +177,6 @@ impl EqualizerView {
         self.device_menu.prepare(&rows, open, cx);
 
         let theme = *cx.theme();
-        let small = theme.text(Text::Small);
         let settings = self.settings.read(cx);
         let devices = self.outputs.read(cx).devices();
         let ruled = |device: &RuleDevice| {
@@ -203,14 +202,7 @@ impl EqualizerView {
                 ));
                 MenuItem::new(id, label)
                     .selected(chosen.is_some_and(|chosen| chosen.id() == device.id()))
-                    .when_some(detail, |item, detail| {
-                        item.detail(
-                            div()
-                                .text_size(small)
-                                .text_color(theme.muted_foreground)
-                                .child(detail),
-                        )
-                    })
+                    .when_some(detail, MenuItem::detail)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.rule_device = Some(device.clone());
                         cx.notify();
@@ -226,7 +218,7 @@ impl EqualizerView {
         let listed_items = self.device_menu.items(
             rows,
             devices,
-            |device| chosen_id.is_some_and(|id| belongs(id, &device.id)),
+            |device| chosen_id.is_some_and(|id| belongs(id, device)),
             |index, label| {
                 let device = &devices[index];
                 device_outputs(device, &label)
@@ -317,7 +309,7 @@ impl EqualizerView {
         let ready = self.rule_device.is_some() && self.rule_sound.is_some();
         let add = Button::new("equalizer-rule-add")
             .small()
-            .outline()
+            .secondary()
             .icon("icons/plus.svg")
             .label(t!("equalizer-rule-add"))
             .disabled(!ready)
@@ -425,7 +417,8 @@ fn device_outputs(device: &DeviceOption, label: &str) -> Vec<(OutputId, SharedSt
 }
 
 /// Whether the output keyed `key` is the device `device` or one of its ports.
-fn belongs(key: &str, device: &str) -> bool {
-    key.strip_prefix(device)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
+fn belongs(key: &str, device: &DeviceOption) -> bool {
+    device_outputs(device, &device.name)
+        .iter()
+        .any(|(output, ..)| output.id == key)
 }

@@ -57,7 +57,7 @@ devices-jam-invite-detail = { $count ->
    *[other] 已有 { $count } 人在此 Jam 中。
 }
 devices-jam-invite-join = 加入
-player-sessions = 一起听
+player-devices = 设备
 devices-spotify-jams = Spotify Jam
 devices-session-start = 发起一起听
 devices-session-join = 加入一起听…
@@ -98,5 +98,4 @@ lyrics-copy = 复制歌词
 lyrics-source = 歌词来自 { $source }
 lyrics-source-local = 歌词来自本地文件
 lyrics-writers = 由 { $writers } 创作
-lyrics-via = 来自 { $service }
 lyrics-instrumental-break = 间奏

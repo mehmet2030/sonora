@@ -2,11 +2,52 @@ members-title = Учасники
 members-empty = Почніть сесію або приєднайтеся до неї, щоб побачити, хто слухає разом із вами
 members-picked = Додав(-ла) трек, що зараз грає
 
+# friends
+friends-title = Друзі
+friends-signed-out = Увійдіть в акаунт Sonora, щоб бачити, що слухають друзі, і запрошувати їх у сесію
+friends-empty = Дивіться, що слухають друзі, і запрошуйте їх у сесію.
+friends-failed = Не вдалося завантажити друзів
+friends-add = Додати в друзі
+friends-add-hint = Ім'я або посилання на профіль
+friends-send = Надіслати запит
+friends-suggestions = Пропозиції
+friends-already = Ви вже друзі
+friends-unknown = Користувача не знайдено
+friends-add-self = Це ваше власне ім'я
+friends-add-failed = Не вдалося надіслати запит. Спробуйте пізніше
+friends-own-name = Ваше ім'я: { $name }
+friends-copy-name = Скопіювати ваше ім'я
+friends-listens = { $name } слухає { $song }, { $artist }
+friends-invitation = Запрошує
+friends-invites-you = запрошує вас у сесію
+friends-join = До сесії
+friends-not-now = Не зараз
+friends-asks = хоче додати вас у друзі
+friends-asking = Запити в друзі
+friends-accept = Прийняти
+friends-decline = Відхилити
+friends-asked = Надіслані запити
+friends-take-back = Скасувати запит
+friends-invite = Запросити в сесію
+friends-invite-menu = Запросити друзів
+friends-invite-send = Запросити
+friends-invite-person = Запросити { $name } у сесію
+friends-invited = Запрошено
+friends-invite-nobody = Ніхто з ваших друзів не користується програмою Sonora.
+friends-page = Переглянути весь профіль
+friends-profile = Переглянути профіль
+friends-private = Приватний профіль
+friends-page-failed = Не вдалося завантажити профіль
+friends-past = Нещодавно прослухані
+friends-age-minutes = { $count } хв
+friends-age-hours = { $count } год
+friends-age-days = { $count } дн
+friends-age-weeks = { $count } тиж
+friends-remove = Видалити з друзів
+
 # login
-login-restoring = Перевіряємо збережений сеанс…
 login-authorizing = Очікуємо авторизацію у браузері…
 login-browser-confirmed = Вхід виконано. Можна повернутися до Sonora.
-login-signed-in = Ви увійшли як { $name }
 login-failed-title = Не вдалося увійти
 login-window-title = Вхід у { $provider }
 login-problem-region = Spotify не відкриває сесію з країни, де ви перебуваєте. Увійдіть з домашньої країни або змініть країну в акаунті Spotify.
@@ -62,14 +103,14 @@ login-library-title = Виберіть музичну бібліотеку
 login-library-detail = На цьому сервері кілька музичних бібліотек. Виберіть ту, яку показуватиме Sonora.
 login-choose-title = Вхід у { $provider }
 login-choose-detail = Виберіть спосіб входу в { $provider }.
-login-providers = Музичні сервіси
-login-welcome-title = Вітаємо в Sonora
-login-welcome-detail = Інші сервіси можна додати пізніше в налаштуваннях.
-login-or = або
 login-offline-title = Офлайн
 login-offline-use = Продовжити офлайн
 
 # album and playlist pages
+
+# playlist folder page
+folder-empty = Ця папка порожня
+folder-missing = Цієї папки більше немає у вашій медіатеці
 
 # artist page
 artist-eyebrow = Виконавець
@@ -99,7 +140,6 @@ artist-filter-singles = Сингли
 artist-filter-eps = EP
 artist-appears-on = З'являється в
 album-also-like = Вам також може сподобатися
-album-tab-artists = Артисти
 album-label = ℗ { $label }
 
 # user profile page
@@ -114,8 +154,6 @@ user-following = { $count ->
     [few] { $value } підписки
    *[other] { $value } підписок
 }
-user-playlists = Публічні плейлісти
-user-playlists-empty = Поки немає публічних плейлістів
 
 # home page
 home-quick-picks = Швидкий вибір
@@ -145,7 +183,6 @@ search-best-match = Найкращий збіг
 search-no-matches = Нічого не знайдено
 search-results = Результати
 search-artists = Виконавці
-search-albums-playlists = Альбоми та плейлисти
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -157,28 +194,15 @@ search-saved =
 # song page
 song-eyebrow = Трек
 song-view-album = Відкрити альбом
-song-about = Про трек
-song-album = Альбом
 song-album-artist = Виконавець альбому
-song-released = Дата виходу
-song-streams = Прослуховування
 song-position = Позиція
 song-label = Лейбл
-song-popularity = Популярність
-song-disc-track = Диск { $disc }, трек { $track }
-song-track = Трек { $track }
 song-credits = Автори
 song-performed-by = Виконання
-song-details = Жанри та деталі
-song-genres = Жанри
 song-tempo = Темп
-song-moods = Настрій
-song-tags = Теги
 song-language = Мова
-song-content = Контент
 song-explicit = Ненормативна лексика
 song-local = Локальний файл
-song-clean = Без обмежень
 artist-about = Про виконавця
 artist-about-fallback = Послухайте популярні треки та релізи виконавця.
 artist-about-open = Перейти до виконавця
@@ -207,3 +231,4 @@ tags-composer = Композитор
 tags-publisher = Видавець
 tags-isrc = ISRC
 tags-comment = Коментар
+tags-keep-dates = Зберегти дату файлу

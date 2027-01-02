@@ -8,6 +8,7 @@ common-not-available = Not available
 common-unavailable = { $name } (unavailable)
 common-cancel = Cancel
 common-save = Save
+common-required = Required
 common-delete = Delete
 common-play = Play
 common-more = More
@@ -22,6 +23,8 @@ common-copy = Copy
 common-paste = Paste
 common-show-all = Show all
 common-show-less = Show less
+common-open-named = Open { $name }
+shelf-earlier = Earlier
 common-local-files = Local files
 common-server-address = Server address
 common-api-key = API key
@@ -36,6 +39,8 @@ range-from = From
 range-to = To
 rail-back = Scroll back
 rail-forward = Scroll forward
+page-dots-page = Page { $page } of { $pages }
+page-dots-of = Pages of { $name }
 number-group = { "," }
 
 # units
@@ -47,7 +52,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds }s
 runtime-minutes = { $minutes }m { $seconds }s
@@ -55,27 +59,48 @@ runtime-hours = { $hours }h { $minutes }m
 
 # navigation
 nav-history = Recents
+nav-releases = New Releases
 nav-home = Home
+nav-new = Editors' Picks
 nav-search = Search
 nav-library = Your Library
 sidebar-library = Library
 nav-settings = Settings
+account-view = View account
 account-manage = Manage accounts
 account-label-numbered = { $label } ({ $number })
-account-service-server = { $service } · { $server }
 nav-songs = Songs
 nav-albums = Albums
 nav-playlists = Playlists
 nav-artists = Artists
+nav-radio = Radio
 nav-local = Local Music
 nav-back = Back
 nav-forward = Forward
 nav-trail = Navigation history
 nav-sidebar = Toggle sidebar
-nav-sidebar-right = Show or hide lyrics and queue
 nav-pinned = Pinned
 nav-unpin = Unpin
 nav-pin-hint = Drop here to pin
+
+# customizing the bars
+panels-customize = Customize panels
+panels-title = Customize panels
+panels-offers = Items to add
+panels-remove = Remove { $name }
+panels-restore = Reset
+panels-done = Done
+panels-separator = Separator
+toolbar-menu = Toolbar
+toolbar-sidebar = Sidebar
+toolbar-sidebar-right = Lyrics and queue
+panels-slot-title-start = Title bar, start
+panels-slot-title-center = Title bar, center
+panels-slot-title-end = Title bar, end
+panels-slot-sidebar = Sidebar
+panels-slot-library = Sidebar library
+panels-slot-player = Player bar
+panels-slot-player-end = Player bar, end
 library-liked-songs = Favorites
 library-no-songs = No favorites yet
 library-no-albums = No saved albums yet
@@ -132,12 +157,14 @@ tray-pause = Pause
 # table columns
 column-played-at = Played
 column-index = #
+column-cover = Cover
 column-title = Title
 column-artist = Artist
 column-album = Album
 column-genre = Genre
 column-date-added = Date added
 column-date-liked = Date liked
+column-random = Random
 column-added-by = Added by
 column-modified = Modified
 column-length = Length
@@ -151,11 +178,16 @@ column-tracks = Tracks
 filter-history = Filter listening history
 history-empty = Tracks you play will appear here.
 history-not-loaded = Listening history could not be loaded.
+filter-stations = Filter radio stations
+stations-empty = Add a station by its stream address, or import a playlist of stations.
+stations-not-loaded = Radio stations could not be loaded.
 history-clear = Clear history
 history-clear-title = Clear listening history
+history-clear-confirm-account = This removes everything you played on every device and service. It cannot be undone.
 history-clear-confirm = Every play is removed from this device. This cannot be undone.
 filter-library = Filter your library
 filter-album = Filter album tracks
+filter-artist-songs = Filter this artist's songs
 filter-reset = Reset filters
 filter-duration = Duration
 filter-year = Year
@@ -164,6 +196,7 @@ filter-hide-explicit = Hide explicit
 filter-favorites = Favorites only
 filter-downloaded = Downloaded
 filter-owned = By you
+filter-smart = Smart playlists
 filter-local-only = Local only
 filter-streaming-only = Streaming only
 
@@ -187,6 +220,9 @@ kind-song = Song
 kind-artist = Artist
 kind-album = Album
 kind-playlist = Playlist
+kind-folder = Folder
+kind-station = Radio station
+kind-provider-station = Station
 
 # song languages
 language-ar = Arabic
@@ -211,10 +247,40 @@ count-songs =
         [one] { $count } song
        *[other] { $count } songs
     }
+count-releases =
+    { $count ->
+        [one] { $count } release
+       *[other] { $count } releases
+    }
 count-tracks =
     { $count ->
         [one] { $count } track
        *[other] { $count } tracks
+    }
+count-albums =
+    { $count ->
+        [one] { $count } album
+       *[other] { $count } albums
+    }
+count-artists =
+    { $count ->
+        [one] { $count } artist
+       *[other] { $count } artists
+    }
+count-stations =
+    { $count ->
+        [one] { $count } station
+       *[other] { $count } stations
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } playlist
+       *[other] { $count } playlists
+    }
+count-folders =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
     }
 
 # dates
@@ -248,3 +314,4 @@ nav-return-top = Back to top
 
 # power
 wake-reason = Music is playing
+autostart-reason = Open Sonora when you log in

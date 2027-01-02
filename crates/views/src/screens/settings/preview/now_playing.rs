@@ -7,10 +7,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, EntityId, FontWeight, Pixels, Render, Window, canvas, div};
+use gpui::{Bounds, Context, EntityId, Pixels, Render, Window, canvas, div};
 use state::Sonora;
-use ui::{ActiveTheme as _, Artwork, Levels, Room, Text, Visualizer};
+use ui::{ActiveTheme as _, Artwork, Emphasis, Emphasized as _, Levels, Room, Text, Visualizer};
 
+use super::PreviewFrame;
 use super::Stage;
 use crate::screens::settings::Layout;
 use crate::shared::ambient::Landed;
@@ -157,7 +158,7 @@ impl Render for NowPlayingPreview {
                 (width, (width * ASPECT).round())
             }
         };
-        let sample = self.stage.playing_or_picked(cx);
+        let sample = self.stage.sample(cx);
         let cover = sample.large_cover(cx);
         let settings = Sonora::global(cx).settings.read(cx);
         let ambient = settings.ambient();
@@ -194,7 +195,7 @@ impl Render for NowPlayingPreview {
         };
         let owner = cx.entity_id();
 
-        super::framed(
+        PreviewFrame::new(
             div()
                 .relative()
                 .w_full()
@@ -225,7 +226,7 @@ impl Render for NowPlayingPreview {
                         .items_center()
                         .justify_center()
                         .gap_1()
-                        .child(Artwork::new(cover).size(side).corner_radius(theme.radius))
+                        .child(Artwork::new(cover).size(side))
                         .child(
                             div()
                                 .relative()
@@ -238,22 +239,19 @@ impl Render for NowPlayingPreview {
                                 .child(
                                     div()
                                         .max_w(width * META)
-                                        .truncate()
                                         .text_size(theme.text(Text::Body))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(sample.title.clone()),
+                                        .emphasis(Emphasis::Title)
+                                        .child(ui::ClippedText::new("title", sample.title.clone())),
                                 )
                                 .child(
                                     div()
                                         .max_w(width * META)
-                                        .truncate()
                                         .text_size(theme.text(Text::Small))
                                         .text_color(theme.muted_foreground)
-                                        .child(sample.artist),
+                                        .child(ui::ClippedText::new("artist", sample.artist)),
                                 ),
                         ),
                 ),
-            cx,
         )
     }
 }

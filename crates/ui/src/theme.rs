@@ -9,6 +9,7 @@ use i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::metrics::{Metrics, Rounding, RowSize, Text};
+use crate::motion::mix;
 use crate::palette::CoverPalette;
 
 pub const MIN_FONT: f32 = 10.;
@@ -19,9 +20,17 @@ pub const MIN_LYRICS_SCALE: f32 = 0.6;
 pub const MAX_LYRICS_SCALE: f32 = 2.;
 
 const FADE: Duration = Duration::from_millis(320);
-const FRAME: Duration = Duration::from_millis(8);
+/// How often a theme fade steps, at most 60 times a second. Every step redraws each window
+/// without its view caches, since views read the theme in render, so stepping faster than a
+/// common display only costs frames on a fast one.
+const FRAME: Duration = Duration::from_micros(16_667);
 
 const SURFACE_TINT: f32 = 0.5;
+/// How light the colour a tint gives the grey controls is on a dark theme and on a light one. It is
+/// thinned to their own alpha, so they stand a little apart from the page in its own hue.
+const CONTROL_DARK: f32 = 0.72;
+const CONTROL_LIGHT: f32 = 0.3;
+const MAX_CONTROL_SATURATION: f32 = 0.7;
 const BORDER_TINT: f32 = 0.4;
 const TEXT_TINT: f32 = 0.12;
 const MAX_WASH_SATURATION: f32 = 0.7;
@@ -29,6 +38,10 @@ const MIN_ACCENT_SATURATION: f32 = 0.6;
 const MAX_ACCENT_SATURATION: f32 = 0.85;
 /// The contrast secondary text keeps against every fill it sits on, the WCAG minimum for text.
 const READABLE: f32 = 4.5;
+/// The contrast a primary button's label keeps against its fill, the WCAG minimum for controls.
+const LEGIBLE: f32 = 3.;
+/// The lightness of a label dark enough for any primary fill.
+const DARK_LABEL: f32 = 0.08;
 /// How far `readable_muted` moves secondary text's lightness per try.
 const LIFT_STEP: f32 = 0.005;
 /// Art lighter than this wears a dark control and art darker than it a light
@@ -36,6 +49,19 @@ const LIFT_STEP: f32 = 0.005;
 const NEUTRAL_PIVOT: f32 = 0.5;
 /// The least lightness gap `legible` leaves between a tint and the surface under it.
 const LEGIBLE_DISTANCE: f32 = 0.34;
+/// How round a cover is at the most, as the phone app draws it: `COVER_THUMB` of the side up to
+/// a thumb of `THUMB`, `COVER_CARD` of it from a card of `CARD` on, and evenly between the two.
+const COVER_THUMB: f32 = 0.23;
+const COVER_CARD: f32 = 0.11;
+const THUMB: Pixels = px(52.);
+const CARD: Pixels = px(156.);
+/// How much of that roundness the Rounded corners give a cover. Tighter corners give less in step
+/// with their radius, and Round ones all of it.
+const COVER_ROUNDED: f32 = 0.73;
+/// How strong the outline of a cover is, on a dark theme and on a light one.
+const COVER_OUTLINE: (f32, f32) = (0.08, 0.1);
+/// How many times the theme radius a menu's corners take.
+const PANEL_ROUNDING: f32 = 1.4;
 const SYSTEM_FILLS: bool = cfg!(target_os = "windows");
 /// Whether the compositor can make the window see-through on its own, such as a Hyprland or
 /// KWin rule that dims an unfocused window. Window blur then stays available at full opacity.
@@ -136,6 +162,8 @@ pub struct Look {
     pub blur_window: bool,
     pub tint: Option<Hsla>,
     pub tint_secondary: Option<Hsla>,
+    /// The system's accent colour, worn over the theme's own unless a cover tints it.
+    pub accent: Option<Hsla>,
 }
 
 /// The built-in neutral palettes. Every other theme is a theme file laid over `Dark`, and the
@@ -228,6 +256,10 @@ pub struct ThemeOverrides {
     pub secondary: Option<String>,
     pub secondary_hover: Option<String>,
     pub secondary_active: Option<String>,
+    pub control: Option<String>,
+    pub control_hover: Option<String>,
+    pub control_active: Option<String>,
+    pub control_wide: Option<String>,
     pub primary: Option<String>,
     pub primary_foreground: Option<String>,
     pub primary_hover: Option<String>,
@@ -257,59 +289,6 @@ pub struct ThemeOverrides {
 }
 
 impl ThemeOverrides {
-    /// Applies valid values from `overlay` and keeps the remaining values.
-    pub fn merged(mut self, overlay: &Self) -> Self {
-        macro_rules! apply_color {
-            ($($field:ident),+ $(,)?) => {
-                $(
-                    if overlay.$field.as_deref().is_some_and(|value| parse_color(value).is_some()) {
-                        self.$field = overlay.$field.clone();
-                    }
-                )+
-            };
-        }
-
-        apply_color!(
-            background,
-            foreground,
-            border,
-            muted,
-            overlay,
-            overlay_foreground,
-            muted_foreground,
-            secondary,
-            secondary_hover,
-            secondary_active,
-            primary,
-            primary_foreground,
-            primary_hover,
-            danger,
-            danger_foreground,
-            danger_hover,
-            popover,
-            popover_foreground,
-            progress_bar,
-            selection,
-            sidebar,
-            sidebar_accent,
-            sidebar_border,
-            title_bar_border,
-            table_head,
-            table_head_foreground,
-            table_row_border,
-            table_hover,
-            table_active,
-            table_active_border,
-            status_error,
-            status_success,
-            status_warning,
-            status_info,
-        );
-        self.radius = overlay.radius.or(self.radius);
-        self.font_size = overlay.font_size.or(self.font_size);
-        self
-    }
-
     /// Reports whether a field is one of the color tokens a theme file may set. Radius and font
     /// size are left out because the Appearance pickers own them.
     pub fn is_color(field: &str) -> bool {
@@ -325,6 +304,10 @@ impl ThemeOverrides {
                 | "secondary"
                 | "secondary_hover"
                 | "secondary_active"
+                | "control"
+                | "control_hover"
+                | "control_active"
+                | "control_wide"
                 | "primary"
                 | "primary_foreground"
                 | "primary_hover"
@@ -375,6 +358,10 @@ impl ThemeOverrides {
             secondary,
             secondary_hover,
             secondary_active,
+            control,
+            control_hover,
+            control_active,
+            control_wide,
             primary,
             primary_foreground,
             primary_hover,
@@ -430,6 +417,18 @@ pub struct Theme {
     /// usually covers, so only what shows through a hover moved, not its contrast.
     pub secondary_hover: Hsla,
     pub secondary_active: Hsla,
+    /// The translucent grey of a secondary button at rest, hovered and pressed. It tints whatever
+    /// it stands on, so it reads over a coloured banner as well as over the page. A tint
+    /// gives it its hue, and a theme file that sets a foreground but none of these gets them mixed
+    /// from that.
+    pub control: Hsla,
+    pub control_hover: Hsla,
+    pub control_active: Hsla,
+    /// The quieter half of `control`, for a ground that lies flat on the page and is wide or always
+    /// there: a text field, a segmented control, a switch that is off or a chip that is not
+    /// chosen. Laid on itself it marks the chosen segment. What floats over content is glass
+    /// instead.
+    pub control_wide: Hsla,
     pub primary: Hsla,
     pub primary_foreground: Hsla,
     pub primary_hover: Hsla,
@@ -502,6 +501,10 @@ impl Theme {
             secondary: rgb(0x171717).into(),
             secondary_hover: rgba(0x36363666).into(),
             secondary_active: rgba(0x4d4d4d66).into(),
+            control: rgba(0xfafafa18).into(),
+            control_hover: rgba(0xfafafa26).into(),
+            control_active: rgba(0xfafafa36).into(),
+            control_wide: rgba(0xfafafa0d).into(),
             primary: rgb(0xfafafa).into(),
             primary_foreground: rgb(0x171717).into(),
             primary_hover: rgba(0xe5e5e5b3).into(),
@@ -550,6 +553,10 @@ impl Theme {
             secondary: rgb(0xf5f5f5).into(),
             secondary_hover: rgba(0xd5d5d566).into(),
             secondary_active: rgba(0xb7b7b766).into(),
+            control: rgba(0x17171714).into(),
+            control_hover: rgba(0x17171721).into(),
+            control_active: rgba(0x17171730).into(),
+            control_wide: rgba(0x1717170c).into(),
             primary: rgb(0x171717).into(),
             primary_foreground: rgb(0xfafafa).into(),
             primary_hover: rgba(0x262626b3).into(),
@@ -615,6 +622,23 @@ impl Theme {
             table_head,
             table_hover,
         );
+        for control in [
+            &mut self.control,
+            &mut self.control_hover,
+            &mut self.control_active,
+            &mut self.control_wide,
+        ] {
+            // A wash keeps the lightness, and one this near to white or black shows no hue.
+            *control = Hsla {
+                h: tint.h,
+                s: tint.s.min(MAX_CONTROL_SATURATION),
+                l: match dark {
+                    true => CONTROL_DARK,
+                    false => CONTROL_LIGHT,
+                },
+                a: control.a,
+            };
+        }
         wash!(
             BORDER_TINT,
             border,
@@ -630,9 +654,19 @@ impl Theme {
             table_head_foreground,
         );
 
+        self.accented(
+            tint,
+            tint.s.clamp(MIN_ACCENT_SATURATION, MAX_ACCENT_SATURATION),
+        )
+    }
+
+    /// The theme with its controls, selection and progress in `hue` at `saturation`, its surfaces
+    /// left as they are.
+    fn accented(mut self, hue: Hsla, saturation: f32) -> Self {
+        let dark = self.background.l < 0.5;
         let accent = |lightness| Hsla {
-            h: tint.h,
-            s: tint.s.clamp(MIN_ACCENT_SATURATION, MAX_ACCENT_SATURATION),
+            h: hue.h,
+            s: saturation,
             l: lightness,
             a: 1.,
         };
@@ -643,12 +677,12 @@ impl Theme {
             ..accent(if dark { 0.82 } else { 0.34 })
         };
         self.primary_foreground = Hsla {
-            s: tint.s.min(0.25),
-            l: if dark { 0.08 } else { 0.98 },
+            s: hue.s.min(0.25),
+            l: if dark { DARK_LABEL } else { 0.98 },
             ..self.primary
         };
         self.progress_bar = self.primary;
-        self.selection = self.accent(tint);
+        self.selection = accent(if dark { 0.44 } else { 0.5 });
         self.table_active = Hsla {
             a: 0.22,
             ..self.selection
@@ -670,6 +704,7 @@ impl Theme {
             self.secondary_active,
             self.secondary_hover,
             self.secondary,
+            self.control,
             self.muted,
             self.sidebar_accent,
         ];
@@ -793,10 +828,16 @@ impl Theme {
             foreground,
             border,
             muted,
+            overlay,
+            overlay_foreground,
             muted_foreground,
             secondary,
             secondary_hover,
             secondary_active,
+            control,
+            control_hover,
+            control_active,
+            control_wide,
             primary,
             primary_foreground,
             primary_hover,
@@ -836,6 +877,16 @@ impl Theme {
 
         apply_color!(background);
         apply_color!(foreground);
+        if overrides.foreground.is_some() {
+            for control in [
+                &mut self.control,
+                &mut self.control_hover,
+                &mut self.control_active,
+                &mut self.control_wide,
+            ] {
+                *control = self.foreground.alpha(control.a);
+            }
+        }
         apply_color!(border);
         apply_color!(muted);
         apply_color!(overlay);
@@ -844,6 +895,10 @@ impl Theme {
         apply_color!(secondary);
         apply_color!(secondary_hover);
         apply_color!(secondary_active);
+        apply_color!(control);
+        apply_color!(control_hover);
+        apply_color!(control_active);
+        apply_color!(control_wide);
         apply_color!(primary);
         apply_color!(primary_foreground);
         apply_color!(primary_hover);
@@ -914,6 +969,10 @@ impl Theme {
             &mut self.secondary,
             &mut self.secondary_hover,
             &mut self.secondary_active,
+            &mut self.control,
+            &mut self.control_hover,
+            &mut self.control_active,
+            &mut self.control_wide,
             &mut self.muted,
             &mut self.table_hover,
             &mut self.table_active,
@@ -934,6 +993,14 @@ impl Theme {
         }
         theme.radius = look.rounding.radius();
         theme = theme.with_overrides(overrides);
+        // a system may name a grey, whose hue means nothing once it is saturated
+        if let Some(accent) = look.accent.filter(|_| look.tint.is_none()) {
+            theme = theme.accented(accent, accent.s.min(MAX_ACCENT_SATURATION));
+            // a yellow or a green is far brighter than its lightness says
+            if contrast(theme.primary_foreground, theme.primary) < LEGIBLE {
+                theme.primary_foreground.l = DARK_LABEL;
+            }
+        }
         theme.opacity = match look.transparent {
             true => 1. - look.transparency.clamp(0., MAX_TRANSPARENCY),
             false => 1.,
@@ -949,6 +1016,59 @@ impl Theme {
         theme.tint = look.tint;
         theme.tint_secondary = look.tint_secondary;
         theme
+    }
+
+    /// The corner radius of a control `height` tall. Round enough corners turn it into a capsule,
+    /// and an icon as wide as tall into a circle, while Square and Subtle ones keep the radius.
+    pub fn capsule(&self, height: Pixels) -> Pixels {
+        match self.radius >= Rounding::Rounded.radius() {
+            true => height / 2.,
+            false => self.radius.min(height / 2.),
+        }
+    }
+
+    /// The corner radius of a cover `side` across. It follows the side rather than the theme's
+    /// radius alone, so no cover comes near a circle, which would read as an artist.
+    pub fn cover_radius(&self, side: Pixels) -> Pixels {
+        let (thumb, card) = (THUMB * COVER_THUMB, CARD * COVER_CARD);
+        let most = match side {
+            side if side <= THUMB => side * COVER_THUMB,
+            side if side >= CARD => side * COVER_CARD,
+            side => thumb + (card - thumb) * ((side - THUMB) / (CARD - THUMB)),
+        };
+        let (rounded, round) = (Rounding::Rounded.radius(), Rounding::Round.radius());
+        let share = match self.radius <= rounded {
+            true => self.radius / rounded * COVER_ROUNDED,
+            false => {
+                let past = ((self.radius - rounded) / (round - rounded)).min(1.);
+                COVER_ROUNDED + (1. - COVER_ROUNDED) * past
+            }
+        };
+        most * share
+    }
+
+    /// The colour of the outline along the edge of a cover, which sets one in the colour of the
+    /// page off from it.
+    pub fn cover_outline(&self) -> Hsla {
+        self.foreground.opacity(match self.background.l < 0.5 {
+            true => COVER_OUTLINE.0,
+            false => COVER_OUTLINE.1,
+        })
+    }
+
+    /// The corner radius of a ground that keeps `room` around a cover `side` across, so that the two
+    /// curves run alongside each other. A square cover stands on a square ground.
+    pub fn cover_ground(&self, side: Pixels, room: Pixels) -> Pixels {
+        match self.cover_radius(side) {
+            cover if cover > Pixels::ZERO => cover + room,
+            _ => Pixels::ZERO,
+        }
+    }
+
+    /// The corner radius of a raised panel that holds rows, such as a menu. It is a little
+    /// rounder than the rows themselves, which `tucked` keeps concentric inside it.
+    pub fn panel_radius(&self) -> Pixels {
+        (self.radius * PANEL_ROUNDING).min(Rounding::Round.radius())
     }
 
     pub fn text(&self, step: Text) -> Pixels {
@@ -1020,18 +1140,6 @@ fn veil(color: Hsla, opacity: f32, floor: f32) -> Hsla {
     }
 }
 
-fn mix(from: Hsla, to: Hsla, delta: f32) -> Hsla {
-    let (from, to) = (Rgba::from(from), Rgba::from(to));
-    let channel = |from: f32, to: f32| from + (to - from) * delta;
-
-    Hsla::from(Rgba {
-        r: channel(from.r, to.r),
-        g: channel(from.g, to.g),
-        b: channel(from.b, to.b),
-        a: channel(from.a, to.a),
-    })
-}
-
 fn ease_out(delta: f32) -> f32 {
     1. - (1. - delta.clamp(0., 1.)).powi(3)
 }
@@ -1046,7 +1154,7 @@ fn wash(base: Hsla, tint: Hsla, strength: f32) -> Hsla {
 }
 
 /// The WCAG contrast ratio between two opaque colours, from 1 to 21.
-fn contrast(a: Hsla, b: Hsla) -> f32 {
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -1145,6 +1253,141 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_file_mixes_its_controls_from_its_own_foreground() {
+        let foreground: Hsla = rgb(0x405055).into();
+        let paper = ThemeOverrides {
+            foreground: Some("#405055".to_owned()),
+            control_active: Some("#ff000080".to_owned()),
+            ..ThemeOverrides::default()
+        };
+        let theme = Theme::dark().with_overrides(&paper);
+
+        assert_eq!(theme.control, foreground.alpha(Theme::dark().control.a));
+        assert_eq!(theme.control_active, rgba(0xff000080).into());
+    }
+
+    #[test]
+    fn a_tint_colours_the_controls_without_making_them_heavier() {
+        let tint = gpui::hsla(0.6, 0.6, 0.5, 1.);
+        for plain in [Theme::dark(), Theme::light()] {
+            let (rest, tinted) = (plain.control, plain.tinted(tint).control);
+            assert_eq!(tinted.a, rest.a);
+            let rgb = plain.background.blend(tinted).to_rgb();
+            assert!(rgb.b - rgb.r > 0.02, "{rgb:?}");
+        }
+    }
+
+    #[test]
+    fn a_ground_follows_the_cover_on_it_and_stays_square_with_it() {
+        for rounding in Rounding::ALL {
+            let theme = Theme {
+                radius: rounding.radius(),
+                ..Theme::dark()
+            };
+            let ground = theme.cover_ground(px(76.), px(10.));
+            match rounding {
+                Rounding::Square => assert_eq!(ground, px(0.)),
+                _ => assert_eq!(ground, theme.cover_radius(px(76.)) + px(10.)),
+            }
+        }
+    }
+
+    #[test]
+    fn only_round_corners_turn_a_control_into_a_capsule() {
+        let radius = |rounding: Rounding| {
+            let theme = Theme {
+                radius: rounding.radius(),
+                ..Theme::dark()
+            };
+            theme.capsule(px(32.))
+        };
+        assert_eq!(
+            Rounding::ALL.map(radius),
+            [px(0.), px(6.), px(16.), px(16.)]
+        );
+    }
+
+    #[test]
+    fn no_cover_rounds_past_the_phone() {
+        let radius = |rounding: Rounding, side: f32| {
+            let theme = Theme {
+                radius: rounding.radius(),
+                ..Theme::dark()
+            };
+            theme.cover_radius(px(side)) / px(side)
+        };
+        for side in [20., 36., 52., 100., 156., 192., 600.] {
+            let shares = Rounding::ALL.map(|rounding| radius(rounding, side));
+            assert_eq!(shares[0], 0.);
+            assert!(shares.is_sorted(), "{side}");
+            assert!(shares[3] < 0.231, "{side}");
+        }
+        assert!((radius(Rounding::Rounded, 192.) - 0.08).abs() < 0.001);
+        assert!((radius(Rounding::Round, 192.) - 0.11).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_grey_accent_stays_grey_and_leaves_the_surfaces() {
+        let grey = Hsla { s: 0., ..TINT };
+        let look = Look {
+            kind: ThemeKind::Dark,
+            rounding: Rounding::Subtle,
+            font: 14.,
+            rows: RowSize::default(),
+            transparent: false,
+            transparency: 0.,
+            blur: false,
+            blur_window: false,
+            tint: None,
+            tint_secondary: None,
+            accent: Some(grey),
+        };
+        let overrides = ThemeOverrides {
+            background: Some("#101010".to_owned()),
+            primary: Some("#ff0000".to_owned()),
+            ..ThemeOverrides::default()
+        };
+
+        let theme = Theme::for_look(look, &overrides);
+
+        assert_eq!(theme.primary.s, 0.);
+        assert_eq!(theme.background, rgb(0x101010).into());
+
+        let covered = Theme::for_look(
+            Look {
+                tint: Some(TINT),
+                ..look
+            },
+            &ThemeOverrides::default(),
+        );
+        assert_eq!(covered.primary, Theme::dark().tinted(TINT).primary);
+    }
+
+    #[test]
+    fn a_label_reads_on_every_accent() {
+        for kind in [ThemeKind::Dark, ThemeKind::Light] {
+            for hue in 0..36 {
+                let look = Look {
+                    kind,
+                    rounding: Rounding::Subtle,
+                    font: 14.,
+                    rows: RowSize::default(),
+                    transparent: false,
+                    transparency: 0.,
+                    blur: false,
+                    blur_window: false,
+                    tint: None,
+                    tint_secondary: None,
+                    accent: Some(gpui::hsla(hue as f32 / 36., 1., 0.5, 1.)),
+                };
+                let theme = Theme::for_look(look, &ThemeOverrides::default());
+                let ratio = contrast(theme.primary_foreground, theme.primary);
+                assert!(ratio >= LEGIBLE, "{hue} reads at {ratio}");
+            }
+        }
+    }
+
+    #[test]
     fn overrides_win_over_the_tint() {
         let look = Look {
             kind: ThemeKind::Dark,
@@ -1157,6 +1400,7 @@ mod tests {
             blur_window: false,
             tint: Some(TINT),
             tint_secondary: None,
+            accent: None,
         };
         let overrides = ThemeOverrides {
             background: Some("#101010".to_owned()),

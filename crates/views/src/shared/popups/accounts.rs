@@ -2,10 +2,13 @@ use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, FontWeight, SharedString, Window, div, px};
+use gpui::{App, SharedString, Window, div, px};
 use i18n::t;
 use music::{AccountChoice, AccountChoices, AccountKind};
-use ui::{ActiveTheme as _, Button, Glowing as _, Initials, Modal, Text};
+use ui::{
+    ActiveTheme as _, Avatar, Button, Emphasis, Emphasized as _, Glowing as _, Modal, Smooth as _,
+    Text,
+};
 
 const AVATAR: gpui::Pixels = px(32.);
 
@@ -94,14 +97,17 @@ impl RenderOnce for AccountPicker {
                             .gap_3()
                             .w_full()
                             .p_2()
-                            .rounded(theme.radius)
+                            .smooth(theme.radius)
                             .border_1()
                             .border_color(theme.border)
                             .cursor_pointer()
                             .focusable()
                             .tab_index(0)
                             .focus_visible(|style| style.border_color(theme.primary))
-                            .child(Initials::new(account.name.clone(), AVATAR))
+                            .child(
+                                Avatar::person(account.name.clone(), None::<SharedString>)
+                                    .size(AVATAR),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -109,17 +115,17 @@ impl RenderOnce for AccountPicker {
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .truncate()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(SharedString::from(account.name)),
+                                            .min_w_0()
+                                            .emphasis(Emphasis::Name)
+                                            .child(ui::ClippedText::new("name", account.name)),
                                     )
                                     .when_some(account.detail, |this, detail| {
                                         this.child(
                                             div()
-                                                .truncate()
+                                                .min_w_0()
                                                 .text_size(theme.text(Text::Small))
                                                 .text_color(theme.muted_foreground)
-                                                .child(SharedString::from(detail)),
+                                                .child(ui::ClippedText::new("detail", detail)),
                                         )
                                     }),
                             )

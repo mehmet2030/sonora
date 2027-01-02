@@ -1,0 +1,33 @@
+[package]
+name = "local"
+version = "0.55.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+anyhow = "1.0"
+async-trait = "0.1"
+dirs = "7"
+engine = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
+fastrand = "2.5"
+lofty = "0.26"
+log = "0.4"
+lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
+music = { path = "../music" }
+percent-encoding = "2.3"
+ring = "0.17"
+rodio = { version = "0.22", default-features = false, features = ["playback", "experimental"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = { version = "1.0", features = ["raw_value"] }
+sound = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
+storage = { git = "https://github.com/sonorahq/sonora-core", rev = "c42fb13d04de11e019f80d019f1c53d1eb4d48a1" }
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "id3v2", "mkv", "ogg", "isomp4"] }
+tempfile = "3.27"
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "fs", "io-util", "macros", "process", "sync", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

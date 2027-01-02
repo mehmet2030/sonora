@@ -6,19 +6,42 @@ use gpui::{
     Window, div, px,
 };
 use music::Album;
+use music::ItemId;
 use state::Playback;
+use ui::Fed as _;
 
+use crate::chrome::Chrome;
 use crate::shared::cards;
 
-pub(crate) const CARD_MIN: Pixels = px(130.);
-pub(crate) const CARD_MAX: Pixels = px(190.);
-/// The least room between two cards in a row. The gap grows past it to spread the room a row
-/// of cards leaves.
-const CARD_GAP: Pixels = px(16.);
+/// How wide the cards of a grid should stand and the room between two in a row. A row takes as many
+/// cards as bring each nearest to that width and then shares its own width between them, so they
+/// stand a little under it or over it and the room between them stays the same.
+#[derive(Clone, Copy)]
+struct Fit {
+    card: Pixels,
+    gap: Pixels,
+}
 
-/// How a row of cards fills its width. Every length is a whole number of device pixels, since
-/// gpui rounds authored lengths to them before layout and a row cut finer would round past its
-/// width.
+/// A grid of covers with their names under them.
+const CARDS: Fit = Fit {
+    card: px(160.),
+    gap: px(16.),
+};
+/// A grid of plates, which carry their names on them and so need to be wider than a cover.
+const PLATES: Fit = Fit {
+    card: px(188.),
+    gap: px(12.),
+};
+/// A shelf of artists, whose round pictures say less than a cover and stand smaller.
+const FACES: Fit = Fit {
+    card: px(116.),
+    gap: px(20.),
+};
+
+/// How a row of cards fills its width. At rest every length is a whole number of device pixels,
+/// since gpui rounds authored lengths to them before layout and a row cut finer would round past
+/// its width. While a sidebar slides the lengths keep their fractions, which gpui leaves off the
+/// grid for as long as they move.
 #[derive(Clone, Copy)]
 pub(crate) struct CardLayout {
     pub(crate) columns: usize,
@@ -29,18 +52,19 @@ pub(crate) struct CardLayout {
     wide: usize,
     /// One device pixel.
     pixel: Pixels,
+    /// The narrowest page the layout fits itself to.
+    least: Pixels,
 }
 
 impl CardLayout {
-    fn new(available: Pixels, scale: f32) -> Self {
-        let room = (available.max(CARD_MIN) / px(1.) * scale).floor();
-        let least = (CARD_GAP / px(1.) * scale).ceil();
-        let narrowest = (CARD_MIN / px(1.) * scale).ceil();
-        let widest = (CARD_MAX / px(1.) * scale).floor();
+    fn new(fit: Fit, available: Pixels, scale: f32) -> Self {
+        let room = (available.max(fit.card) / px(1.) * scale).floor();
+        let least = (fit.gap / px(1.) * scale).ceil();
+        let wanted = fit.card / px(1.) * scale;
 
-        let columns = ((room + least) / (narrowest + least)).floor().max(1.) as usize;
+        let columns = ((room + least) / (wanted + least)).round().max(1.) as usize;
         let count = columns as f32;
-        let card = ((room - least * (count - 1.)) / count).floor().min(widest);
+        let card = ((room - least * (count - 1.)) / count).floor();
         let (gap, wide) = match columns > 1 {
             true => {
                 let slack = room - card * count;
@@ -56,6 +80,25 @@ impl CardLayout {
             gap: px(gap / scale),
             wide,
             pixel: px(1. / scale),
+            least: fit.card,
+        }
+    }
+
+    /// This packing, made for `landing`, stretched across `available` while the page slides
+    /// towards `landing`. The columns stay and cards and gaps scale with the page, keeping their
+    /// fractions, which gpui glides until the slide lands on the packing itself.
+    fn stretched(self, available: Pixels, landing: Pixels) -> Self {
+        let room = available.max(self.least);
+        let card = self.card * (room / landing.max(self.least));
+        let gap = match self.columns > 1 {
+            true => (room - card * self.columns as f32) / (self.columns - 1) as f32,
+            false => Pixels::ZERO,
+        };
+        Self {
+            card,
+            gap,
+            wide: 0,
+            ..self
         }
     }
 
@@ -83,9 +126,30 @@ impl CardGrid {
         }
     }
 
-    /// How cards fill `available` on the window's device pixels.
-    pub(crate) fn layout(available: Pixels, window: &Window) -> CardLayout {
-        CardLayout::new(available, window.scale_factor())
+    /// How cards fill `available` on the window's device pixels. While a sidebar slides, the
+    /// grid packs the width it lands on and stretches that across the page, so its columns
+    /// change once as the slide starts rather than at every step the page crosses.
+    pub(crate) fn layout(available: Pixels, window: &Window, cx: &App) -> CardLayout {
+        Self::packed(CARDS, available, window, cx)
+    }
+
+    /// The same for a grid of nothing but plates.
+    pub(crate) fn plates(available: Pixels, window: &Window, cx: &App) -> CardLayout {
+        Self::packed(PLATES, available, window, cx)
+    }
+
+    /// The same for a shelf of nothing but artists.
+    pub(crate) fn faces(available: Pixels, window: &Window, cx: &App) -> CardLayout {
+        Self::packed(FACES, available, window, cx)
+    }
+
+    fn packed(fit: Fit, available: Pixels, window: &Window, cx: &App) -> CardLayout {
+        let landing = available + Chrome::landing(window, cx);
+        let landed = CardLayout::new(fit, landing, window.scale_factor());
+        match landing == available {
+            true => landed,
+            false => landed.stretched(available, landing),
+        }
     }
 
     pub(crate) fn children(mut self, cards: impl IntoIterator<Item = AnyElement>) -> Self {
@@ -97,11 +161,18 @@ impl CardGrid {
 impl RenderOnce for CardGrid {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let layout = self.layout;
-        div().flex().w_full().children(
+        let columns = layout.columns.max(1);
+        // Cards past the first row wrap onto the next one, and the lead is the
+        // card's place in its own row rather than in the whole grid, so every
+        // row starts at the left edge instead of the second row landing offset.
+        div().flex().flex_wrap().w_full().gap_y_6().children(
             self.cards
                 .into_iter()
                 .enumerate()
-                .map(move |(column, card)| div().flex_none().ml(layout.lead(column)).child(card)),
+                .map(move |(place, card)| {
+                    let lead = layout.lead(place % columns);
+                    div().flex_none().ml(lead).child(card)
+                }),
         )
     }
 }
@@ -121,8 +192,9 @@ pub(crate) struct TileLook {
 }
 
 /// An album card drawn as a view of its own through `cached`, so its hover fade, its press and
-/// its cover landing redraw it alone while the cards around it replay. It renders from the
-/// look its grid gave it and reads no other entity, `Playback` least of all.
+/// its cover landing redraw it alone while the cards around it replay, and a scroll moves the
+/// cards it drew before instead of drawing them again. It renders from the look its grid gave
+/// it and reads no other entity, `Playback` least of all.
 pub(crate) struct AlbumTile {
     /// What the card's element id starts with, the album id following it.
     prefix: &'static str,
@@ -134,7 +206,7 @@ pub(crate) struct AlbumTile {
 impl AlbumTile {
     /// Shows `look` from the next render, answering whether it differs from what the tile
     /// showed. The grid sets it while it draws, when a notify would only land a frame late, so
-    /// the grid draws a changed tile without its cache instead.
+    /// the grid draws a changed tile as stale instead.
     fn show(&mut self, look: TileLook) -> bool {
         if self.look == look {
             return false;
@@ -158,136 +230,113 @@ impl Render for AlbumTile {
     }
 }
 
-/// The album tiles of one grid by album id, kept for as long as the grid draws them. A tile
-/// the grid left out since the last `sweep` is dropped by the next one.
-pub(crate) struct AlbumTiles {
-    prefix: &'static str,
-    tiles: HashMap<String, Kept>,
-    /// Counts the sweeps, so a tile knows whether the grid drew it since the last one.
-    turn: u64,
-}
-
-/// A tile and the sweep turn the grid last drew it on.
-struct Kept {
-    tile: Entity<AlbumTile>,
-    turn: u64,
-}
+/// The album tiles a row of cards drew last, by album id.
+#[derive(Default)]
+struct AlbumTiles(HashMap<ItemId, Entity<AlbumTile>>);
 
 impl AlbumTiles {
-    pub(crate) fn new(prefix: &'static str) -> Self {
-        Self {
-            prefix,
-            tiles: HashMap::new(),
-            turn: 0,
-        }
-    }
-
-    /// Drops the tiles the grid did not draw since the last sweep, which are the ones that
-    /// left the rows on screen and the row prefetched past them. The owner sweeps each time it
-    /// renders, before its grid draws again.
-    pub(crate) fn sweep(&mut self) {
-        let turn = self.turn;
-        self.tiles.retain(|_, kept| kept.turn == turn);
-        self.turn += 1;
-    }
-
-    /// A row of cards showing `looks` laid out by `layout`, each one `height` tall, from the
-    /// tiles kept for those albums or new ones for the albums without.
-    pub(crate) fn row(
+    /// The tiles showing `looks` in order, each with whether its look changed, from the tiles the
+    /// row had for those albums and new ones for the albums without. The others are dropped.
+    fn show(
         &mut self,
-        layout: CardLayout,
-        height: Pixels,
+        prefix: &'static str,
         looks: Vec<TileLook>,
         playback: &Entity<Playback>,
         cx: &mut App,
-    ) -> AlbumGrid {
-        let prefix = self.prefix;
-        let turn = self.turn;
-        let tiles = looks
+    ) -> Vec<(Entity<AlbumTile>, bool)> {
+        let mut before = std::mem::take(&mut self.0);
+        looks
             .into_iter()
             .map(|look| {
-                let made = |look: TileLook, cx: &mut App| {
-                    cx.new(|_| AlbumTile {
-                        prefix,
-                        look,
-                        playback: playback.clone(),
-                    })
-                };
-                match self.tiles.get_mut(&look.album.id) {
-                    // An album listed twice gets a tile of its own each time, since one view
-                    // cannot be drawn in two places.
-                    Some(kept) if kept.turn == turn => (made(look, cx), false),
-                    Some(kept) => {
-                        kept.turn = turn;
-                        let changed = kept.tile.update(cx, |tile, _| tile.show(look));
-                        (kept.tile.clone(), changed)
+                let id = look.album.id.clone();
+                // An album listed twice finds its tile taken and gets one of its own each time,
+                // since one view cannot be drawn in two places.
+                let (tile, changed) = match before.remove(&id) {
+                    Some(tile) => {
+                        let changed = tile.update(cx, |tile, _| tile.show(look));
+                        (tile, changed)
                     }
                     None => {
-                        let id = look.album.id.clone();
-                        let tile = made(look, cx);
-                        self.tiles.insert(
-                            id,
-                            Kept {
-                                tile: tile.clone(),
-                                turn,
-                            },
-                        );
+                        let playback = playback.clone();
+                        let tile = cx.new(|_| AlbumTile {
+                            prefix,
+                            look,
+                            playback,
+                        });
                         (tile, false)
                     }
-                }
+                };
+                self.0.insert(id, tile.clone());
+                (tile, changed)
             })
-            .collect();
+            .collect()
+    }
+}
 
-        AlbumGrid {
+/// One row of album tiles, each drawn through its view's cache unless it just changed. A tile
+/// that only moved, as a scroll moves them, replays moved.
+#[derive(IntoElement)]
+pub(crate) struct AlbumGrid {
+    prefix: &'static str,
+    layout: CardLayout,
+    height: Pixels,
+    looks: Vec<TileLook>,
+    playback: Entity<Playback>,
+}
+
+impl AlbumGrid {
+    /// A row of cards showing `looks` laid out by `layout`, each one `height` tall, whose element
+    /// ids start with `prefix`.
+    pub(crate) fn new(
+        prefix: &'static str,
+        layout: CardLayout,
+        height: Pixels,
+        looks: Vec<TileLook>,
+        playback: Entity<Playback>,
+    ) -> Self {
+        Self {
+            prefix,
             layout,
             height,
-            tiles,
+            looks,
+            playback,
         }
     }
 }
 
-/// One row of album tiles, each drawn through its view's cache unless it just changed.
-#[derive(IntoElement)]
-pub(crate) struct AlbumGrid {
-    layout: CardLayout,
-    height: Pixels,
-    /// The tiles in order, each with whether its look changed this frame.
-    tiles: Vec<(Entity<AlbumTile>, bool)>,
-}
-
 impl RenderOnce for AlbumGrid {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
+            prefix,
             layout,
             height,
-            tiles,
+            looks,
+            playback,
         } = self;
-        // A cached view is laid out without rendering, which would load no covers for a row
-        // that is only prefetched, and would replay a changed tile's last frame.
-        let plain = ui::prefetching();
-        let cards = tiles
-            .into_iter()
-            .enumerate()
-            .map(|(column, (tile, changed))| match plain || changed {
-                true => div()
-                    .flex_none()
-                    .ml(layout.lead(column))
-                    .w(layout.card)
-                    .h(height)
-                    .child(tile)
-                    .into_any_element(),
-                false => tile
-                    .cached(
-                        StyleRefinement::default()
-                            .flex_none()
-                            .ml(layout.lead(column))
-                            .w(layout.card)
-                            .h(height),
-                    )
-                    .into_any_element(),
-            });
+        let row = div().flex().w_full();
+        // Nothing of a row that is only prefetched is drawn, so it has no tiles to keep.
+        if ui::prefetching() {
+            return row.children(looks.into_iter().map(|look| {
+                cards::told_album_card(prefix, &look.album, look.playing, &playback, cx)
+                    .tile(look.width)
+            }));
+        }
 
-        div().flex().w_full().children(cards)
+        let kept = window.use_keyed_state("album-tiles", cx, |_, _| AlbumTiles::default());
+        let tiles = kept.update(cx, |kept, cx| kept.show(prefix, looks, &playback, cx));
+        row.children(
+            tiles
+                .into_iter()
+                .enumerate()
+                .map(|(column, (tile, changed))| {
+                    let place = StyleRefinement::default()
+                        .flex_none()
+                        .ml(layout.lead(column))
+                        .w(layout.card)
+                        .h(height);
+                    tile.compared(place, changed).movable()
+                }),
+        )
     }
 }
 
@@ -302,7 +351,7 @@ mod tests {
         SCALES.into_iter().flat_map(|scale| {
             (1600..24000).step_by(7).map(move |tenths| {
                 let available = px(tenths as f32 / 10.);
-                (available, scale, CardLayout::new(available, scale))
+                (available, scale, CardLayout::new(CARDS, available, scale))
             })
         })
     }
@@ -317,15 +366,16 @@ mod tests {
     }
 
     #[test]
-    fn a_card_stays_within_its_bounds() {
+    fn a_card_stands_near_the_width_it_should() {
         for (available, scale, layout) in layouts() {
+            let off = match layout.columns {
+                1 => 1.6,
+                2 => 1.3,
+                _ => 1.2,
+            };
+            let share = layout.card / CARDS.card;
             assert!(
-                layout.card <= CARD_MAX,
-                "{available:?} at {scale} yielded {:?}",
-                layout.card
-            );
-            assert!(
-                layout.card >= CARD_MIN,
+                share < off && share > 1. / off - 0.05,
                 "{available:?} at {scale} yielded {:?}",
                 layout.card
             );
@@ -351,7 +401,7 @@ mod tests {
         for (available, scale, layout) in layouts() {
             if layout.columns > 1 {
                 assert!(
-                    layout.gap >= CARD_GAP,
+                    layout.gap >= CARDS.gap,
                     "{available:?} at {scale} yielded {:?}",
                     layout.gap
                 );
@@ -360,16 +410,57 @@ mod tests {
     }
 
     #[test]
-    fn slack_goes_to_the_gaps_once_the_cards_are_capped() {
-        let layout = CardLayout::new(CARD_MAX * 2. + CARD_GAP * 2., 1.);
-
-        assert_eq!(layout.card, CARD_MAX);
-        assert!(layout.gap > CARD_GAP);
+    fn cards_never_drift_apart() {
+        for fit in [CARDS, PLATES, FACES] {
+            for scale in SCALES {
+                for available in 160..2400 {
+                    let layout = CardLayout::new(fit, px(available as f32), scale);
+                    let widest = fit.gap + px(2. / scale);
+                    assert!(
+                        layout.gap <= widest,
+                        "{available} at {scale} left {:?}",
+                        layout.gap
+                    );
+                }
+            }
+        }
     }
 
     #[test]
     fn a_single_column_has_no_gap() {
-        let layout = CardLayout::new(CARD_MIN, 1.);
+        let layout = CardLayout::new(CARDS, CARDS.card, 1.);
         assert_eq!(layout.gap, Pixels::ZERO);
+    }
+
+    #[test]
+    fn a_wrapped_row_starts_at_the_left_edge() {
+        for (_, _, layout) in layouts() {
+            let columns = layout.columns.max(1);
+            for place in 0..columns * 3 {
+                let lead = layout.lead(place % columns);
+                if place % columns == 0 {
+                    assert_eq!(lead, Pixels::ZERO, "card {place} starts a row");
+                } else {
+                    assert!(lead >= CARDS.gap, "card {place} touches its neighbour");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stretched_row_keeps_its_columns_and_spans_the_page() {
+        for (landing, scale, landed) in layouts() {
+            for available in [landing * 0.7, landing * 1.3] {
+                let stretched = landed.stretched(available, landing);
+                let columns = stretched.columns as f32;
+                let row = stretched.card * columns + stretched.gap * (columns - 1.);
+                assert_eq!(stretched.columns, landed.columns);
+                assert!(stretched.gap >= Pixels::ZERO, "{landing:?} at {scale}");
+                assert!(
+                    (row - available.max(CARDS.card)).abs() < px(0.01) || landed.columns == 1,
+                    "{landing:?} at {scale} stretched to {available:?} spans {row:?}"
+                );
+            }
+        }
     }
 }

@@ -7,7 +7,7 @@
 //! which leaves each token in a cookie.
 //!
 //! Nothing here drives it on a schedule. `music::potoken` records the identifier the YouTube
-//! client is waiting on, this entity notices, mints, and files the answer. The client uses a cold
+//! client is waiting on and wakes this entity, which mints and files the answer. The client uses a cold
 //! start token until then, which covers the start of a track and no more. A host where webkit2gtk
 //! does not load never opens a window and never mints.
 //!
@@ -20,30 +20,12 @@
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Task};
-
-/// Where the minting page is loaded from: the embed player of the first video on YouTube, which
-/// is never taken down. The first binding rides in the query string because the page has nothing
-/// else to read it from before it loads.
-const PAGE: &str = "https://www.youtube.com/embed/jNQXAC9IVRw";
-const LANDING: &str = "www.youtube.com";
-const DOMAIN: &str = "youtube.com";
-/// The cookie the page leaves its answers in.
-const COOKIE: &str = "SONORA_POT";
-/// What the page prefixes a failure with. A token is base64url and never starts with one.
-const FAILED: char = '!';
-/// What ends the escaped binding at the start of an answer.
-const SEPARATOR: char = ':';
-/// How often the entity looks for an ask while no page is open.
-const TICK: Duration = Duration::from_millis(500);
-/// How often it ticks while a page is open. Most of what a warm mint costs a track is this.
+use logic::potoken::{
+    ANSWER, COOKIE, DOMAIN, FAILED, LANDING, LINGER, PAGE, PATIENCE, SCRIPT, reply,
+};
+/// How often the entity ticks while a page is open. Most of what a warm mint costs a track is
+/// this.
 const BUSY_TICK: Duration = Duration::from_millis(100);
-/// How long a fresh page gets to attest and mint before it is given up on. Google's round trip
-/// takes a second or two; a page still quiet after this is not going to answer.
-const PATIENCE: Duration = Duration::from_secs(45);
-/// How long an attested page gets to answer one more ask.
-const ANSWER: Duration = Duration::from_secs(10);
-/// How long a page stays open after its last answer, for a skip or two that ask again at once.
-const LINGER: Duration = Duration::from_secs(20);
 
 /// The browser window that mints proof-of-origin tokens, and the ask it is serving.
 pub struct PoToken {
@@ -79,30 +61,32 @@ impl PoToken {
         this
     }
 
-    /// Ticks for the life of the app: one tick starts a mint, carries one along, or does nothing.
+    /// Runs for the life of the app. With no page open it sleeps until the client asks for a
+    /// token, and with one open it ticks every [`BUSY_TICK`] to start a mint, carry one along or
+    /// close the page.
     fn watch(&mut self, cx: &mut Context<Self>) {
         self.task = Some(cx.spawn(async move |this, cx| {
-            let mut delay = TICK;
             loop {
-                cx.background_executor().timer(delay).await;
-                let Ok(next) = this.update(cx, |this, _| this.tick()) else {
+                let Ok(open) = this.update(cx, |this, _| this.open.is_some()) else {
                     return;
                 };
-                delay = next;
+                match open {
+                    true => cx.background_executor().timer(BUSY_TICK).await,
+                    false => music::potoken::asked().await,
+                }
+                if this.update(cx, |this, _| this.tick()).is_err() {
+                    return;
+                }
             }
         }));
     }
 
-    /// Carries the entity one step and says how long to wait before the next.
-    fn tick(&mut self) -> Duration {
+    /// Carries the entity one step.
+    fn tick(&mut self) {
         match &self.open {
             Some(open) if open.asked.is_some() => self.carry(),
             Some(_) => self.ask(),
             None => self.start(),
-        }
-        match self.open.is_some() {
-            true => BUSY_TICK,
-            false => TICK,
         }
     }
 
@@ -125,7 +109,10 @@ impl PoToken {
             proof: vec![COOKIE.to_string()],
             title: String::new(),
             agent: None,
-            script: Some(include_str!("potoken.js").to_string()),
+            script: Some(SCRIPT.to_string()),
+            style: None,
+            shown: false,
+            sign_in: false,
         };
         match webview::Page::open(target) {
             Ok(page) => {
@@ -225,17 +212,6 @@ impl PoToken {
         self.open = None;
         music::potoken::set_warm(false);
     }
-}
-
-/// The page's answer for `binding` out of a `Cookie` header value, or none while the cookie still
-/// holds the answer to an earlier ask.
-fn reply<'a>(header: &'a str, binding: &str) -> Option<&'a str> {
-    let prefix = format!("{}{SEPARATOR}", music::escape::component(binding));
-    header
-        .split(';')
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(key, _)| *key == COOKIE)
-        .and_then(|(_, value)| value.strip_prefix(prefix.as_str()))
 }
 
 /// Starts the minting window. Nothing holds it but the global, and nothing reads it: the client

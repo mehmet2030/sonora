@@ -3,13 +3,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::actions;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine,
-    SharedString, UTF16Selection, Window, point, px,
+    App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, Global, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, UTF16Selection, Window,
+    point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 mod element;
+
+pub use element::FieldMarks;
 
 actions!(
     input,
@@ -70,7 +72,7 @@ impl Global for Kept {}
 /// Where the keyboard goes when a field or menu lets go of it with nothing earlier to hand it
 /// back to. A window without focus sends shortcuts and the actions buttons dispatch only to its
 /// root element, so an app points this at the view that handles them.
-struct FocusFallback(Option<FocusHandle>);
+pub struct FocusFallback(Option<FocusHandle>);
 
 impl Global for FocusFallback {}
 
@@ -112,35 +114,44 @@ pub(crate) fn keep_focus(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Makes `fallback` the place `release_focus` hands the keyboard to. `None` leaves the window
-/// without focus instead.
-pub fn set_focus_fallback(fallback: Option<FocusHandle>, cx: &mut App) {
-    if cx.try_global::<FocusFallback>().map(|kept| &kept.0) == Some(&fallback) {
-        return;
+impl FocusFallback {
+    /// Makes `fallback` the place `release` hands the keyboard to. `None` leaves the window
+    /// without focus instead.
+    pub fn set(fallback: Option<FocusHandle>, cx: &mut App) {
+        if cx.try_global::<Self>().map(|kept| &kept.0) == Some(&fallback) {
+            return;
+        }
+        cx.set_global(Self(fallback));
     }
-    cx.set_global(FocusFallback(fallback));
-}
 
-pub fn focus_fallback(cx: &App) -> Option<FocusHandle> {
-    cx.try_global::<FocusFallback>()
-        .and_then(|fallback| fallback.0.clone())
-}
+    pub fn get(cx: &App) -> Option<FocusHandle> {
+        cx.try_global::<Self>()
+            .and_then(|fallback| fallback.0.clone())
+    }
 
-/// Takes the keyboard from whatever holds it and gives it to the focus fallback at once, so an
-/// action dispatched before the next frame still finds its handler.
-pub fn release_focus(window: &mut Window, cx: &mut App) {
-    match focus_fallback(cx) {
-        Some(fallback) => window.focus(&fallback, cx),
-        None => window.blur(cx),
+    /// Takes the keyboard from whatever holds it and gives it to the focus fallback at once, so
+    /// an action dispatched before the next frame still finds its handler.
+    pub fn release(window: &mut Window, cx: &mut App) {
+        match Self::get(cx) {
+            Some(fallback) => window.focus(&fallback, cx),
+            None => window.blur(cx),
+        }
     }
 }
 
-/// Moves focus to `focus` once the frame being drawn has finished. Code that runs while a frame
-/// draws calls this rather than `Window::focus`, because moving focus mid-frame reports two
-/// focused nodes to the accessibility tree and a debug build panics on that.
-pub fn focus_after_frame(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
-    let focus = focus.clone();
-    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+/// Moving focus from code that runs while a frame draws.
+pub trait FocusAfterFrame {
+    /// Moves focus here once the frame being drawn has finished. Code that runs while a frame
+    /// draws calls this rather than `Window::focus`, because moving focus mid-frame reports two
+    /// focused nodes to the accessibility tree and a debug build panics on that.
+    fn focus_after_frame(&self, window: &mut Window, cx: &mut App);
+}
+
+impl FocusAfterFrame for FocusHandle {
+    fn focus_after_frame(&self, window: &mut Window, cx: &mut App) {
+        let focus = self.clone();
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
+    }
 }
 
 /// Whether a middle click in a field pastes the primary selection right now.
@@ -310,10 +321,14 @@ pub struct Input {
     name: Option<SharedString>,
     icon: Option<SharedString>,
     compact: bool,
+    /// Whether a compact field stands as tall as a regular button, see [`Self::beside_buttons`].
+    beside_buttons: bool,
     tucked: bool,
     blurred: bool,
     /// Whether the field draws no fill or border of its own, for one that is the whole surface
     /// it sits on.
+    /// How far the field has turned into glass, see [`Self::set_raised`].
+    raised: f32,
     bare: bool,
     clearable: bool,
     masked: bool,
@@ -324,13 +339,16 @@ pub struct Input {
     invalid: bool,
     /// The Fluent key of the muted unit drawn after the text inside the field.
     suffix: Option<SharedString>,
+    /// Text drawn muted at the field's end, after the text, that changes on its own.
+    trailing: Option<SharedString>,
     /// The keystroke that focuses the field, drawn as keys at its end while it is empty.
     shortcut: Option<SharedString>,
     content: SharedString,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    last_layout: Option<ShapedLine>,
+    /// Boxed, since the app makes about a hundred fields and few of them are ever drawn.
+    last_layout: Option<Box<ShapedLine>>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled left under the field, so the caret stays in sight when the
     /// text is wider than the field.
@@ -354,14 +372,17 @@ impl Input {
             name: None,
             icon: None,
             compact: false,
+            beside_buttons: false,
             tucked: false,
             blurred: false,
+            raised: 0.,
             bare: false,
             clearable: false,
             masked: false,
             end: false,
             invalid: false,
             suffix: None,
+            trailing: None,
             shortcut: None,
             content: SharedString::default(),
             selected_range: 0..0,
@@ -388,6 +409,21 @@ impl Input {
         self
     }
 
+    /// Makes the field compact but as tall as a regular button, for one that stands in a row of
+    /// them.
+    pub fn beside_buttons(mut self) -> Self {
+        self.beside_buttons = true;
+        self.compact()
+    }
+
+    /// Switches between the normal field height and the height of a compact control.
+    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact != compact {
+            self.compact = compact;
+            cx.notify();
+        }
+    }
+
     pub fn tucked(mut self) -> Self {
         self.tucked = true;
         self
@@ -400,6 +436,15 @@ impl Input {
     pub fn blurred(mut self) -> Self {
         self.blurred = true;
         self
+    }
+
+    /// Turns a field that lies flat on a page into glass by `raised`, from 0 to 1, as content
+    /// comes to pass under it. It keeps its own fill all the while, so nothing jumps.
+    pub fn set_raised(&mut self, raised: f32, cx: &mut Context<Self>) {
+        if self.raised != raised {
+            self.raised = raised;
+            cx.notify();
+        }
     }
 
     /// Drops the field's fill and border and gives it a list row's height and a larger icon,
@@ -443,6 +488,15 @@ impl Input {
     pub fn set_suffix(&mut self, key: Option<SharedString>, cx: &mut Context<Self>) {
         if self.suffix != key {
             self.suffix = key;
+            cx.notify();
+        }
+    }
+
+    /// Draws `text` muted at the field's end, after the text, in even digits: a value that
+    /// changes on its own, such as the moment a comment lands at. It redraws only when it differs.
+    pub fn set_trailing(&mut self, text: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.trailing != text {
+            self.trailing = text;
             cx.notify();
         }
     }
@@ -702,12 +756,14 @@ impl Input {
         self.erase(|text, _| text.len(), window, cx);
     }
 
+    /// Copies the selected text and says whether it did. A masked field never gives its text away,
+    /// so neither copying nor cutting takes anything from it.
     fn write_selection(&self, cx: &mut Context<Self>) -> bool {
         let range = clamp_range(&self.content, &self.selected_range);
-        if range.is_empty() {
+        if self.masked || range.is_empty() {
             return false;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(self.content[range].to_owned()));
+        crate::ClipboardCopy::write(self.content[range].to_owned(), cx);
         true
     }
 
@@ -722,7 +778,10 @@ impl Input {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(pasted) = cx
+            .read_clipboard(gpui::ClipboardKind::Standard)
+            .and_then(|item| item.text())
+        else {
             return;
         };
         self.insert_pasted(&pasted, window, cx);
@@ -736,7 +795,10 @@ impl Input {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pasted) = cx.read_from_primary().and_then(|item| item.text()) else {
+        let Some(pasted) = cx
+            .read_clipboard(gpui::ClipboardKind::Primary)
+            .and_then(|item| item.text())
+        else {
             return;
         };
         self.selected_word = None;
@@ -755,7 +817,10 @@ impl Input {
         window: &mut Window,
         _: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "macos")]
         window.show_character_palette();
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
     }
 
     fn select_word(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -842,7 +907,7 @@ impl Input {
             if kept || !focus.is_focused(window) {
                 return;
             }
-            release_focus(window, cx);
+            FocusFallback::release(window, cx);
             field
                 .update(cx, |this, cx| {
                     this.selecting = false;
@@ -860,16 +925,19 @@ impl Input {
         let pressed_out = std::mem::take(&mut self.pressed_out);
         if dismissed && pressed_out && self.focus_handle.is_focused(window) {
             self.selecting = false;
-            release_focus(window, cx);
+            FocusFallback::release(window, cx);
         }
         cx.notify();
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Extends a drag selection to the text under `position`, which may lie outside the field.
+    /// Past either edge it reaches into the text scrolled out of sight there, and the caret then
+    /// scrolls that text into view, so every move beyond the edge reveals more of it.
+    fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if !self.selecting {
             return;
         }
-        let offset = self.offset_for(event.position);
+        let offset = self.offset_for(position);
         match self.selected_word.clone() {
             Some(anchor) => self.select_words(anchor, offset, cx),
             None => self.select_to(offset, cx),
@@ -881,13 +949,12 @@ impl Input {
         self.selected_word = None;
     }
 
+    /// The text offset nearest to `position`. A point left of the line takes its visual start,
+    /// which is the logical end of right-to-left text.
     fn offset_for(&self, position: Point<Pixels>) -> usize {
         let Some((bounds, line)) = self.last_bounds.as_ref().zip(self.last_layout.as_ref()) else {
             return 0;
         };
-        if position.x < bounds.left() {
-            return 0;
-        }
         let offset = line.closest_index_for_x(position.x - bounds.left());
         match self.masked && !self.content.is_empty() {
             true => content_at(&self.content, offset),
@@ -925,7 +992,10 @@ impl Input {
         if self.masked || range.is_empty() {
             return;
         }
-        cx.write_to_primary(ClipboardItem::new_string(self.content[range].to_owned()));
+        cx.write_clipboard(
+            gpui::ClipboardKind::Primary,
+            gpui::ClipboardItem::new_string(self.content[range].to_owned()),
+        );
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -1041,7 +1111,15 @@ impl EntityInputHandler for Input {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let line = self.last_layout.as_ref()?;
+        // an empty field has no line of its own, and an input method opening its window there
+        // needs the caret all the same
+        let Some(line) = &self.last_layout else {
+            let caret = self.last_bounds.unwrap_or(bounds).left();
+            return Some(Bounds::from_corners(
+                point(caret, bounds.top()),
+                point(caret, bounds.bottom()),
+            ));
+        };
         let range = clamp_range(&self.content, &self.range_from_utf16(&range_utf16));
         let at = |offset: usize| match self.masked && !self.content.is_empty() {
             true => mask_map(&self.content)[offset],
@@ -1074,6 +1152,8 @@ impl EntityInputHandler for Input {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{AppContext as _, GlobalContext as _, TestAppContext};
+
     use super::*;
 
     const MULTI: &str = "héllo wörld";
@@ -1151,5 +1231,81 @@ mod tests {
         assert_eq!(offset_to_utf16("😀a", 99), 3);
         assert_eq!(offset_from_utf16("", 25), 0);
         assert_eq!(offset_to_utf16("", 25), 0);
+    }
+
+    #[gpui::test]
+    fn only_a_nonempty_standard_copy_notifies_the_app(cx: &mut TestAppContext) {
+        #[derive(Default)]
+        struct Copies(usize);
+        impl Global for Copies {}
+
+        cx.update(|cx| {
+            cx.set_global(Copies::default());
+            crate::ClipboardCopy::observe(
+                |cx| cx.update_global::<Copies, _>(|copies, _| copies.0 += 1),
+                cx,
+            );
+        });
+        let input = cx.new(|cx| Input::new("hint", cx));
+        input.update(cx, |input, cx| {
+            input.set_text("hello", cx);
+            input.selected_range = 0..0;
+            assert!(!input.write_selection(cx));
+            assert_eq!(cx.global::<Copies>().0, 0);
+
+            input.selected_range = 0..5;
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            {
+                input.publish_selection(cx);
+                assert_eq!(cx.global::<Copies>().0, 0);
+            }
+            assert!(input.write_selection(cx));
+            assert_eq!(cx.global::<Copies>().0, 1);
+            assert_eq!(
+                cx.read_clipboard(gpui::ClipboardKind::Standard)
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("hello"),
+            );
+        });
+    }
+
+    /// A dialog that edits a sign-in fills its masked field with the stored secret.
+    #[gpui::test]
+    fn a_masked_field_gives_nothing_to_the_clipboard(cx: &mut TestAppContext) {
+        let input = cx.new(|cx| Input::new("hint", cx).masked());
+        input.update(cx, |input, cx| {
+            input.set_text("secret", cx);
+            input.selected_range = 0..6;
+            assert!(!input.write_selection(cx));
+            assert!(cx.read_clipboard(gpui::ClipboardKind::Standard).is_none());
+        });
+    }
+
+    /// Windows asks where the caret is as a composition opens, before any text is there, and
+    /// puts the candidate window in a corner of the screen without an answer.
+    #[gpui::test]
+    fn an_empty_field_knows_where_its_caret_is(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::theme::Theme::dark()));
+        let (input, mut cx) = cx.add_window_view(|_, cx| Input::new("hint", cx));
+        cx.run_until_parked();
+
+        let painted = input.read_with(&cx, |input, _| input.last_bounds.unwrap());
+        let mut caret = || {
+            input.update_in(&mut cx, |input, window, cx| {
+                input.bounds_for_range(0..0, painted, window, cx).unwrap()
+            })
+        };
+        let empty = caret();
+        assert_eq!(empty.origin, painted.origin);
+        assert_eq!(empty.size.height, painted.size.height);
+
+        input.update_in(&mut cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            assert_eq!(
+                input.bounds_for_range(0..0, painted, window, cx),
+                Some(empty)
+            );
+        });
     }
 }

@@ -3,10 +3,8 @@ members-empty = Nis ose bashkohu në një Seancë për të parë kush po dëgjon
 members-picked = Shtoi në radhë këngën që po luhet tani
 
 # login
-login-restoring = Duke kontrolluar seancën e ruajtur…
 login-authorizing = Duke pritur autorizimin në shfletues…
 login-browser-confirmed = Hyrja përfundoi. Mund të kthehesh te Sonora.
-login-signed-in = I lidhur si { $name }
 login-failed-title = Hyrja dështoi
 login-window-title = Hyr te { $provider }
 login-problem-region = Spotify nuk hap një seancë nga vendi ku ndodhesh. Hyr nga vendi yt i origjinës, ose ndrysho vendin në llogarinë Spotify.
@@ -62,10 +60,6 @@ login-library-title = Zgjidh një bibliotekë muzikore
 login-library-detail = Ky server ka më shumë se një bibliotekë muzikore. Zgjidh atë që Sonora duhet të shfaqë.
 login-choose-title = Hyr te { $provider }
 login-choose-detail = Zgjidh se si të hysh te { $provider }.
-login-providers = Shërbime muzikore
-login-welcome-title = Mirë se vjen në Sonora
-login-welcome-detail = Mund të shtosh më shumë shërbime më vonë te Cilësimet.
-login-or = ose
 login-offline-title = Jashtë linje
 login-offline-use = Vazhdo jashtë linje
 
@@ -94,7 +88,6 @@ artist-filter-singles = Single
 artist-filter-eps = EP
 artist-appears-on = Shfaqet në
 album-also-like = Mund të të pëlqejnë edhe
-album-tab-artists = Artistë
 album-label = ℗ { $label }
 
 # user profile page
@@ -106,8 +99,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } duke ndjekur
 }
-user-playlists = Lista publike luajtjeje
-user-playlists-empty = Ende asnjë listë publike luajtjeje
 
 # home page
 home-quick-picks = Zgjedhje të shpejta
@@ -137,7 +128,6 @@ search-best-match = Përputhja më e mirë
 search-no-matches = Asnjë përputhje
 search-results = Rezultatet
 search-artists = Artistë
-search-albums-playlists = Albume dhe lista luajtjeje
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -148,28 +138,15 @@ search-saved =
 # song page
 song-eyebrow = Këngë
 song-view-album = Shiko albumin
-song-about = Rreth kësaj kënge
-song-album = Albumi
 song-album-artist = Artisti i albumit
-song-released = Publikuar
-song-streams = Transmetime
 song-position = Pozicioni
 song-label = Etiketa
-song-popularity = Popullariteti
-song-disc-track = Disku { $disc }, kënga { $track }
-song-track = Kënga { $track }
 song-credits = Kredite
 song-performed-by = Interpretuar nga
-song-details = Zhanre dhe detaje
-song-genres = Zhanre
 song-tempo = Tempo
-song-moods = Atmosfera
-song-tags = Etiketat
 song-language = Gjuha
-song-content = Përmbajtja
 song-explicit = Eksplicite
 song-local = Skedar lokal
-song-clean = E pastër
 artist-about = Rreth artistit
 artist-about-fallback = Eksploro këngët dhe publikimet popullore të artistit.
 artist-about-open = Shko te artisti
@@ -198,3 +175,4 @@ tags-composer = Kompozitori
 tags-publisher = Botuesi
 tags-isrc = ISRC
 tags-comment = Komenti
+tags-keep-dates = Ruaj datën e skedarit
