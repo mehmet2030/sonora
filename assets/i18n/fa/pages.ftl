@@ -191,6 +191,8 @@ user-followers = { $count ->
 }
 user-following = { $count ->
    *[other] { $value } دنبال‌شونده
+}
+# The button that follows an account, and what it says once the listener does.
 user-follow = دنبال کردن
 user-followed = دنبال می‌کنید
 user-artist = رفتن به هنرمند
@@ -214,7 +216,6 @@ people-followers = دنبال‌کنندگان
 people-following = دنبال‌شوندگان
 people-followers-empty = هنوز دنبال‌کننده‌ای نیست
 people-following-empty = هنوز کسی را دنبال نمی‌کند
-}
 
 # home page
 home-quick-picks = انتخاب‌های سریع
@@ -437,4 +438,3 @@ onboarding-picture-friends = دوستان و آهنگ‌هایی که پخش م�
 onboarding-picture-bar = Sonora با نوار پخش‌کننده‌ای که انتخاب کردید
 onboarding-picture-panels = نشانگری جست‌وجو را به نوار عنوان و دکمه‌های دیگر را به جاهای تازه می‌برد
 onboarding-picture-session = نشانگری دستگاه‌ها را در نوار پخش‌کننده انتخاب می‌کند، جلسه‌ای آغاز می‌کند و کدش را به اشتراک می‌گذارد. سه دوست می‌پیوندند
-}
